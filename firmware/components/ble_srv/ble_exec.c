@@ -135,6 +135,7 @@ void bw_exec_init(bw_exec_t *exec, const bw_exec_config_t *config)
         exec->config.active_mask &= 0x07u;
     }
     bw_synth_init(&exec->synth);
+    bw_synth_set_active_mask(&exec->synth, exec->config.active_mask);
     bw_sequencer_init(&exec->sequencer);
     bw_preset_store_init(&exec->preset_store, exec->config.preset_backend);
     exec->autoplay_enabled = exec->config.autoplay_enabled != 0u ? 1u : 0u;

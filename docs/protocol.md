@@ -14,10 +14,12 @@ issues, not by inventing extra bytes):
 - **Q6 — frequency ceiling:** the default exposed range is 20–1000 Hz at 1 Hz resolution; the
   firmware ceiling is a compile-time constant reported in `DeviceInfo.max_frequency_hz`, so it can
   be widened after bench measurement (H5) without changing the wire format.
-- **Amplitude ceiling:** the wire accepts 0–100 %, but the firmware applies the hard ceiling
-  reported in `DeviceInfo.max_amplitude_pct` after all scaling. Until H5 measures the real motor
-  thermal limits the provisional firmware default is **10 %**; the client displays the reported
-  value and never assumes it can raise it.
+- **Amplitude ceiling and continuous limits:** the wire accepts 0–100 %, and the firmware applies
+  the hard ceiling reported in `DeviceInfo.max_amplitude_pct` after all scaling. After H5
+  (2026-12-19) the production default ceiling is **100 %**; continuous thermal protection is a
+  firmware-enforced per-motor time limiter (> 50 % for at most 5 s, then ≤ 50 %; > 75 % for at most
+  2.5 s, then ≤ 75 %, and ≤ 50 % at 5 s total) described in §5.3. The client displays the reported
+  ceiling and never assumes it can raise it.
 - **No security:** BLE pairing/bonding/encryption is disabled in v0.1. The device is a local toy,
   is not a security boundary, and accepts one connection at a time.
 
@@ -100,7 +102,10 @@ issues, not by inventing extra bytes):
 | `FREQ_MIN_HZ` | `20` | Hard floor; 0 means off/silence; 1–19 rejected |
 | `FREQ_MAX_HZ_DEFAULT` | `1000` | Provisional ceiling (Q6), reported in `DeviceInfo` |
 | `AMPLITUDE_MAX_PCT` | `100` | Wire maximum; hard device ceiling reported separately |
-| `AMPLITUDE_CEILING_DEFAULT_PCT` | `10` | Provisional firmware ceiling until H5 |
+| `AMPLITUDE_CEILING_DEFAULT_PCT` | `100` | Production firmware ceiling (H5, 2026-12-19); reported in `INFO` |
+| `HIGH_AMP_LIMIT_PCT` / `HIGH_AMP_MAX_MS` | `50` / `5000` | Firmware per-motor continuous limit above 50 % (no wire field; §5.3) |
+| `PEAK_AMP_LIMIT_PCT` / `PEAK_AMP_MAX_MS` | `75` / `2500` | Firmware per-motor continuous limit above 75 % (no wire field; §5.3) |
+| `LIMIT_RAMP_MS` | `20` | Firmware de-click limiter ramp ending at each deadline; no wire field |
 | `PHASE_MAX_DEG` | `360` | Inclusive; 360 normalised to 0 in device state |
 | `RAMP_MIN_MS` | `20` | Enforced minimum soft-start/stop/glide time |
 | `RAMP_MAX_MS` | `5000` | Upper wire range |
@@ -269,18 +274,38 @@ live command or a valid preset with the explicit autoplay flag starts output (in
 
 ### 5.3 Safety limits and effective output
 
-- Per-motor target amplitude is multiplied by `master_amplitude_pct/100`, muted to 0 when `mute=1`,
-  then clamped to `min(…, max_amplitude_pct)` from the limits header (provisional 10 %). The clamp
-  is after all scaling; client input can never raise it (invariant I5).
+- Per-motor requested/effective pre-limiter amplitude is multiplied by `master_amplitude_pct/100`,
+  muted to 0 when `mute=1` (or off/stopped), and clamped to `min(…, max_amplitude_pct)` from the
+  limits header (production default **100 %** since H5, 2026-12-19; docs/05 §4.1). The clamp is
+  after all scaling; client input can never raise it (invariant I5).
+- **Firmware per-motor continuous time limits (added with H5; no wire-format change):**
+  requested/effective pre-limiter amplitude **above 50 %** may be driven continuously for at most
+  **5 s per motor**, after which that motor's effective output is capped to **≤ 50 %**. Requested/
+  effective amplitude **above 75 %** may be driven continuously for at most **2.5 s per motor**,
+  after which effective output is capped to **≤ 75 %** and at 5 s total above 50 % is capped to
+  **≤ 50 %**. Limits are independent per motor and track the instantaneous glided pre-limiter
+  amplitude after master amplitude scaling, mute/off, pattern envelope/mix scaling and the ceiling
+  (before the limiter's own cap, so the limiter cannot reset its own timer); they track the
+  amplitude setting/envelope, not the instantaneous waveform sign or sample magnitude. Continuous
+  timers reset when requested
+  amplitude drops to/below 50 % (both timers) or to/below 75 % (> 75 % timer only, while the > 50 %
+  continuous run continues); off, silent, muted/stopped or unfitted motors reset their timers.
+  Transitions use a click-free bounded/ramped gain change (`LIMIT_RAMP_MS = 20 ms`) so the cap is
+  reached by each deadline without a sample step. Stored targets and `Status.motors[]` remain
+  unchanged; only effective output is limited. The same limiter applies uniformly to live control,
+  firmware patterns, sequences and autoplay, and never bypasses hard mute/master/ceiling/ramp or
+  preemption rules.
 - Frequency is clamped/validated to `[20 Hz, max_frequency_hz]`; zero frequency is silence/off, never
-  DC (AGENTS.md rule, R8). Values 1..19 Hz are rejected at the protocol boundary.
+  DC (AGENTS.md rule, R8). Values 1..19 Hz are rejected at the protocol boundary. The 20–250 Hz band
+  is the tactile UI range (not a wire limit); valid range remains 20–1000 Hz.
 - The engine computes all 3 voices always; slots with bit clear in `active_mask` always emit exact
   zero samples.
-- Pattern primitives (§7.6) obey the same ceiling after all modulation/mixing: the pattern's
-  deterministic envelope (0..100 %) and requested amplitude are multiplied by `master_amplitude_pct`
-  and mute, then clamped to `max_amplitude_pct`. Two-tone beat mixes are peak-normalized by 1/2 per
-  tone before that clamp, so the ceiling is never exceeded regardless of relative phase. Pattern
-  carriers and beat components use the same 20 Hz floor / 1000 Hz ceiling; there is no DC.
+- Pattern primitives (§7.6) obey the same ceiling and time limits after all modulation/mixing: the
+  pattern's deterministic envelope (0..100 %) and requested amplitude are multiplied by
+  `master_amplitude_pct` and mute, then clamped to `max_amplitude_pct`, and the per-motor time
+  limiter uses that envelope-scaled pre-limiter amplitude. Two-tone beat mixes are peak-normalized
+  by 1/2 per tone before that clamp, so the ceiling is never exceeded regardless of relative phase.
+  Pattern carriers and beat components use the same 20 Hz floor / 1000 Hz ceiling; there is no DC.
 
 ### 5.4 Ramp/glide semantics
 
@@ -474,7 +499,7 @@ block (§7.6); existing opcodes and `INFO`/`Status` layouts are unchanged.
 | 4 | 16 | `name` | char[16] | ASCII NUL-padded `BlueWave` (`42 6c 75 65 57 61 76 65 00 …`) |
 | 20 | 4 | `sample_rate_hz` | u32 | `16000` |
 | 24 | 1 | `active_mask` | u8 | bits 0..2 = motors 1..3 fitted (`0x01` std bring-up, `0x07` TDM); bits 3..7 zero |
-| 25 | 1 | `max_amplitude_pct` | u8 | Hard ceiling applied by firmware (provisional `10` until H5) |
+| 25 | 1 | `max_amplitude_pct` | u8 | Hard ceiling applied by firmware (production default `100` since H5; time limits are separate firmware behaviour in §5.3 and do not change this field) |
 | 26 | 2 | `min_frequency_hz` | u16 | `20` |
 | 28 | 2 | `max_frequency_hz` | u16 | `1000` default (Q6) |
 | 30 | 2 | `min_ramp_ms` | u16 | `20` |
@@ -820,7 +845,7 @@ field rejects the command with `ERR_OUT_OF_RANGE` and leaves pattern/mode unchan
 | 14 | 1 | `envelope_shape` | u8 enum | SWELL: 0..2; others: 0 | SWELL 0=sine, 1=triangle, 2=ramp; non-SWELL must be 0 |
 | 15 | 1 | `duty_pct` | u8 | GATE: 5..95; others: 0 | Gate on-duty percentage; non-GATE must be 0 |
 | 16 | 1 | `depth_pct` | u8 | SWELL: 0..100; others: 0 | Swell modulation depth; non-SWELL must be 0 |
-| 17 | 1 | `amplitude_pct` | u8 | 0..100 | Requested pattern amplitude; stored target not pre-clamped (safety ceiling applied at render time) |
+| 17 | 1 | `amplitude_pct` | u8 | 0..100 | Requested pattern amplitude; stored target not pre-clamped (safety ceiling and per-motor continuous time limits applied at render time) |
 | 18 | 2 | `attack_ms` | u16 | GATE/PING: 1..5000; others: 0 | Gate edge ramp time; PING attack time; non-GATE/PING must be 0 |
 | 20 | 2 | `sustain_ms` | u16 | PING: 0..5000; others: 0 | PING sustain time; non-PING must be 0 |
 | 22 | 2 | `decay_ms` | u16 | PING: 1..5000; others: 0 | PING decay time; non-PING must be 0 |
@@ -857,8 +882,9 @@ accumulators are shared per carrier and are **not reset** across pattern updates
 switches). `SET_PATTERN` validates/normalizes parameters and starts or updates the pattern at the
 next render block boundary (≤5–10 ms). While a pattern is active, selected motors render the pattern
 and unselected motors are silent; stored live `MotorParams` (`Status.motors[]`) are never modified by
-pattern commands. Engine safety clamps (20 Hz floor, 1000 Hz ceiling, `max_amplitude_pct` after all
-modulation/mix/master scaling, no DC) apply exactly as in §5.3.
+pattern commands. Engine safety clamps (20 Hz floor, 1000 Hz ceiling, `max_amplitude_pct` and the
+per-motor continuous time limits after all modulation/mix/master scaling, no DC) apply exactly as in
+§5.3.
 
 #### 7.6.2 `SET_PATTERN` (`0x14`)
 
@@ -961,7 +987,9 @@ same split rule applies.
 `max_ramp_ms=5000`, `max_sequence_steps=128`, `max_presets=16`, `max_preset_name_len=24`,
 `lease_timeout_ms=3000`, `silence_ramp_ms=300`, `name="BlueWave"`, `uptime_ms=123456`
 (`0x0001E240`, fixture F1), fresh boot IDLE state for F3. Device notification `seq` in N1 is 0
-(first notification after boot).
+(first notification after boot). The F2 fixture deliberately uses `max_amplitude_pct=10` as an
+independent codec vector; the current production firmware default is `100` (H5, §3/§5.3) and the
+field remains a valid device-reported value either way.
 
 Fixtures are **independent codec vectors**: a response assumes only the fixture device context plus
 the precondition named in its section (e.g. F9/F13 assume the staged/committed one-step table

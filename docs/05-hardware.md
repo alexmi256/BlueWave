@@ -3,8 +3,9 @@
 This file is the working hardware reference for BlueWave. Owner measurement (2026-12-18): FOSTER
 643235 coil DC resistance measured with a 2-wire DMM at **5.1–5.5 Ω across 3 motors** (probe-lead
 offset not recorded/zeroed; 4th motor and terminal-to-frame insulation not reported). Other motor
-limits (AC impedance, resonance/frequency response, rated power, thermal) are provisional/unmeasured
-and the generic AliExpress MAX98357A breakouts' on-board straps are assumed until F4's empirical
+limits (AC impedance, resonance/frequency response, rated power) are unmeasured and thermal limits
+are single-motor empirical screening only (H5, section 4.1), and the generic AliExpress MAX98357A
+breakouts' on-board straps are assumed until F4's empirical
 channel-isolation test. The
 pin map source is WeAct Studio vendor schematic/pin documentation plus the esptool-identified
 module; a physical silkscreen check is optional, not a gate. For the first single-motor bring-up the
@@ -19,7 +20,7 @@ power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4).
 |---|---|---|---|
 | U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
 | A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
-| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. No public datasheet found. **Coil DC resistance measured 5.1–5.5 Ω across 3 motors** (owner 2-wire DMM, 2026-12-18; probe-lead offset not zeroed; 4th motor and terminal-frame insulation unmeasured); resonance/frequency response and rated power unverified. Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g (≈5–12 % delta; see §4.1); initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
+| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. No public datasheet found. **Coil DC resistance measured 5.1–5.5 Ω across 3 motors** (owner 2-wire DMM, 2026-12-18; probe-lead offset not zeroed; 4th motor and terminal-frame insulation unmeasured); resonance/frequency response and rated power unverified. Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g (≈5–12 % delta; see §4.1); production ceiling 100 % with firmware continuous limits >50 %/5 s → ≤50 % and >75 %/2.5 s → ≤75 % (H5 2026-12-19, §4.1) |
 | PS1 | External 5 V supply, ≥3 A (final three-motor rating from sections 4.2 and 4.10; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
 ## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
@@ -228,28 +229,113 @@ default until F4 bench validation) with identical GPIO4/5/6 wiring.
 
 ## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
 
-### 4.1 Drive limits and motor status (provisional; coil DCR measured)
+### 4.1 Drive limits and motor status (H5 empirical thermal data, 2026-12-19)
 
 - **Measured 643235 coil resistance (2026-12-18).** Owner 2-wire DMM measurement across 3 of the 4
   FOSTER 643235 motors ranged **5.5 Ω to 5.1 Ω**. Probe-lead offset was not recorded or zeroed; the
   4th motor and terminal-to-frame insulation were not reported. This supports treating 643235 as the
-  same low-impedance voice-coil class as the 639897 reference, but resonance/frequency response and
-  rated power remain unverified.
-- **Drive level reference (provisional).** Foster 639897 is rated 1.0 Vrms into 5.7 Ω → 0.175 W,
-  0.175 A rms. It is a **different part**, not a FOSTER 643235 rating, and remains the provisional
-  continuous reference (1.0 Vrms / 0.175 W) until H5 thermal checks. Comparison arithmetic using the
-  measured 643235 Rdc (5.7 Ω − 5.1–5.5 Ω = 3.5–10.5 % lower resistance, ≈5–12 % delta bracket):
-  at 1.0 Vrms, P = V²/R = 1/5.1 = **0.196 W** to 1/5.5 = **0.182 W**, i.e. **≈ +4–12 % vs
-  0.175 W** at 5.7 Ω; for the same 0.175 W continuous reference, Vrms = sqrt(0.175 × R) = **0.945 V**
-  at 5.1 Ω to **0.981 V** at 5.5 Ω (≈5 % below 1.0 Vrms). Begin at a conservative digital amplitude
-  **≤10 % of full scale** and do not raise it without on-device temperature checks showing margin
-  (H5, issue #10). The MAX98357A can deliver watts into 4 Ω, far more than a small voice coil's rated
-  dissipation; the amp's own current limit protects the amp, not the actuator. Firmware ceilings are
-  the primary protection. No additional bench measurement is a gate for this guide.
-- **Thermal.** Voice-coil actuators heat with sustained drive. On-device temperature checks replace
-  bench measurements: record motor, amp and ambient temperatures during H5 runs (starting at ≤10 %
-  digital amplitude) and include motor/amp temperature checks in M4's 30-minute run. Stop any run
-  if the motor, amp or board becomes uncomfortably hot (section 4.7).
+  same low-impedance voice-coil class as the 639897 reference, but resonance and frequency response
+  remain unverified.
+- **Drive level reference (provisional planning figure only).** Foster 639897 is rated 1.0 Vrms into
+  5.7 Ω → 0.175 W, 0.175 A rms. It is a **different part**, not a FOSTER 643235 rating. Comparison
+  arithmetic using the measured 643235 Rdc (5.7 Ω − 5.1–5.5 Ω = 3.5–10.5 % lower resistance, ≈5–12 %
+  delta bracket): at 1.0 Vrms, P = V²/R = 1/5.1 = **0.196 W** to 1/5.5 = **0.182 W**, i.e.
+  **≈ +4–12 % vs 0.175 W** at 5.7 Ω; for the same 0.175 W continuous reference, Vrms =
+  sqrt(0.175 × R) = **0.945 V** at 5.1 Ω to **0.981 V** at 5.5 Ω (≈5 % below 1.0 Vrms). The
+  MAX98357A can deliver watts into 4 Ω, far more than a small voice coil's rated dissipation; the
+  amp's own current limit protects the amp, not the actuator. Firmware limits are the primary
+  protection. The 639897 reference remains useful as a planning input but is not the 643235 rating.
+
+#### 4.1.1 H5 owner bench measurements (2026-12-19)
+
+Owner DMM/thermal-camera screening on **single A1/M1** (A1 = MAX98357A, M1 = FOSTER 643235),
+USB-powered, ambient **~20 °C**, Pulse waveform. These are single-unit empirical observations, not a
+datasheet rating or a three-motor qualification.
+
+| Run / condition | Setting | Duration | Post-run M1 DMM | ΔR vs cold 5.2 Ω | Estimated winding ΔT | Thermal camera ESP32 / MAX / motor |
+|---|---|---|---|---|---|---|
+| Cold baseline | — | — | **5.2 Ω** @ ~20 °C | — | — | — |
+| Idle | nothing running | — | — | — | — | **33 °C / 20 °C / 19 °C** |
+| 1 | Pulse 65 Hz, 10 % | 180 s | 5.4 Ω | +0.2 Ω | ≈ +9.8 °C | not recorded |
+| 2 | Pulse 65 Hz, 20 % | 180 s | 5.4 Ω | +0.2 Ω | ≈ +9.8 °C | not recorded |
+| 3 | Pulse 65 Hz, 20 % | 300 s (5 min) | not recorded | — | — | **37 °C / 29 °C / 20 °C** (earlier corrected run: 36 / 21 / 18 °C) |
+| 4 | Pulse 20 Hz, 20 % | 120 s | not recorded | — | — | **34 °C / 22 °C / 19 °C** |
+| 5 | Pulse 65 Hz, 50 % | 120 s | **5.6 Ω** | +0.4 Ω | ≈ +20 °C (cooling/contact-lag estimate) | not recorded |
+| 6 | Pulse 65 Hz, 50 % | 300 s (5 min) | owner reports thermal results same as the 120 s run (exact camera readings not supplied) | — | — | no failure, smoke, brownout or harshness reported |
+
+The winding ΔT estimate uses copper α ≈ 0.393 %/°C on the cold 5.2 Ω baseline; DMM resolution is
+0.1 Ω (≈ ±4.9 °C at 5.2 Ω).
+
+**Caveats (recorded with the data):**
+
+- Hot M1 DMM readings were taken after USB unplug and motor-lead disconnect, so cooling, cable and
+  contact lag make the ΔR/ΔT estimates approximate lower bounds/screening values.
+- The thermal camera under-reads the plastic motor housing surface because of low emissivity.
+- The table is single-motor empirical screening, not a rated specification; three-motor thermal
+  behaviour is not yet bench-measured.
+- The 50 % 300 s run is an **owner report** that thermal results matched the 120 s run; exact
+  camera readings were not supplied, so only "no failure/smoke/brownout/harshness reported" is
+  recorded for that run (not fabricated numbers). The 50 % 5-minute evidence therefore consists of
+  the owner-reported 300 s run plus the 120 s DMM observation (5.6 Ω, +0.4 Ω).
+- 20 % continuous Pulse was validated for 5 minutes at 65 Hz (motor ≈ ambient, amp up to 29 °C,
+  ESP32 ≤ 37 °C) and for 2 minutes at the 20 Hz floor (motor 19 °C, amp 22 °C, ESP32 34 °C),
+  showing large thermal margin at both ends of the intended band.
+- **50 % 5-minute evidence report (2026-12-19):** single A1/M1, USB-powered, ambient ~20 °C, Pulse
+  65 Hz 50 % for 300 s. Owner reports the thermal results were the same as the 120 s run (exact
+  thermal-camera readings were not supplied) and that there was no failure, smoke, brownout or
+  harshness. The 120 s DMM observation at the same setting was 5.6 Ω (+0.4 Ω vs cold 5.2 Ω,
+  ≈ +20 °C estimate with the cooling/contact-lag caveat). This is recorded as owner report plus the
+  120 s measurement, not as fabricated 300 s camera numbers; the production limiter still caps > 50 %
+  to ≤ 50 % after 5 s and treats 75 %/2.5 s and 100 % as short supervised bursts.
+
+#### 4.1.2 Final firmware drive constants and rationale (H5, issue #10)
+
+The production default maximum amplitude ceiling is **100 %** (`BW_AMPLITUDE_CEILING_DEFAULT_PCT
+100u`; `INFO.max_amplitude_pct = 100`), replacing the provisional 10 % bench ceiling; no temporary
+bench-build override is needed. Continuous thermal protection is enforced per motor by the firmware
+limiter in `firmware/components/synth/include/safety_limits.h`:
+
+| Constant | Value | Behaviour |
+|---|---|---|
+| `BW_AMPLITUDE_CEILING_DEFAULT_PCT` | **100 %** | Hard maximum effective amplitude after all scaling; reported in `INFO` |
+| `BW_HIGH_AMP_LIMIT_PCT` / `BW_HIGH_AMP_MAX_MS` | **50 % / 5000 ms** | Requested/effective pre-limiter amplitude **above 50 %** may run continuously for at most 5 s per motor; at 5 s the effective output is capped to **≤ 50 %** |
+| `BW_PEAK_AMP_LIMIT_PCT` / `BW_PEAK_AMP_MAX_MS` | **75 % / 2500 ms** | Requested/effective pre-limiter amplitude **above 75 %** may run continuously for at most 2.5 s per motor; at 2.5 s the effective output is capped to **≤ 75 %**, then the > 50 % rule caps it to **≤ 50 %** at 5 s total above 50 % |
+| `BW_LIMIT_RAMP_MS` | **20 ms** | De-click gain ramp; the cap pre-ramps so it is at/below the allowed cap by the deadline with bounded sample-to-sample changes |
+
+- **Per-motor and pre-limiter.** Limits are independent per motor 1/2/3 and track the instantaneous
+  glided requested/effective pre-limiter amplitude **after** master amplitude scaling, mute/off,
+  pattern envelope/mix scaling and the ceiling, before the limiter's own clamp, so the limiter can
+  never reset its own timer and a timer reset cannot open the cap ahead of the amplitude ramp. Live control, firmware patterns, sequences and boot autoplay all pass through the same
+  limiter. Stored target values and `Status.motors[]` reported parameters are unchanged; only the
+  effective output is limited.
+- **Continuous timer reset rules.** Dropping to **≤ 50 %** resets both timers; dropping to **≤ 75 %**
+  resets the > 75 % timer while the > 50 % continuous run continues. A motor that is off, silent,
+  muted/stopped or unfitted resets its timers. Timers restart fresh after a reset.
+- **No bypass.** Hard mute, master scaling, amplitude ceiling, minimum 20 ms ramps and live/sequence/
+  pattern preemption remain in force; the limiter only lowers effective output. The 20 ms de-click
+  ramp preserves the no-click/no-step invariant (I1) at both deadlines.
+- **Margin rationale.** At 20 % continuous the 5-minute 65 Hz run and 20 Hz run showed the motor
+  essentially at ambient and the amp/ESP32 at normal safe temperatures (≤ 29 °C amp, ≤ 37 °C ESP32).
+  At 50 % the 120 s DMM change (+0.4 Ω, ≈ +20 °C estimate with lag caveat) and the owner-reported
+  300 s run with no failure/brownout/harshness support allowing a 5-minute continuous ceiling of
+  50 % with margin for short-term drive; 50 % is the validated continuous ceiling, not 75 % or 100 %.
+  The 75 % / 2.5 s and 100 % / 2.5 s (then 75 %) rules are deliberately short supervised-burst
+  allowances; > 50 % is auto-limited to ≤ 50 % after 5 s, so unattended/long patterns cannot sustain
+  above 50 %. Treat 100 % as a short supervised burst capability only.
+- **Frequency and ramp recommendations (protocol limits unchanged).** Valid drive range is
+  **20–1000 Hz** (0 Hz = silence/off; never DC or < 20 Hz); the **tactile UI band is 20–250 Hz**.
+  Minimum ramp/glide is **20 ms**, default **50 ms**; first power-on/bring-up uses a conservative
+  start (e.g. ≤ 10 %) and ≥ 100 ms ramp where practical (section 4.7).
+- **Duty / long-run guidance.** Continuous ≤ 50 % is the validated long-run regime (5-minute
+  evidence above; 20 % demonstrated at both 65 Hz and 20 Hz with large margin). > 50 % auto-limits
+  to 50 % after 5 s; > 75 % auto-limits to 75 % after 2.5 s and 50 % at 5 s; 100 % only short
+  supervised bursts. For unattended, sand-pattern, or long runs stay at ≤ 50 %, check motor/amp/board
+  warmth periodically, and stop on any failure symptom below.
+- **Failure-symptom list — stop immediately (all-stop or remove power) on:** harsh buzz/rattle,
+  coil rubbing/scraping, burning smell, smoke, discoloration, uncomfortable/unexpected heat (motor,
+  amp or board), USB brownout/port current limit, ESP32 reset/brownout, supply current limit trip, or
+  a motor not stopping when commanded/on link loss. Do not retry at higher amplitude; find and fix
+  the cause and record the observation. Never rewire a powered circuit.
 
 ### 4.2 Power budget and final PSU rating (default 5 V ≥3 A, brief Q4)
 
@@ -257,7 +343,7 @@ The arithmetic below uses the provisional 639897 reference (1.0 Vrms / 5.7 Ω �
 planning baseline; it is **not** a 643235 rating. Owner-measured 643235 Rdc is lower (5.1–5.5 Ω,
 §4.1), so at 1.0 Vrms dissipation would be 0.182–0.196 W (+4–12 %), while the same 0.175 W reference
 corresponds to 0.945–0.981 Vrms; the ≥3 A supply still retains ≈2.4× margin. Normal bring-up runs at
-≤10 % digital amplitude draw far less. No additional bench measurement is required or gated.
+≤50 % continuous (the H5 validated long-run regime, section 4.1) draws far less. No additional bench measurement is required or gated.
 
 | Item | Arithmetic | Result |
 |---|---|---|
@@ -289,7 +375,7 @@ supply is optional if one becomes available, not required.
 
 | Path | Source | Load allowed | Rules |
 |---|---|---|---|
-| **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `USB`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
+| **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `USB`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only; start at a low amplitude (e.g. ≤10 % for first power-on), short runs; production firmware enforces the H5 continuous limits (>50 %/5 s, >75 %/2.5 s, §4.1) | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or use USB bus power for sustained/high-amplitude runs |
 | Optional bench supply (if available) | Current-limited 5 V supply to U1 `5V` and A1 `VIN`, common GND | One A1 + one M1 for first bring-up | Set 5.0 V and a conservative current limit; use **one** 5 V source at a time (disconnect USB power/back-feed path); no bench measurement gate |
 | **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness, sections 4.8–4.13) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
 
@@ -299,9 +385,10 @@ USB power cautions and what **not** to do:
   or long/thin cable. If U1 resets, brownout messages appear, the USB port current-limits, or the
   amp cuts out, **stop** and use a known-good 5 V source (or current-limited bench supply if
   available) rather than raising anything.
-- Do **not** run three amps/motors or raise amplitude above the ≤10 % provisional start on USB
-  power. Do **not** connect an external 5 V supply to the `5V` pin while a USB cable is supplying
-  power (two sources/back-feed); use one 5 V source at a time.
+- Do **not** run three amps/motors or sustained/high-amplitude drive on USB bus power. Start first
+  power-on conservatively (e.g. ≤10 %); the H5 production limiter (section 4.1) is not a substitute
+  for a supply sized for the load. Do **not** connect an external 5 V supply to the `5V` pin while a
+  USB cable is supplying power (two sources/back-feed); use one 5 V source at a time.
 - Do **not** power A1 `VIN` from U1 `3V3` or from a GPIO. Do **not** connect either motor lead to
   ground, `5V`, or `3V3`.
 - **Future battery direction (not designed here):** a tracked future issue will cover running the
@@ -354,9 +441,9 @@ USB power cautions and what **not** to do:
 This is the complete single-motor wiring for **A1 (motor 1) only**. **The single-motor wiring is
 identical to the TDM-ready wiring** — `SD` tied directly to `VIN`, A1 `GAIN` to `GND` — so **no
 rewire is required at M3**; A2/A3, their GAIN straps and the shared bus are added later (H4/F4) and
-only the firmware backend changes to `tdm8_16`. Motor limits are provisional (coil DCR measured
-5.1–5.5 Ω; other limits unverified): start at **≤10 % initial digital amplitude** until H5's
-empirical temperature checks.
+only the firmware backend changes to `tdm8_16`. Coil DCR is measured at 5.1–5.5 Ω and H5 recorded
+single-motor thermal screening in section 4.1: start first power-on conservatively (e.g. **≤10 %**),
+and production firmware enforces the per-motor continuous limits (>50 %/5 s, >75 %/2.5 s).
 
 | Net / connection | From (U1 / supply) | To (A1 / M1 / decoupling) | Notes / voltage |
 |---|---|---|---|
@@ -400,9 +487,10 @@ Pre-power visual checks (no multimeter resistance measurements required):
    current-limited bench supply is used, set **5.0 V** and a conservative current limit and isolate
    the USB power path (never two 5 V sources at once). Do not connect three amps on USB power.
 4. **Configure the bring-up firmware before power.** Use the `std_bringup` profile on GPIO4/5/6,
-   amplitude **≤10 % of full scale** (lowest setting), frequency in the 20–1000 Hz range (e.g.
-   60–65 Hz), a comfortably long fade/ramp (e.g. ≥100 ms; protocol minimum is 20 ms), and output
-   silent at boot/stop. Keep external hands clear of moving parts during first power.
+   a conservative first-power-on amplitude (e.g. **≤10 % of full scale**), frequency in the
+   20–1000 Hz range (e.g. 60–65 Hz), a comfortably long fade/ramp (e.g. ≥100 ms; protocol minimum is
+   20 ms), and output silent at boot/stop. Keep external hands clear of moving parts during first
+   power. Production firmware enforces the H5 continuous limits (section 4.1) regardless of UI.
 
 First power and low-amplitude run:
 
@@ -411,7 +499,7 @@ First power and low-amplitude run:
    current jumps or trips, anything smells hot/burning, or any component heats unexpectedly.
 6. **Verify silence at boot and on stop.** No motor motion, no click/pop at boot, and A1 should
    remain cool. If there is immediate motion or a click, power down and re-check firmware/wiring.
-7. **Start the lowest-amplitude sine (≤10 %) briefly.** Confirm M1 vibrates gently and smoothly;
+7. **Start the lowest-amplitude sine (e.g. ≤10 %) briefly.** Confirm M1 vibrates gently and smoothly;
    check start/stop is faded with no sharp click. If there is no response, power down and check
    A1 `GAIN`=GND, A1 `SD`=`VIN`, the three I2S wires, and that firmware outputs the left slot
    (section 3).
@@ -421,8 +509,10 @@ First power and low-amplitude run:
    operation.
 9. **Temperature check after short runs.** After a short run (e.g. 30–60 s) power down and check
    motor, A1 and U1 by touch for unusual warmth; compare with ambient. Stop if the motor or amp is
-   uncomfortably hot to touch or temperatures keep rising; allow cooling before another run. Do not
-   raise amplitude above ≤10 % until H5 records temperature checks with margin.
+   uncomfortably hot to touch or temperatures keep rising; allow cooling before another run. Keep
+   first-power-on runs conservative (≤10 % start); for longer runs follow the H5 duty guidance in
+   section 4.1 (continuous ≤50 %, >50 %/>75 % auto-limited by firmware; 100 % only short supervised
+   bursts).
 10. **Abort conditions.** Immediately disconnect power (USB/supply) for any of: smoke, burning
     smell, discoloration, uncomfortably hot motor/amp/board, U1 repeated reset/brownout, USB port
     shutting down or supply current limit tripping, harsh rattle/buzz/coil rubbing, motor not
@@ -485,9 +575,9 @@ board selects the wrong channel, follow section 3's fallback order: re-check Tab
 timing; only as a firmware-assisted workaround for the alternate `RLARGE` SD band, use the
 Table 7 mapping GAIN GND/float/VDD → channels 5/6/7 with the matching `tdm8_16` slot-mask/
 motor-mapping change (not a like-for-like 0/1/2 remap); otherwise fall back to ADR 0001's two-bus
-standard-I2S plan. Motor limits remain provisional (coil DCR measured 5.1–5.5 Ω; resonance, rated
-power and thermal limits unverified): start at **≤10 % initial digital amplitude** and do not raise
-them until H5 (#10) records on-device temperature checks with margin (section 4.1).
+standard-I2S plan. Coil DCR is measured at 5.1–5.5 Ω; resonance/rated power are unverified and H5
+thermal screening is single-motor only (section 4.1). Start first power-on at a low amplitude (e.g.
+**≤10 %**) and rely on the per-motor H5 firmware limiter for continuous protection (section 4.1).
 
 ### 4.9 Harness plan (H4)
 
@@ -537,8 +627,9 @@ The arithmetic uses the provisional FOSTER 639897 reference (1.0 Vrms / 5.7 Ω �
 0.175 A rms per motor; **not** a 643235 rating) exactly as in section 4.2, extended to show both
 typical (three motors at reference) and peak planning cases. The owner-measured 643235 Rdc range is
 5.1–5.5 Ω across 3 motors (§4.1): at 1.0 Vrms that is 0.182–0.196 W (+4–12 % vs 0.175 W), and the
-same 0.175 W reference needs 0.945–0.981 Vrms; the provisional 1.0 Vrms / 0.175 W ceiling is
-unchanged pending H5 thermal checks.
+same 0.175 W reference needs 0.945–0.981 Vrms. This 1.0 Vrms / 0.175 W figure is a provisional
+planning reference only; the production thermal protection is the H5 empirical ceiling/limiter in
+section 4.1.
 
 | Step | Arithmetic | Result |
 |---|---|---|
@@ -567,13 +658,14 @@ headroom above cover the planning peak.
 | Signal/amp headers | 2.54 mm headers, ~3 A per contact standard; signal currents negligible, U1 `5V` branch carries ≤0.5 A peak | ≥0.5 A U1 branch; I2S lines are 3.3 V logic only |
 | Local decoupling | 10 µF + 0.1 µF per amp, voltage rating ≥10 V | Across 5 V rail within MAX98357A 2.5–5.5 V range |
 
-**Motor limits stay provisional in the three-motor build.** Coil DCR is measured at 5.1–5.5 Ω across
-3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured), but
-resonance/frequency response, rated power and thermal limits are unverified. The reference above is
-a different part (639897, 5.7 Ω; ≈5–12 % delta), not a FOSTER 643235 rating. Start the harness at
-**≤10 % initial digital amplitude**, with soft start/stop and glides, and do not raise ceilings until
-H5 (#10) records on-device motor/amp/ambient temperature checks with margin in this file. Drive
-ceilings remain in one firmware limits header (section 4.1).
+**Motor limits in the three-motor build.** Coil DCR is measured at 5.1–5.5 Ω across 3 motors (2-wire
+DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); resonance/frequency
+response and rated power are unverified, and H5 thermal screening (section 4.1) is single A1/M1
+only, so three-motor combined heating is not yet bench-verified. The reference above is a different
+part (639897, 5.7 Ω; ≈5–12 % delta), not a FOSTER 643235 rating. Start the harness at a low
+amplitude (e.g. **≤10 %** for first power-on), with soft start/stop and glides; production firmware
+applies the H5 per-motor continuous limits (>50 %/5 s → ≤50 %, >75 %/2.5 s → ≤75 %) from one limits
+header (section 4.1).
 
 ### 4.11 BOM additions for the three-motor harness (H4)
 
@@ -667,15 +759,15 @@ discharged (power down before touching any wire).
    stubs on BCLK/LRC/DIN/GND only.
 8. **One 5 V source and firmware settings.** PS1 is a 5 V ≥3 A supply (not a laptop USB port); USB
    is disconnected while PS1 is connected. Before applying power, firmware is configured for
-   `tdm8_16` (or F4's channel-isolation build) with output silent at boot, initial amplitude
-   **≤10 % of full scale**, frequency 20–1000 Hz, and a ≥100 ms ramp (e.g. 250 ms). Motor limits
-   are provisional (coil DCR measured 5.1–5.5 Ω; other limits unverified) until H5 (#10) records
-   temperature checks with margin.
+   `tdm8_16` (or F4's channel-isolation build) with output silent at boot, a conservative initial
+   amplitude (e.g. **≤10 % of full scale** for first power-on), frequency 20–1000 Hz, and a
+   ≥100 ms ramp (e.g. 250 ms). Coil DCR is measured at 5.1–5.5 Ω; thermal screening is single-motor
+   H5 data (section 4.1) and production firmware enforces the per-motor continuous limits.
 9. **Power-on gate and first observation.** Apply PS1 only after steps 1–8 pass. Abort immediately
    for smoke, burning smell, discolouration, unexpected heat, supply current limiting/voltage sag,
    U1 resets/brownout, or a motor moving with no command (same abort conditions as section 4.7
-   step 10). Confirm silence at boot, then run each motor briefly at ≤10 % amplitude at a low
-   frequency (e.g. 60–65 Hz) and verify only the selected motor moves; check motor/amp/U1 warmth
+   step 10). Confirm silence at boot, then run each motor briefly at a low amplitude (e.g. ≤10 %)
+   and a low frequency (e.g. 60–65 Hz) and verify only the selected motor moves; check motor/amp/U1 warmth
    after a short run and power down before any rewiring.
 10. **Record the result.** For F4/M3 record the build commit, wiring/harness used (PS1 path, strap
     positions), instrument/supply, observations (per-motor response, channel isolation, silence,
@@ -697,12 +789,12 @@ discharged (power down before touching any wire).
 
 | Data | Owner | Location / status |
 |---|---|---|
-| Motor DCR, dimensions, polarity | Coil DCR measured 5.1–5.5 Ω across 3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); dimensions, polarity, mass, resonance and rated power unverified (H1 closed as not-planned decision record) | Section 4.1 of this file (measured Rdc and P/V comparison vs 639897; provisional 1.0 Vrms / 0.175 W reference, ≈5–12 % delta; ≤10 % initial digital amplitude); on-device temperature checks in H5; polarity convention applied at wiring (section 3) |
+| Motor DCR, dimensions, polarity, thermal | Coil DCR measured 5.1–5.5 Ω across 3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); dimensions, polarity, mass, resonance and rated power unverified (H1 closed as not-planned decision record); H5 thermal screening single A1/M1 2026-12-19 | Section 4.1 of this file (measured Rdc and P/V comparison vs 639897; provisional 1.0 Vrms / 0.175 W reference, ≈5–12 % delta; H5 measured table/caveats; production ceiling 100 % + continuous limiter >50 %/5 s, >75 %/2.5 s); polarity convention applied at wiring (section 3) |
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
 | Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
 | Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |
-| Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
+| Drive ceilings (amplitude %, freq limits, duty) | H5 | This file section 4.1 (measured table/caveats 2026-12-19, production ceiling 100 %, continuous limits 50 %/5 s and 75 %/2.5 s, 20 ms de-click ramp, 20–1000 Hz valid / 20–250 Hz tactile UI, min ramp 20 ms default 50 ms) + `firmware/components/synth/include/safety_limits.h` |
 | Preset NVS namespace, partition and budget | F7 (#18) | `firmware/partitions.csv` (256 KiB `nvs` at `0x310000`), namespace `bw_presets` (`slot00`..`slot15`, `autoplay`), budget in `docs/02-architecture.md` §3.6 |
 | TDM frame scope captures & channel isolation | F4 (#15) | Pending bench: docs/media/F4/README.md + issue comment |
 | Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |
