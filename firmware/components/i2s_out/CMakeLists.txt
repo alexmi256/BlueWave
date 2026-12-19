@@ -4,4 +4,4 @@ idf_component_register(
     REQUIRES esp_driver_i2s
 )
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror -std=gnu11)
