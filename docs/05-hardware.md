@@ -6,8 +6,9 @@ MAX98357A breakouts' on-board straps are assumed until F4's empirical channel-is
 pin map source is WeAct Studio vendor schematic/pin documentation plus the esptool-identified
 module; a physical silkscreen check is optional, not a gate. For the first single-motor bring-up the
 owner has no separate bench PSU: A1 `VIN` is powered from U1's board `5V` pin on USB bus power, with
-one amp and one motor only (section 4.3). Items marked **assumed/provisional** are replaced only
-when an empirical check (F4, H5) records a result here.
+one amp and one motor only (section 4.3). The three-motor TDM bus wiring, harness plan, BOM,
+power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4). Items marked
+**assumed/provisional** are replaced only when an empirical check (F4, H5) records a result here.
 
 ## 1. Parts
 
@@ -16,7 +17,7 @@ when an empirical check (F4, H5) records a result here.
 | U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
 | A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
 | M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found; unmeasured** (owner decision: no multimeter bench pass). Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g; initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
-| PS1 | External 5 V supply, ≥3 A (final three-motor rating from section 4.2; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
+| PS1 | External 5 V supply, ≥3 A (final three-motor rating from sections 4.2 and 4.10; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
 ## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
 
@@ -202,7 +203,7 @@ MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this c
 Standard I2S (Philips), stereo 2-slot frame, 16-bit, 16 kHz, mono data placed in the left slot, MCLK
 unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the final multi-motor mode.
 
-## 4. Power, electrical and single-motor bring-up notes (H3 documents; H4 finalises)
+## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
 
 ### 4.1 Drive limits and motor status (provisional/unmeasured)
 
@@ -239,8 +240,8 @@ bench measurement is required or gated.
   344 mA BLE). 0.5 A at 5 V is a conservative planning allowance for radio + CPU + board LDO, not a
   measurement on our kit.
 - The **final three-motor PSU rating is 5 V ≥3 A** (15 W), barrel/screw-terminal or USB-C input, not
-  a laptop USB port (brief Q4). H4 confirms connector/fuse ratings for the final harness; this is a
-  planning calculation, not a bench result.
+  a laptop USB port (brief Q4). H4's final three-motor budget and the confirmed fuse/connector
+  ratings are in section 4.10; this is a planning calculation, not a bench result.
 - The amp's class-D switching can draw short transient current spikes above the average; the 470 µF
   bulk capacitor and local decoupling (section 4.4) supply those locally, and the 3 A rating leaves
   margin.
@@ -256,7 +257,7 @@ supply is optional if one becomes available, not required.
 |---|---|---|---|
 | **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `USB`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
 | Optional bench supply (if available) | Current-limited 5 V supply to U1 `5V` and A1 `VIN`, common GND | One A1 + one M1 for first bring-up | Set 5.0 V and a conservative current limit; use **one** 5 V source at a time (disconnect USB power/back-feed path); no bench measurement gate |
-| **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
+| **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness, sections 4.8–4.13) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
 
 USB power cautions and what **not** to do:
 
@@ -285,6 +286,9 @@ USB power cautions and what **not** to do:
 - Keep filterless class-D motor leads short and twisted, away from the I2S clock lines where
   practical. The voice-coil inductance and plate act as the load; no output LC filter is required
   by the datasheet.
+- For the three-motor harness, place the single 470 µF bulk capacitor at the 5 V distribution
+  point (star with PS1/U1/amp returns) and repeat the 10 µF + 0.1 µF local decoupling at each of
+  A1–A3, directly at each board's `VIN`/`GND` pins (sections 4.8–4.9).
 
 ### 4.5 Logic levels, BTL output rule and assumed straps
 
@@ -340,6 +344,10 @@ straps tied to A1 `VIN`/GND per datasheet Table 7 (not GPIO signals). No motor l
 the motor connects only between A1 `+` and `−`.
 
 ### 4.7 Power-on and single-motor bring-up checklist (H3)
+
+This checklist is for **single-motor F1/H5 bring-up only** (one A1 + one M1, USB or optional bench
+supply). For the three-motor bus used by F4/M3, use the bus pre-power inspection checklist in
+section 4.13 instead.
 
 Pre-power visual checks (no multimeter resistance measurements required):
 
@@ -398,13 +406,249 @@ First power and low-amplitude run:
     fields. Record any breakout-board difference noticed during assembly in the issue comment and
     section 3.
 
+### 4.8 Three-motor TDM bus wiring table (H4)
+
+This table is the complete net-by-net build reference for the three-motor TDM rig: U1 (WeAct
+ESP32-S3 Core N16R8), A1–A3 (MAX98357A breakouts), M1–M3 (FOSTER 643235 actuators), PS1 (external
+5 V supply) and the decoupling/fuse. The single-motor path in section 4.6 is the same A1 wiring;
+M3 adds A2/A3, the shared I2S bus, the external PS1 rail and the distribution point. No breakout
+board inspection, rework or measurement is required: the generic-module `SD`/`GAIN` straps are
+assumed per section 3, and F4 (issue #15) verifies channel isolation on hardware.
+
+| Net | From | To | Notes / rating |
+|---|---|---|---|
+| `PS1_5V` | PS1 `+5 V` output | Fuse F1 input | External 5 V ≥3 A only (not a laptop USB port); 22 AWG red; one 5 V source at a time |
+| `5V` (fused distribution rail) | Fuse F1 output (distribution node) | Bulk capacitor `+`; U1 left header pin 21 (`5V`, net `+5V`); A1 `VIN`; A2 `VIN`; A3 `VIN`; positive sides of all three local 10 µF + 0.1 µF pairs | 22 AWG red, star at distribution point; MAX98357A supply 2.5–5.5 V; never connect `3V3` here |
+| `GND` | PS1 `−` output (via the distribution/bulk-cap GND star) | Bulk capacitor `−`; U1 `GND` (left header pin 22, or right pins 1/21/22); A1 `GND`; A2 `GND`; A3 `GND`; negative sides of all local 10 µF + 0.1 µF pairs; optional TP_GND | 22 AWG black; common ground star at distribution/bulk cap; keep high-current loop short; motor leads are not grounded |
+| `BCLK` | U1 left header pin 4 (`4`, GPIO4) | A1 `BCLK`; A2 `BCLK`; A3 `BCLK`; optional TP_BCLK | 3.3 V CMOS shared bus; 24 AWG white; all three boards in parallel |
+| `LRC` / `WS` | U1 left header pin 5 (`5`, GPIO5) | A1 `LRC` (WS/LRCLK); A2 `LRC`; A3 `LRC`; optional TP_LRC | 3.3 V CMOS shared bus; 24 AWG yellow; all three boards in parallel |
+| `DIN` | U1 left header pin 6 (`6`, GPIO6) | A1 `DIN`; A2 `DIN`; A3 `DIN`; optional TP_DIN | 3.3 V CMOS shared bus, U1 → amps only; 24 AWG blue; never 5 V |
+| `SD_A1` | A1 `VIN` node (same 5 V rail) | A1 `SD` directly (no resistor) | Static `SD_MODE = VDD`; not an ESP32 GPIO; assumed generic-module strap, F4 verifies |
+| `SD_A2` | A2 `VIN` node | A2 `SD` directly (no resistor) | Same; assumed generic-module strap, F4 verifies |
+| `SD_A3` | A3 `VIN` node | A3 `SD` directly (no resistor) | Same; assumed generic-module strap, F4 verifies |
+| `GAIN_A1` | A1 `GND` | A1 `GAIN` | 0 Ω to GND; TDM channel 0 / motor 1; assumed, F4 verifies; fallback section 3 |
+| `GAIN_A2` | A2 `VIN` node | A2 `GAIN` | 0 Ω to VIN/VDD; TDM channel 1 / motor 2; assumed, F4 verifies; fallback section 3 |
+| `GAIN_A3` | — (no connection) | A3 `GAIN` floating | Insulate the pin/lead so it touches nothing; TDM channel 2 / motor 3; assumed, F4 verifies; fallback section 3 |
+| `M1+` | A1 `+` speaker terminal | M1 `+` lead (red) | Differential BTL; never ground, 5 V or 3V3 |
+| `M1−` | A1 `−` speaker terminal | M1 `−` lead (black) | Differential BTL; twisted with `M1+`; never ground |
+| `M2+` | A2 `+` speaker terminal | M2 `+` lead (red) | Differential BTL; never ground, 5 V or 3V3 |
+| `M2−` | A2 `−` speaker terminal | M2 `−` lead (black) | Differential BTL; twisted with `M2+`; never ground |
+| `M3+` | A3 `+` speaker terminal | M3 `+` lead (red) | Differential BTL; never ground, 5 V or 3V3 |
+| `M3−` | A3 `−` speaker terminal | M3 `−` lead (black) | Differential BTL; twisted with `M3+`; never ground |
+| Bulk decoupling | `5V` / `GND` at distribution point | 470 µF low-ESR electrolytic across `5V`–`GND` | Marked polarity; placed at the distribution node/star point |
+| Local decoupling A1 | A1 `VIN` / `GND` at the board | 10 µF + 0.1 µF ceramic across A1 `VIN`–`GND` | Physically as close as possible to A1 pins with short leads |
+| Local decoupling A2 | A2 `VIN` / `GND` at the board | 10 µF + 0.1 µF ceramic across A2 `VIN`–`GND` | Physically as close as possible to A2 pins with short leads |
+| Local decoupling A3 | A3 `VIN` / `GND` at the board | 10 µF + 0.1 µF ceramic across A3 `VIN`–`GND` | Physically as close as possible to A3 pins with short leads |
+| Optional test points | Shared `BCLK`, `LRC`, `DIN`, `GND` nodes | TP_BCLK, TP_LRC, TP_DIN, TP_GND | Short tap stubs to a 4-pin 2.54 mm header or wire loops; not in series; optional, no analyzer or meter gate |
+| Unused U1 pins | U1 `3V3` (left pins 1–2), `RST` (left pin 3), other GPIOs | Not connected to A1–A3/M1–M3 | No amp logic input may exceed 3.3 V; `SD`/`GAIN` are static straps, never GPIO-driven |
+| USB/flashing (not a three-motor supply) | Host USB-C → U1 `UART` or `USB` port | U1 board USB VBUS only | Do not connect USB and PS1 at once; for USB flashing on the built harness disconnect PS1 and isolate the A1–A3 `5V` branches at the distribution block so USB cannot feed three amps |
+
+The strap table above is identical to section 3: A1 `SD`→`VIN`, `GAIN`→`GND` (channel 0); A2
+`SD`→`VIN`, `GAIN`→`VIN` with 0 Ω (channel 1); A3 `SD`→`VIN`, `GAIN` floating (channel 2). These
+are assumed generic-module straps; F4 (#15) performs the empirical channel-isolation test. If a
+board selects the wrong channel, follow section 3's fallback order: re-check Table 7 wiring and
+timing; only as a firmware-assisted workaround for the alternate `RLARGE` SD band, use the
+Table 7 mapping GAIN GND/float/VDD → channels 5/6/7 with the matching `tdm8_16` slot-mask/
+motor-mapping change (not a like-for-like 0/1/2 remap); otherwise fall back to ADR 0001's two-bus
+standard-I2S plan. Motor limits remain provisional/unmeasured: start at **≤10 % initial digital
+amplitude** and do not raise them until H5 (#10) records on-device temperature checks with margin
+(section 4.1).
+
+### 4.9 Harness plan (H4)
+
+**Wire colours and labels.** Use stranded wire throughout. Keep a single colour convention and
+label every cable at both ends so the build can be checked visually against section 4.8:
+
+| Harness | Wire colour / gauge | Labels / polarity | Approx. length |
+|---|---|---|---|
+| 5 V power | Red, 22 AWG | `5V` / branch labels at distribution (`U1-5V`, `A1-VIN`, `A2-VIN`, `A3-VIN`) | PS1 pigtail ~150 mm; distribution→U1 ~150 mm; each amp branch ~150–250 mm |
+| Power ground | Black, 22 AWG | `GND` at both ends | Same runs as 5 V power (~150–250 mm each) |
+| I2S bus | White (BCLK), yellow (LRC), blue (DIN), 24 AWG; black 24 AWG signal return in the same bundle | `BCLK`, `LRC`, `DIN`, `GND` at U1 and each amp tap | U1→bus junction ~150 mm; bus trunk across A1–A3 ~250–300 mm; each amp tap ~50–80 mm |
+| Motor pairs | Red (`+`) and black (`−`), 24 AWG, twisted pair | `M1`/`M2`/`M3` plus `+`/`−` at both motor and amp ends | ~200–250 mm per motor pair, cut to fit the 120° plate layout with a small service loop |
+| Straps | Short insulated wire or 0 Ω link, heat-shrunk | `A1 SD-VIN`, `A1 GAIN-GND`, `A2 SD-VIN`, `A2 GAIN-VIN`, `A3 SD-VIN`; A3 `GAIN` left insulated/floating | As short as practical at each board |
+| Optional test points | 4× 2.54 mm male header pins or wire loops | `TP_BCLK`, `TP_LRC`, `TP_DIN`, `TP_GND` | Short stubs near the bus junction |
+
+**Polarity convention.** Red is motor `+` and connects to the amplifier's BTL `+` terminal; black
+is motor `−` and connects to the amplifier's BTL `−` terminal. Use the same convention on M1, M2
+and M3. Never connect either motor lead to ground, `5V`, `3V3`, or another amplifier's output. If a
+motor has to be wired reversed for mechanical/lead-length reasons, mark and record it so software
+can apply a 180° phase offset and keep phase-offset commands meaningful (section 3).
+
+**Motor pairs.** Twist each red/black motor pair along its whole length (roughly 1–2 twists per cm)
+to keep the pair close together, and keep the runs short and away from the I2S clock/data lines and
+the 5 V trunk where practical. The plate/voice-coil load needs no output LC filter; do not add one
+or ground either conductor.
+
+**Connectors and strain relief.** Use 2.54 mm female header sockets for the U1 tap (left pins
+4/5/6 and 21/22) and for each amplifier breakout header; use a small protoboard/screw-terminal
+distribution block (rated ≥3 A) for the 5 V/GND star point, with a 2-way screw terminal for the PS1
+input and a 2 A time-lag fuse in an inline holder on the PS1 `+5 V` lead before the distribution
+node. Terminate each motor pair in a keyed 2-pin JST-XH connector pair (rated 3 A) at the amplifier
+end, with the motor leads soldered/crimped to a short 24 AWG pigtail; label both sides `+`/`−`.
+Secure the power trunk at the distribution block, anchor each motor cable near the motor and near
+the amplifier, and add a cable tie/heat-shrink strain relief within ~20–30 mm of every connector
+and solder joint. Leave a small service loop at the plate and at U1 so no wire tension reaches a
+pin, header, crimp or solder joint.
+
+**Optional logic-analyzer test points.** If convenient, bring out a 4-pin 2.54 mm header or four
+wire loops on the shared bus: `TP_BCLK`, `TP_LRC`, `TP_DIN` and `TP_GND` (signal return). Tap them
+as short stubs (not in series) so they do not load or detune the bus. They are optional: no logic
+analyzer, oscilloscope or multimeter is required on the owner's bench, and continuity/resistance
+checks are not a build gate.
+
+### 4.10 Final three-motor power budget and ratings (H4)
+
+The arithmetic uses the provisional FOSTER 639897 reference (1.0 Vrms / 5.7 Ω → 0.175 W,
+0.175 A rms per motor; **not** a 643235 rating) exactly as in section 4.2, extended to show both
+typical (three motors at reference) and peak planning cases.
+
+| Step | Arithmetic | Result |
+|---|---|---|
+| Per-motor provisional reference (639897) | 1.0 Vrms / 5.7 Ω = 0.1754 A rms ≈ 0.175 A rms; 1.0² / 5.7 = 0.1754 W ≈ 0.175 W | 0.175 W, 0.175 A rms per motor |
+| Three motors at reference (typical drive) | 3 × 0.1754 W = 0.526 W; 3 × 0.1754 A = 0.526 A rms on the motor side | 0.53 W, 0.53 A rms |
+| Amp input at conservative 85 % efficiency | 0.526 W / 0.85 = 0.619 W; 0.619 W / 5 V = 0.124 A | 0.62 W, 0.12 A from the 5 V rail |
+| ESP32-S3 + board typical planning allowance (BLE connected/idle; unmeasured) | 0.15 A × 5 V | 0.75 W, 0.15 A |
+| **Typical total at reference** | 0.124 A + 0.15 A; 0.62 W + 0.75 W | **≈0.27 A, ≈1.4 W** |
+| ESP32-S3 + board peak planning allowance (radio TX + CPU + board LDO; unmeasured on this kit) | 0.50 A × 5 V | 2.5 W, 0.50 A |
+| Peak subtotal (ESP32 peak + three amps at reference) | 0.124 A + 0.500 A; 0.62 W + 2.5 W | ≈0.62 A, ≈3.1 W |
+| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and unmeasured 643235 variation) | 2 × 0.624 A; 2 × 3.12 W | **≈1.25 A, ≈6.2 W design budget** |
+| **Selected PS1 (brief Q4)** | 5 V × 3 A = 15 W; 3 A / 1.25 A ≈ 2.4× margin over design budget | **5 V ≥3 A (15 W)** |
+
+The class-D amps can draw short switching-current spikes above the average; the 470 µF bulk
+capacitor and local 10 µF + 0.1 µF decoupling supply those locally, and the 3 A supply plus the
+headroom above cover the planning peak.
+
+| Item | Selected rating | Confirmation against budget |
+|---|---|---|
+| PS1 supply | 5 V DC ≥3 A (≥15 W), barrel/screw-terminal or USB-C output, not a laptop USB port; matching connector/cable rated ≥3 A | 3 A ≥ 1.25 A design budget (≈2.4×); 15 W ≥ 6.2 W |
+| Fuse F1 (series with PS1 `+5 V`) | 2 A time-lag (slow-blow), e.g. 5×20 mm, voltage rating ≥5 V DC (standard 250 V part is fine); holder rated ≥2 A | 2 A > 1.25 A design budget (≈1.6×) and below the 3 A supply limit; time-lag tolerates the 470 µF charge inrush; all downstream wire/connectors rated ≥2 A |
+| 5 V/GND power wire | 22 AWG stranded, conservatively rated ≥3 A chassis / used under the 2 A fuse | Fuse-limited to 2 A; U1 branch ≤0.5 A peak; each amp branch ≈0.04 A average at reference |
+| Distribution terminals | Screw terminals rated ≥3 A; 470 µF bulk cap ≥10 V, polarity marked | ≥2 A fuse rating and ≥3 A supply rating |
+| Motor connectors | 2-pin JST-XH, rated 3 A | 0.175 A rms reference per motor |
+| Motor pair wire | 24 AWG stranded pair, conservatively rated ≥2 A | 0.175 A rms reference per motor |
+| Signal/amp headers | 2.54 mm headers, ~3 A per contact standard; signal currents negligible, U1 `5V` branch carries ≤0.5 A peak | ≥0.5 A U1 branch; I2S lines are 3.3 V logic only |
+| Local decoupling | 10 µF + 0.1 µF per amp, voltage rating ≥10 V | Across 5 V rail within MAX98357A 2.5–5.5 V range |
+
+**Motor limits stay provisional/unmeasured in the three-motor build.** The reference above is a
+different part (639897), not a FOSTER 643235 rating. Start the harness at **≤10 % initial digital
+amplitude**, with soft start/stop and glides, and do not raise ceilings until H5 (#10) records
+on-device motor/amp/ambient temperature checks with margin in this file. Drive ceilings remain in
+one firmware limits header (section 4.1).
+
+### 4.11 BOM additions for the three-motor harness (H4)
+
+These are the additions on top of the existing kit (U1, A1–A3, M1–M3 in section 1). PS1 is listed
+here so the final supply/connector selection is explicit.
+
+| Item | Specification | Qty | Use / notes |
+|---|---|---|---|
+| PS1 external supply | 5 V DC ≥3 A (15 W), barrel/screw-terminal or USB-C input; not a laptop USB port; matching connector/cable rated ≥3 A | 1 | Final three-motor supply; one source at a time with USB |
+| Fuse F1 + holder | 2 A time-lag (slow-blow) fuse, voltage rating ≥5 V DC; inline holder rated ≥2 A | 1 fuse + 1 holder | In series with PS1 `+5 V` before the distribution node |
+| Bulk capacitor | 470 µF low-ESR electrolytic, ≥10 V, polarity marked | 1 | Across 5 V/GND at distribution point |
+| Local decoupling capacitor | 10 µF ceramic, ≥10 V, X5R/X7R | 3 | One per A1–A3, close to `VIN`/`GND` pins |
+| Local decoupling capacitor | 0.1 µF ceramic, ≥10 V | 3 | One per A1–A3, close to `VIN`/`GND` pins |
+| 5 V/GND power wire | 22 AWG stranded; red (5 V) and black (GND) | 1.5 m each | PS1 pigtail, distribution→U1, three amp branches |
+| I2S bus wire | 24 AWG stranded: white (BCLK), yellow (LRC), blue (DIN), black (GND return) | 1 m each | Shared bus from U1 to A1–A3 with taps |
+| Motor pair wire | 24 AWG stranded: red (`+`) and black (`−`), twisted | 1 m each | Three twisted motor pairs (~200–250 mm each) |
+| U1 header/interface | 2.54 mm female header strip (1×40 breakaway, or 1×3 + 1×2 housings) plus contacts | 1 set | Mates with U1 left pins 4/5/6 and 21/22 |
+| Amplifier header sockets | 2.54 mm female header sockets, 1×8 breakaway cut to each board's pin count | 3 | Mate with A1–A3 headers (or solder direct with strain relief) |
+| Distribution block | Protoboard/perfboard ~3×5 cm with screw terminals rated ≥3 A: 1×2 PS1 input + 1×6 5 V/GND branches | 1 set | Star point for PS1, U1, A1–A3, bulk cap and fuse |
+| PS1 input connector | Matching barrel jack (e.g. 5.5×2.1 mm) or screw-terminal adapter rated ≥3 A; or USB-C plug/cable rated 5 V/3 A | 1 | Match the chosen PS1; barrel/screw-terminal preferred |
+| Motor connectors | 2-pin JST-XH connector pair (board header + plug with crimp contacts), rated 3 A | 3 pairs | One per motor at A1–A3 / M1–M3, keyed and labelled `+`/`−` |
+| Optional test points | 2.54 mm male header pins or wire loops | 4 | TP_BCLK, TP_LRC, TP_DIN, TP_GND |
+| Labels / heat-shrink / ties | Wire markers or flag labels, 2–6 mm heat-shrink tubing, small cable ties and adhesive mounts/P-clips | 1 assorted pack each | `M1`/`M2`/`M3` and `+`/`−` labels, strain relief, harness anchoring |
+
+### 4.12 Assembly order (H4)
+
+Work unpowered (PS1 disconnected, no USB cable) and check each step against section 4.8 before
+moving on:
+
+1. **Lay out and inspect the kit.** Identify and label U1, A1–A3, M1–M3 and PS1; confirm the 22 AWG
+   power wire, 24 AWG signal/motor wire, 470 µF bulk capacitor, 3 × (10 µF + 0.1 µF), 2 A fuse +
+   holder, headers, motor connectors and distribution block are on hand. Keep the spare amp/motor
+   aside.
+2. **Build the power distribution point.** Mount the 470 µF bulk capacitor across the distribution
+   `5V`/`GND` terminals (check `+`/`−`), fit the 2-way PS1 input terminal, the inline 2 A fuse on
+   the PS1 `+5 V` lead, and the 5 V/GND branch terminals for U1 and A1–A3. Keep the loop short.
+3. **Prepare the U1 interface.** Fit the 2.54 mm female headers on U1 left pins 4 (BCLK), 5 (LRC),
+   6 (DIN), 21 (`5V`) and 22 (`GND`). Do not connect `3V3` or `RST` to the amps. Fit optional test
+   point pins if using them.
+4. **Prepare A1–A3.** Solder/attach header pins if needed; place the 10 µF + 0.1 µF local decoupling
+   across each amp's `VIN`/`GND` as close to the pins as possible; label each board A1/A2/A3. Wire
+   `SD` directly to `VIN` on all three boards. Strap `GAIN`: A1→GND, A2→VIN (0 Ω), A3 left floating
+   and insulated.
+5. **Build the motor pairs.** Twist each red/black M1/M2/M3 pair; attach the 2-pin JST-XH connector
+   at the amp end and label both ends `M1`/`M2`/`M3` and `+`/`−`. Keep red = `+` and black = `−` on
+   all three.
+6. **Build the shared I2S bus.** Route white BCLK, yellow LRC, blue DIN and a black GND return from
+   U1 to A1–A3, with short taps to each board. Keep the bus away from the 5 V trunk and motor pairs
+   where practical; add the optional test points as short stubs.
+7. **Route and strain-relieve.** Anchor the power trunk at the distribution block, anchor each motor
+   cable near the motor and near the amp, and secure every cable with ties/heat-shrink within
+   ~20–30 mm of connectors. Leave service loops; no wire tension on pins, crimps or solder joints.
+8. **Connect power and loads, still unpowered.** Connect PS1 (through the fuse) to the distribution
+   block, distribution `5V`/`GND` to U1 pin 21/pin 22, and the A1–A3 `VIN`/`GND` branches. Connect
+   A1–A3 to the I2S bus and M1→A1, M2→A2, M3→A3. Do not plug in USB and PS1 together.
+9. **Run the pre-power inspection checklist (section 4.13).** Do not apply power until every
+   visual check passes. An optional continuity check is not a gate.
+
+### 4.13 Three-motor pre-power inspection checklist (M3 build gate; H4)
+
+This checklist is the build gate for the three-motor harness and the M3 tests. It is a **visual
+inspection against section 4.8**; no multimeter measurement is required, and an optional continuity
+check is not a gate. Work with PS1 disconnected, no USB cable attached, and the bulk capacitor
+discharged (power down before touching any wire).
+
+1. **Unpowered and counted.** PS1 and USB are disconnected. U1, A1–A3, M1–M3 and PS1 are present
+   and labelled; the 470 µF bulk cap and three 10 µF + 0.1 µF local pairs are fitted; the 2 A
+   time-lag fuse is fitted in its holder on the PS1 `+5 V` lead.
+2. **Shared I2S lines.** U1 left pin 4 (GPIO4) goes to `BCLK` on **all** A1, A2 and A3; pin 5
+   (GPIO5) goes to `LRC` on all three; pin 6 (GPIO6) goes to `DIN` on all three. Confirm there is
+   no bridge/cross-connection between BCLK, LRC and DIN, no I2S wire touches `5V` or GND, and no amp
+   logic input is wired to `5V`. Check U1 `3V3` and `RST` are not connected to the amps.
+3. **5 V rail and decoupling.** PS1 `+5 V` goes through the fuse to the distribution `5V` node,
+   then to U1 left pin 21 (`5V`) and A1/A2/A3 `VIN`. Confirm no branch goes to U1 `3V3`; the 470 µF
+   bulk cap and all three 10 µF + 0.1 µF pairs are across `5V`/`GND` with correct polarity and
+   close to their boards. Visually check terminals, solder joints and wire strands for a short
+   between `5V` and `GND` or between adjacent pins.
+4. **Common ground.** PS1 `−`, distribution `GND`, bulk cap `−`, U1 `GND` (left pin 22 or right
+   pins 1/21/22), all A1–A3 `GND` pins and the local decoupling grounds meet at the distribution/
+   bulk-cap star. No motor lead is connected to ground.
+5. **Straps (assumed generic-module table, section 3).** On every board `SD` is tied directly to
+   that board's `VIN` with no resistor and no GPIO connection. `GAIN` is A1→`GND`, A2→`VIN` (0 Ω),
+   A3 floating and insulated. Confirm the straps are not reversed or swapped between boards; F4
+   (#15) verifies the resulting channels empirically.
+6. **Motor outputs (BTL rule).** A1 `+`/`−` goes only to M1 `+`/`−`; A2 to M2; A3 to M3. Red/`+`
+   goes to `+`, black/`−` goes to `−` on all three, pairs are twisted, and no motor lead touches
+   ground, `5V`, `3V3` or another amp's output. No bridge between an amp's `+` and `−`.
+7. **Harness and strain relief.** All connectors are fully seated/keyed; `M1`/`M2`/`M3` and `+`/`−`
+   labels are present at both ends; cable ties/heat-shrink anchor the power trunk and motor cables
+   with no tension on pins, crimps or solder joints; optional test points (if fitted) are short
+   stubs on BCLK/LRC/DIN/GND only.
+8. **One 5 V source and firmware settings.** PS1 is a 5 V ≥3 A supply (not a laptop USB port); USB
+   is disconnected while PS1 is connected. Before applying power, firmware is configured for
+   `tdm8_16` (or F4's channel-isolation build) with output silent at boot, initial amplitude
+   **≤10 % of full scale**, frequency 20–1000 Hz, and a ≥100 ms ramp (e.g. 250 ms). Motor limits
+   are provisional/unmeasured until H5 (#10) records temperature checks with margin.
+9. **Power-on gate and first observation.** Apply PS1 only after steps 1–8 pass. Abort immediately
+   for smoke, burning smell, discolouration, unexpected heat, supply current limiting/voltage sag,
+   U1 resets/brownout, or a motor moving with no command (same abort conditions as section 4.7
+   step 10). Confirm silence at boot, then run each motor briefly at ≤10 % amplitude at a low
+   frequency (e.g. 60–65 Hz) and verify only the selected motor moves; check motor/amp/U1 warmth
+   after a short run and power down before any rewiring.
+10. **Record the result.** For F4/M3 record the build commit, wiring/harness used (PS1 path, strap
+    positions), instrument/supply, observations (per-motor response, channel isolation, silence,
+    temperatures), abort/fix notes and date in the issue comment and `docs/media/F4/` (or the
+    relevant issue media directory). No multimeter, continuity or logic-analyzer result is required
+    or invented.
+
 ## 5. Mechanical interface (planned; ME1/ME2)
 
 - Motors sit on a circle under the plate, **120° apart**, with a consistent vibration axis and
   polarity (plan assumption Q2: axis normal to the plate; revisit after ME1's spike). Each motor is
   rigidly coupled to the plate (clamp, bracket or adhesive chosen in ME1/ME2) so vibration reaches
   the plate rather than the frame.
-- Motor leads are labelled M1/M2/M3 with polarity marked; the harness plan is issue H4.
+- Motor leads are labelled M1/M2/M3 with polarity marked; the harness plan is in sections 4.8–4.12 (H4).
 - Plate material, thickness, size and media (salt/sand) start as described in the brief's open
   questions and are refined by the spike (ME1) and catalogue experiments (ME3).
 
@@ -416,6 +660,7 @@ First power and low-amplitude run:
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
 | Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
+| Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |
 | Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
 | TDM frame scope captures & channel isolation | F4 | docs/media/F4/ + comment |
 | Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |
