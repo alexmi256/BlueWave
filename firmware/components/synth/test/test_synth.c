@@ -1501,6 +1501,27 @@ static void test_limiter_independence_and_reset(void)
     BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples == 0u);
     BW_TEST_ASSERT(synth.voices[0].limiter.cap_q16.current == 100 * 65536);
 
+    /* Dropping the requested amplitude to <=50% resets the timers and
+     * releases the cap over the de-click ramp without a sample step. */
+    bw_synth_init(&synth);
+    bw_motor_params_t p100_phase =
+        motor_params(BW_WAVEFORM_SINE, 200u, 100u, 45u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p100_phase));
+    render_long_at(&synth, 0u, 88000u); /* 5.5 s: capped at 50% */
+    int16_t prev = g_long[0][87999u];
+    bool has_prev = true;
+    bw_motor_params_t p50_phase =
+        motor_params(BW_WAVEFORM_SINE, 200u, 50u, 45u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p50_phase));
+    render_long_at(&synth, 0u, 1600u);
+    int32_t release_step =
+        max_sample_step(g_long[0], 1600u, prev, &has_prev);
+    BW_TEST_ASSERT(release_step <= 2700);
+    int16_t settled = peak_abs(&g_long[0][800u], 800u);
+    BW_TEST_ASSERT(settled >= expected50 - 100 && settled <= expected50 + 100);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_high_samples == 0u);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples == 0u);
+
     BW_TEST_PASS("limiter per-motor independence and timer reset rules");
 }
 

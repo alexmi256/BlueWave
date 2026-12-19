@@ -15,8 +15,8 @@
  *    DIN GPIO6; no MCLK).
  *  - Format: docs/05-hardware.md section 3.2 (std_bringup: standard Philips
  *    2-slot, 16 kHz, 16-bit, mono data in the left slot).
- *  - Amplitude/ramp: docs/05-hardware.md sections 4.1 and 4.7 (provisional
- *    <= 10 % digital full scale until H5 temperature checks; ramp >= 100 ms).
+ *  - Amplitude/ramp: docs/05-hardware.md sections 4.1 and 4.7 (conservative
+ *    <= 10 % bring-up start; H5 production limits in 4.1; ramp >= 100 ms).
  *
  * Pin, rate and frame constants live once in i2s_frame.h and are shared by
  * the std_bringup and tdm8_16 output profiles.
@@ -40,8 +40,9 @@
 #define BW_BRINGUP_START_FREQ_HZ    65
 
 /*
- * Conservative start amplitude in percent of digital full scale (signed
- * 16-bit). Keep <= 10 % until H5 records temperature checks with margin.
+ * Conservative bring-up start amplitude in percent of digital full scale
+ * (signed 16-bit). Keep <= 10 % for first power-on; production firmware
+ * enforces the H5 per-motor continuous limits (docs/05 section 4.1).
  */
 #define BW_BRINGUP_AMPLITUDE_PCT    8
 
