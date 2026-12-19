@@ -34,6 +34,13 @@ import {
 } from './sequence-model.js';
 import { buildSequenceViewModel, createIdleUploadState } from './sequence-device.js';
 import { describeError } from './errors.js';
+import {
+  SWEEP_DEFAULTS,
+  SweepValidationError,
+  generateSweep,
+  insertSweepSteps,
+  removeSweepSteps,
+} from './sweep-generator.js';
 
 const MOTOR_NUMBER_FIELDS = [
   'frequency_hz',
@@ -172,6 +179,37 @@ export function mountSequenceEditor({
     importButton: byId(doc, 'sequence-import-button'),
     importFile: byId(doc, 'sequence-import-file'),
     exportButton: byId(doc, 'sequence-export-button'),
+    sweepOpen: byId(doc, 'sequence-generate-sweep-button'),
+    sweepResult: byId(doc, 'sequence-sweep-result'),
+    sweepResultText: byId(doc, 'sequence-sweep-result-text'),
+    sweepResultActions: byId(doc, 'sequence-sweep-result-actions'),
+    sweepRemove: byId(doc, 'sequence-sweep-remove-button'),
+    sweepUndo: byId(doc, 'sequence-sweep-undo-button'),
+    sweepDialog: byId(doc, 'sequence-sweep-dialog'),
+    sweepClose: byId(doc, 'sequence-sweep-close-button'),
+    sweepCancel: byId(doc, 'sequence-sweep-cancel-button'),
+    sweepInsert: byId(doc, 'sequence-sweep-insert-button'),
+    sweepMotor1: byId(doc, 'sequence-sweep-motor-1'),
+    sweepMotor2: byId(doc, 'sequence-sweep-motor-2'),
+    sweepMotor3: byId(doc, 'sequence-sweep-motor-3'),
+    sweepWaveform: byId(doc, 'sequence-sweep-waveform'),
+    sweepProgression: byId(doc, 'sequence-sweep-progression'),
+    sweepStartHz: byId(doc, 'sequence-sweep-start-hz'),
+    sweepEndHz: byId(doc, 'sequence-sweep-end-hz'),
+    sweepTimingMode: byId(doc, 'sequence-sweep-timing-mode'),
+    sweepTotalDuration: byId(doc, 'sequence-sweep-total-duration'),
+    sweepStepCount: byId(doc, 'sequence-sweep-step-count'),
+    sweepStepDuration: byId(doc, 'sequence-sweep-step-duration'),
+    sweepAmplitude: byId(doc, 'sequence-sweep-amplitude'),
+    sweepPhase: byId(doc, 'sequence-sweep-phase'),
+    sweepRamp: byId(doc, 'sequence-sweep-ramp'),
+    sweepHold: byId(doc, 'sequence-sweep-hold'),
+    sweepPosition: byId(doc, 'sequence-sweep-position'),
+    sweepSummary: byId(doc, 'sequence-sweep-summary'),
+    sweepWarnings: byId(doc, 'sequence-sweep-warnings'),
+    sweepPreviewList: byId(doc, 'sequence-sweep-preview-list'),
+    sweepMessage: byId(doc, 'sequence-sweep-message'),
+    sweepAmplitudeHint: byId(doc, 'sequence-sweep-amplitude-hint'),
   };
 
   let stepNodes = [];
@@ -179,6 +217,12 @@ export function mountSequenceEditor({
   let lastLimits = null;
   let skipRebuildFor = null;
   let disposed = false;
+  let sweepDialogOpen = false;
+  let currentSweepPreview = null;
+  let lastSweepAction = null;
+  let lastSweepPreviewSequence = null;
+  let lastSweepPreviewLimitsKey = null;
+  let lastSweepUploadActive = null;
 
   function currentLimits() {
     return sequenceLimitsFromInfo(store.getState().deviceInfo);
@@ -186,6 +230,7 @@ export function mountSequenceEditor({
 
   function applyValueSequence(nextSequence) {
     skipRebuildFor = nextSequence;
+    clearSweepResult();
     try {
       store.setState({ sequence: nextSequence });
     } finally {
@@ -198,10 +243,374 @@ export function mountSequenceEditor({
     }
   }
 
-  function applyStructuralSequence(nextSequence, extraPatch = {}) {
+  function applyStructuralSequence(nextSequence, extraPatch = {}, options = {}) {
     skipRebuildFor = null;
+    if (!options.preserveSweepResult) clearSweepResult();
     store.setState({ sequence: nextSequence, ...extraPatch });
     render(store.getState());
+  }
+
+  function clearSweepResult() {
+    lastSweepAction = null;
+    if (els.sweepResult) els.sweepResult.hidden = true;
+    if (els.sweepResultActions) els.sweepResultActions.hidden = true;
+    if (els.sweepResultText) els.sweepResultText.textContent = '';
+    if (els.sweepRemove) els.sweepRemove.hidden = true;
+    if (els.sweepUndo) els.sweepUndo.hidden = true;
+  }
+
+  function showSweepResult(text, { showRemove = false, showUndo = false } = {}) {
+    if (!els.sweepResult) return;
+    setText(els.sweepResultText, text);
+    if (els.sweepResultActions) {
+      els.sweepResultActions.hidden = !(showRemove || showUndo);
+    }
+    if (els.sweepRemove) {
+      els.sweepRemove.hidden = !showRemove;
+      els.sweepRemove.disabled = !showRemove;
+    }
+    if (els.sweepUndo) {
+      els.sweepUndo.hidden = !showUndo;
+      els.sweepUndo.disabled = !showUndo;
+    }
+    els.sweepResult.hidden = false;
+  }
+
+  function sweepStepRange(startIndex, count) {
+    if (count <= 1) return `step ${startIndex + 1}`;
+    return `steps ${startIndex + 1}–${startIndex + count}`;
+  }
+
+  function sweepSelectValue(el, fallback) {
+    if (!el) return fallback;
+    const value = el.value;
+    if (value === undefined || value === null || value === '') return fallback;
+    return value;
+  }
+
+  function sweepNumberInputValue(el, fallback) {
+    if (!el) return fallback;
+    return el.value;
+  }
+
+  function sweepCheckboxValue(el, fallback) {
+    if (!el) return fallback;
+    return Boolean(el.checked);
+  }
+
+  function readSweepConfig() {
+    return {
+      motors: [
+        sweepCheckboxValue(els.sweepMotor1, SWEEP_DEFAULTS.motors[0]),
+        sweepCheckboxValue(els.sweepMotor2, SWEEP_DEFAULTS.motors[1]),
+        sweepCheckboxValue(els.sweepMotor3, SWEEP_DEFAULTS.motors[2]),
+      ],
+      waveform: sweepSelectValue(els.sweepWaveform, String(SWEEP_DEFAULTS.waveform)),
+      progression: sweepSelectValue(els.sweepProgression, SWEEP_DEFAULTS.progression),
+      timing_mode: sweepSelectValue(els.sweepTimingMode, SWEEP_DEFAULTS.timing_mode),
+      start_hz: sweepNumberInputValue(els.sweepStartHz, SWEEP_DEFAULTS.start_hz),
+      end_hz: sweepNumberInputValue(els.sweepEndHz, SWEEP_DEFAULTS.end_hz),
+      total_duration_ms: sweepNumberInputValue(
+        els.sweepTotalDuration,
+        SWEEP_DEFAULTS.total_duration_ms,
+      ),
+      step_count: sweepNumberInputValue(els.sweepStepCount, SWEEP_DEFAULTS.step_count),
+      step_duration_ms: sweepNumberInputValue(
+        els.sweepStepDuration,
+        SWEEP_DEFAULTS.step_duration_ms,
+      ),
+      amplitude_pct: sweepNumberInputValue(
+        els.sweepAmplitude,
+        SWEEP_DEFAULTS.amplitude_pct,
+      ),
+      phase_deg: sweepNumberInputValue(els.sweepPhase, SWEEP_DEFAULTS.phase_deg),
+      ramp_ms: sweepNumberInputValue(els.sweepRamp, SWEEP_DEFAULTS.ramp_ms),
+      hold_ms: sweepNumberInputValue(els.sweepHold, SWEEP_DEFAULTS.hold_ms),
+    };
+  }
+
+  function applySweepLimitsToInputs(limits) {
+    const setRange = (input, min, max) => {
+      if (!input) return;
+      input.min = String(min);
+      input.max = String(max);
+    };
+    setRange(els.sweepStartHz, limits.frequency_min_hz, limits.frequency_max_hz);
+    setRange(els.sweepEndHz, limits.frequency_min_hz, limits.frequency_max_hz);
+    setRange(els.sweepStepCount, 1, limits.max_steps);
+    setRange(els.sweepStepDuration, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(
+      els.sweepTotalDuration,
+      limits.duration_min_ms,
+      limits.max_steps * limits.duration_max_ms,
+    );
+    setRange(els.sweepAmplitude, limits.amplitude_min_pct, limits.amplitude_max_pct);
+    setRange(els.sweepPhase, limits.phase_min_deg, limits.phase_max_deg);
+    setRange(els.sweepRamp, limits.ramp_min_ms, limits.ramp_max_ms);
+    setRange(els.sweepHold, 0, limits.duration_max_ms);
+    if (els.sweepAmplitudeHint) {
+      els.sweepAmplitudeHint.textContent =
+        `Requested amplitude is ${limits.amplitude_min_pct}–${limits.amplitude_max_pct}%; ` +
+        `firmware caps effective output at the reported ${limits.amplitude_ceiling_pct}% ceiling.`;
+    }
+  }
+
+  function updateSweepTimingInputs() {
+    const mode = sweepSelectValue(els.sweepTimingMode, SWEEP_DEFAULTS.timing_mode);
+    if (els.sweepStepCount) els.sweepStepCount.disabled = mode === 'duration';
+    if (els.sweepStepDuration) els.sweepStepDuration.disabled = mode !== 'duration';
+  }
+
+  function populateSweepPositions(sequenceLength, { reset = false } = {}) {
+    const select = els.sweepPosition;
+    if (!select) return;
+    const previous = select.value;
+    const options = [];
+    for (let index = 0; index <= sequenceLength; index += 1) {
+      const option = doc.createElement('option');
+      option.value = String(index);
+      if (index === sequenceLength) {
+        option.textContent =
+          sequenceLength === 0
+            ? 'At end (empty sequence)'
+            : `At end (after step ${sequenceLength})`;
+      } else {
+        option.textContent = `Before step ${index + 1}`;
+      }
+      options.push(option);
+    }
+    select.textContent = '';
+    for (const option of options) select.appendChild(option);
+    let nextValue = String(sequenceLength);
+    if (!reset) {
+      const parsed = Number(previous);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= sequenceLength) {
+        nextValue = String(parsed);
+      }
+    }
+    select.value = nextValue;
+  }
+
+  function clearSweepPreviewList() {
+    if (!els.sweepPreviewList) return;
+    if (typeof els.sweepPreviewList.replaceChildren === 'function') {
+      els.sweepPreviewList.replaceChildren();
+    } else {
+      els.sweepPreviewList.children = [];
+    }
+  }
+
+  function appendSweepPreviewItem(text) {
+    if (!els.sweepPreviewList) return;
+    const item = doc.createElement('li');
+    item.textContent = text;
+    els.sweepPreviewList.appendChild(item);
+  }
+
+  function refreshSweepPreview() {
+    if (!els.sweepPreviewList || !els.sweepDialog) {
+      return { result: null, insertable: false, message: '' };
+    }
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const sequence = state.sequence;
+    const stepCount = Array.isArray(sequence?.steps) ? sequence.steps.length : 0;
+    lastSweepPreviewSequence = state.sequence;
+    lastSweepPreviewLimitsKey = limitsKey(state);
+    lastSweepUploadActive = Boolean(view.uploading);
+    populateSweepPositions(stepCount, { reset: false });
+    updateSweepTimingInputs();
+
+    let result = null;
+    try {
+      result = generateSweep(readSweepConfig(), limits);
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      currentSweepPreview = null;
+      setText(els.sweepSummary, '');
+      setText(els.sweepWarnings, '');
+      clearSweepPreviewList();
+      const message = err.message || String(err);
+      setText(els.sweepMessage, message);
+      setDisabled(els.sweepInsert, true);
+      if (els.sweepInsert) els.sweepInsert.title = message;
+      return { result: null, insertable: false, message, insertIndex: null };
+    }
+
+    currentSweepPreview = result;
+    const cfg = result.config;
+    const progressionLabel = cfg.progression === 'log' ? 'logarithmic' : 'linear';
+    const holdSummary =
+      result.holdDurationMs > 0 ? ` + ${result.holdDurationMs} ms hold` : '';
+    setText(
+      els.sweepSummary,
+      `${result.sweepStepCount} sweep step(s)${result.holdStepCount ? ' + 1 hold' : ''} · ` +
+        `${cfg.start_hz}→${cfg.end_hz} Hz ${progressionLabel} · ` +
+        `${result.sweepDurationMs} ms sweep${holdSummary} · total ${result.totalDurationMs} ms`,
+    );
+    setText(els.sweepWarnings, result.warnings.join(' '));
+
+    clearSweepPreviewList();
+    for (let index = 0; index < result.sweepStepCount; index += 1) {
+      appendSweepPreviewItem(
+        `Step ${index + 1} — ${result.frequencies[index]} Hz — ${result.steps[index].duration_ms} ms`,
+      );
+    }
+    if (result.holdStepCount > 0) {
+      const holdStep = result.steps[result.sweepStepCount];
+      appendSweepPreviewItem(
+        `Step ${result.stepCount} (hold) — ${result.holdFrequencyHz} Hz — ${holdStep.duration_ms} ms`,
+      );
+    }
+
+    const rawPosition = els.sweepPosition ? Number(els.sweepPosition.value) : stepCount;
+    const insertIndex =
+      Number.isInteger(rawPosition) && rawPosition >= 0 && rawPosition <= stepCount
+        ? rawPosition
+        : stepCount;
+    let message = '';
+    let insertable = false;
+    if (stepCount + result.stepCount > limits.max_steps) {
+      const free = Math.max(0, limits.max_steps - stepCount);
+      message =
+        `Cannot insert ${result.stepCount} sweep step(s): the sequence has ` +
+        `${stepCount} of ${limits.max_steps} steps (${free} free). Remove steps or ` +
+        `reduce the sweep; nothing will be inserted.`;
+    } else if (!view.canEditSteps) {
+      message = 'Wait for the current upload to finish before inserting sweep steps.';
+    } else {
+      insertable = true;
+    }
+    setText(els.sweepMessage, message);
+    setDisabled(els.sweepInsert, !insertable);
+    if (els.sweepInsert) els.sweepInsert.title = insertable ? '' : message;
+    return { result, insertable, message, insertIndex };
+  }
+
+  function openSweepDialog() {
+    if (!els.sweepDialog) return null;
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canEditSteps) return null;
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const stepCount = Array.isArray(state.sequence?.steps)
+      ? state.sequence.steps.length
+      : 0;
+    applySweepLimitsToInputs(limits);
+    populateSweepPositions(stepCount, { reset: true });
+    updateSweepTimingInputs();
+    sweepDialogOpen = true;
+    els.sweepDialog.hidden = false;
+    if (typeof els.sweepDialog.showModal === 'function') {
+      try {
+        if (!els.sweepDialog.open) els.sweepDialog.showModal();
+      } catch {
+        els.sweepDialog.open = true;
+      }
+    } else {
+      els.sweepDialog.open = true;
+    }
+    const preview = refreshSweepPreview();
+    if (els.sweepStartHz && typeof els.sweepStartHz.focus === 'function') {
+      els.sweepStartHz.focus();
+    }
+    return preview;
+  }
+
+  function closeSweepDialog() {
+    sweepDialogOpen = false;
+    if (!els.sweepDialog) return;
+    if (typeof els.sweepDialog.close === 'function' && els.sweepDialog.open) {
+      els.sweepDialog.close();
+    }
+    els.sweepDialog.open = false;
+    els.sweepDialog.hidden = true;
+  }
+
+  function insertCurrentSweep() {
+    const preview = refreshSweepPreview();
+    if (!preview.result) return null;
+    const state = store.getState();
+    if (!preview.insertable) {
+      return null;
+    }
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const sequence = state.sequence;
+    const stepCount = Array.isArray(sequence?.steps) ? sequence.steps.length : 0;
+    const rawPosition = els.sweepPosition ? Number(els.sweepPosition.value) : stepCount;
+    const insertIndex =
+      Number.isInteger(rawPosition) && rawPosition >= 0 && rawPosition <= stepCount
+        ? rawPosition
+        : stepCount;
+    try {
+      const next = insertSweepSteps(sequence, preview.result.steps, insertIndex, limits);
+      const insertedCount = preview.result.steps.length;
+      lastSweepAction = {
+        kind: 'insert',
+        snapshot: sequence,
+        startIndex: insertIndex,
+        count: insertedCount,
+      };
+      applyStructuralSequence(next, {}, { preserveSweepResult: true });
+      showSweepResult(
+        `Inserted ${insertedCount} sweep step(s) at ${sweepStepRange(insertIndex, insertedCount)}.`,
+        { showRemove: true, showUndo: true },
+      );
+      closeSweepDialog();
+      return { sequence: next, startIndex: insertIndex, count: insertedCount };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      setText(els.sweepMessage, message);
+      setDisabled(els.sweepInsert, true);
+      if (els.sweepInsert) els.sweepInsert.title = message;
+      if (!(err instanceof SweepValidationError)) {
+        store.setState({ error: describeError(err) });
+      }
+      return null;
+    }
+  }
+
+  function removeInsertedSweep() {
+    if (!lastSweepAction || lastSweepAction.kind !== 'insert') return null;
+    const state = store.getState();
+    if (!buildSequenceViewModel(state).canEditSteps) return null;
+    const { startIndex, count } = lastSweepAction;
+    try {
+      const next = removeSweepSteps(state.sequence, startIndex, count);
+      lastSweepAction = {
+        kind: 'remove',
+        snapshot: state.sequence,
+        startIndex,
+        count,
+      };
+      applyStructuralSequence(next, {}, { preserveSweepResult: true });
+      showSweepResult(
+        `Removed ${count} inserted sweep step(s) from ${sweepStepRange(startIndex, count)}.`,
+        { showRemove: false, showUndo: true },
+      );
+      return next;
+    } catch (err) {
+      showSweepResult(
+        `Could not remove inserted sweep steps: ${err && err.message ? err.message : String(err)}`,
+        { showRemove: false, showUndo: true },
+      );
+      return null;
+    }
+  }
+
+  function undoSweepEdit() {
+    if (!lastSweepAction || !lastSweepAction.snapshot) return null;
+    const state = store.getState();
+    if (!buildSequenceViewModel(state).canEditSteps) return null;
+    const restored = lastSweepAction.snapshot;
+    lastSweepAction = null;
+    applyStructuralSequence(restored, {}, { preserveSweepResult: true });
+    showSweepResult('Undid the last sweep edit — the previous sequence is restored.', {
+      showRemove: false,
+      showUndo: false,
+    });
+    return restored;
   }
 
   function setInputValue(input, value) {
@@ -594,6 +1003,14 @@ export function mountSequenceEditor({
           ? 'Wait for the upload to finish.'
           : `Device limit is ${view.maxSteps} steps.`;
     }
+    setDisabled(els.sweepOpen, !view.canEditSteps);
+    if (els.sweepOpen) {
+      els.sweepOpen.title = view.canEditSteps ? '' : 'Wait for the upload to finish.';
+    }
+    if (els.sweepRemove) setDisabled(els.sweepRemove, !view.canEditSteps);
+    if (els.sweepUndo) {
+      setDisabled(els.sweepUndo, !view.canEditSteps || !lastSweepAction);
+    }
     setDisabled(els.importButton, !view.canImport);
     setDisabled(els.exportButton, !view.canExport);
     setDisabled(els.upload, !view.canUpload);
@@ -645,6 +1062,14 @@ export function mountSequenceEditor({
       lastLimits = lk;
     }
     updateNonStep(view);
+    if (
+      sweepDialogOpen &&
+      (state.sequence !== lastSweepPreviewSequence ||
+        lk !== lastSweepPreviewLimitsKey ||
+        Boolean(view.uploading) !== lastSweepUploadActive)
+    ) {
+      refreshSweepPreview();
+    }
     return view;
   }
 
@@ -773,6 +1198,72 @@ export function mountSequenceEditor({
     });
   }
 
+  if (els.sweepOpen) {
+    els.sweepOpen.addEventListener('click', () => {
+      if (els.sweepOpen.disabled) return;
+      openSweepDialog();
+    });
+  }
+  for (const control of [
+    els.sweepMotor1,
+    els.sweepMotor2,
+    els.sweepMotor3,
+    els.sweepWaveform,
+    els.sweepProgression,
+    els.sweepTimingMode,
+    els.sweepStartHz,
+    els.sweepEndHz,
+    els.sweepTotalDuration,
+    els.sweepStepCount,
+    els.sweepStepDuration,
+    els.sweepAmplitude,
+    els.sweepPhase,
+    els.sweepRamp,
+    els.sweepHold,
+  ]) {
+    if (!control) continue;
+    control.addEventListener('input', () => refreshSweepPreview());
+    control.addEventListener('change', () => refreshSweepPreview());
+  }
+  if (els.sweepPosition) {
+    els.sweepPosition.addEventListener('change', () => refreshSweepPreview());
+  }
+  if (els.sweepClose) {
+    els.sweepClose.addEventListener('click', () => closeSweepDialog());
+  }
+  if (els.sweepCancel) {
+    els.sweepCancel.addEventListener('click', () => closeSweepDialog());
+  }
+  if (els.sweepInsert) {
+    els.sweepInsert.addEventListener('click', () => {
+      if (els.sweepInsert.disabled) return;
+      insertCurrentSweep();
+    });
+  }
+  if (els.sweepRemove) {
+    els.sweepRemove.addEventListener('click', () => {
+      if (els.sweepRemove.disabled) return;
+      removeInsertedSweep();
+    });
+  }
+  if (els.sweepUndo) {
+    els.sweepUndo.addEventListener('click', () => {
+      if (els.sweepUndo.disabled) return;
+      undoSweepEdit();
+    });
+  }
+  if (els.sweepDialog) {
+    els.sweepDialog.addEventListener('close', () => {
+      sweepDialogOpen = false;
+      els.sweepDialog.hidden = true;
+    });
+    els.sweepDialog.addEventListener('cancel', () => {
+      sweepDialogOpen = false;
+      els.sweepDialog.hidden = true;
+    });
+  }
+
+  clearSweepResult();
   render(store.getState());
 
   return {
@@ -780,6 +1271,13 @@ export function mountSequenceEditor({
     render,
     importText,
     exportText,
+    openSweepDialog,
+    closeSweepDialog,
+    refreshSweepPreview,
+    insertCurrentSweep,
+    removeInsertedSweep,
+    undoSweepEdit,
+    getSweepPreview: () => currentSweepPreview,
     getStepNodes: () => stepNodes,
     dispose() {
       disposed = true;

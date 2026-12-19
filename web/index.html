@@ -353,6 +353,7 @@
             </p>
             <div class="actions" role="group" aria-label="Sequence editing and upload">
               <button id="sequence-add-step" type="button">Add step</button>
+              <button id="sequence-generate-sweep-button" type="button">Generate sweep…</button>
               <button id="sequence-upload-button" type="button" class="primary">Upload to device</button>
               <button id="sequence-upload-cancel" type="button" hidden>Cancel upload</button>
             </div>
@@ -372,6 +373,14 @@
             optimistic guess.
           </p>
         </div>
+        <div id="sequence-sweep-result" class="sweep-result" hidden>
+          <p id="sequence-sweep-result-text" class="sweep-result-text" role="status" aria-live="polite"></p>
+          <div id="sequence-sweep-result-actions" class="actions" role="group" aria-label="Sweep edit actions">
+            <button id="sequence-sweep-remove-button" type="button">Remove inserted sweep steps</button>
+            <button id="sequence-sweep-undo-button" type="button">Undo</button>
+          </div>
+        </div>
+
         <div id="sequence-steps" class="sequence-steps"></div>
         <template id="sequence-step-template">
           <article class="sequence-step" data-role="sequence-step">
@@ -467,6 +476,111 @@
             </div>
           </article>
         </template>
+        <dialog
+          id="sequence-sweep-dialog"
+          class="sweep-dialog"
+          aria-labelledby="sequence-sweep-heading"
+          hidden
+        >
+          <div class="sweep-dialog-body">
+            <header class="sweep-dialog-header">
+              <h3 id="sequence-sweep-heading">Generate sweep</h3>
+              <button id="sequence-sweep-close-button" type="button" aria-label="Close sweep dialog">Close</button>
+            </header>
+            <p class="hint">
+              Builds ordinary sequence steps with the existing step schema — no firmware change.
+              The sweep spans the total duration across the chosen step count or step duration;
+              an optional hold adds one extra step at the end frequency. Inserting is all-or-nothing:
+              if the 128-step limit would be exceeded, nothing is inserted.
+            </p>
+            <fieldset class="sweep-fieldset">
+              <legend>Motors to sweep</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-sweep-motor-1" checked>
+                  <span>Motor 1 (TDM slot 0)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-sweep-motor-2" checked>
+                  <span>Motor 2 (TDM slot 1)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-sweep-motor-3" checked>
+                  <span>Motor 3 (TDM slot 2)</span>
+                </label>
+              </div>
+              <p class="hint">
+                Selected motors sweep together through every frequency. Unselected motors are
+                written Off (silent, 0 Hz) in every generated step.
+              </p>
+            </fieldset>
+            <div class="sweep-grid">
+              <label>Waveform
+                <select id="sequence-sweep-waveform">
+                  <option value="1">Sine</option>
+                  <option value="2">Triangle</option>
+                  <option value="3">Pulse (50 % square)</option>
+                </select>
+              </label>
+              <label>Progression
+                <select id="sequence-sweep-progression">
+                  <option value="linear">Linear</option>
+                  <option value="log">Logarithmic</option>
+                </select>
+              </label>
+              <label>Start frequency (Hz)
+                <input type="number" id="sequence-sweep-start-hz" min="20" max="1000" step="1" value="20" inputmode="numeric">
+              </label>
+              <label>End frequency (Hz)
+                <input type="number" id="sequence-sweep-end-hz" min="20" max="1000" step="1" value="1000" inputmode="numeric">
+              </label>
+              <label>Timing basis
+                <select id="sequence-sweep-timing-mode">
+                  <option value="count">Step count</option>
+                  <option value="duration">Step duration</option>
+                </select>
+              </label>
+              <label>Total sweep duration (ms)
+                <input type="number" id="sequence-sweep-total-duration" min="1" max="65535" step="1" value="20000" inputmode="numeric">
+              </label>
+              <label id="sequence-sweep-step-count-label">Step count
+                <input type="number" id="sequence-sweep-step-count" min="1" max="128" step="1" value="40" inputmode="numeric">
+              </label>
+              <label id="sequence-sweep-step-duration-label">Step duration (ms)
+                <input type="number" id="sequence-sweep-step-duration" min="1" max="65535" step="1" value="500" inputmode="numeric" disabled>
+              </label>
+              <label>Amplitude (%)
+                <input type="number" id="sequence-sweep-amplitude" min="0" max="100" step="1" value="10" inputmode="numeric">
+              </label>
+              <label>Phase (°)
+                <input type="number" id="sequence-sweep-phase" min="0" max="360" step="1" value="0" inputmode="numeric">
+              </label>
+              <label>Ramp (ms)
+                <input type="number" id="sequence-sweep-ramp" min="20" max="5000" step="1" value="50" inputmode="numeric">
+              </label>
+              <label>Hold at end (ms, 0 = none)
+                <input type="number" id="sequence-sweep-hold" min="0" max="65535" step="1" value="0" inputmode="numeric">
+              </label>
+              <label>Insert position
+                <select id="sequence-sweep-position"></select>
+              </label>
+            </div>
+            <p id="sequence-sweep-amplitude-hint" class="hint">
+              Requested amplitude is 0–100%; firmware caps effective output at its reported ceiling.
+            </p>
+            <details class="sweep-preview" open>
+              <summary>Sweep preview</summary>
+              <p id="sequence-sweep-summary" class="sweep-preview-summary" role="status" aria-live="polite"></p>
+              <p id="sequence-sweep-warnings" class="hint" role="status" aria-live="polite"></p>
+              <ol id="sequence-sweep-preview-list" class="sweep-preview-list"></ol>
+            </details>
+            <p id="sequence-sweep-message" class="sweep-message" role="alert"></p>
+            <div class="actions">
+              <button id="sequence-sweep-insert-button" type="button" class="primary">Insert sweep</button>
+              <button id="sequence-sweep-cancel-button" type="button">Cancel</button>
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <section class="card" aria-labelledby="safety-heading">
