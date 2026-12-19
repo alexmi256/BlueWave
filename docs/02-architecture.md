@@ -95,15 +95,16 @@ clamps to its own safety constants whatever the client sends.
   `docs/protocol.md`). Ramp semantics are defined once in `docs/protocol.md`; the engine tests
   assert continuity (bounded sample-to-sample change), not a particular curve beyond the spec.
 - **Safety ceiling enforcement:** after all mixing/global scaling the engine applies the amplitude
-  clamp (from the limits header, backed by H5), the frequency clamp (minimum 20 Hz; ceiling 1000 Hz
-  by default, compile-time constant per Q6), and refuses zero-Hz "DC" output — a zero-frequency
+  clamp (from the limits header; provisional conservative defaults <= 10 % initial amplitude until
+  H5's empirical temperature checks), the frequency clamp (minimum 20 Hz; ceiling 1000 Hz by
+  default, compile-time constant per Q6), and refuses zero-Hz "DC" output — a zero-frequency
   request is treated as off/silence.
 
 ### 3.3 Output profiles
 
 | Profile | I2S mode | Frame | Sample rate | Active motors | Used in |
 |---|---|---|---|---|---|
-| `std_bringup` | Standard Philips, 2 slots | 2 × 16-bit | 16 kHz | slot 0 (left) only | F1 bring-up, H5 bench, M1 spike |
+| `std_bringup` | Standard Philips, 2 slots | 2 × 16-bit | 16 kHz | slot 0 (left) only | F1 bring-up, H5 empirical temperature runs, ME1 spike |
 | `tdm8_16` | TDM, PCM-short frame sync | 8 × 16-bit = 128 BCLK, all 8 slots enabled, 0–2 populated, 3–7 zero | 16 kHz | 0, 1, 2 | M3 onward |
 
 A single compile-time profile constant selects the backend; the engine, protocol and web app are
@@ -151,7 +152,7 @@ channel) and changes only `i2s_out` plus wiring, not the protocol, synth or web 
 | I2 | Motor channels are independent: parameters of one voice never change another's phase, frequency or amplitude. | F2 tests, W5 hardware test |
 | I3 | Inactive/unfitted channels produce exact zero samples and are not silently driven. The engine still keeps their state. | F2, F4 tests + hardware isolation test |
 | I4 | Sequence playback is autonomous: once STARTed, no BLE connection, page state or heartbeat is needed; the device keeps looping on its sample clock. | F3, F6 tests + disconnect test |
-| I5 | Safety limits are enforced in firmware after all scaling, using constants traceable to a recorded measurement; client input cannot raise them. | F2, F5, H5 |
+| I5 | Safety limits are enforced in firmware after all scaling, using constants traceable to a recorded limit or documented provisional assumption/empirical temperature check; client input cannot raise them. | F2, F5, H5 |
 | I6 | Fail-safe boot and storage: at power-up motors are silent until a valid command/autoplay; absent/corrupt/wrong-version presets are ignored with an error status, never partially applied. | F7, F5 tests |
 | I7 | Live output is leased: on BLE disconnect or heartbeat timeout in live mode the engine ramps all motors to silence within the specified time. Only an explicitly STARTed sequence is exempt. | F5, F6 tests + hardware test |
 | I8 | One source of truth for protocol bytes: `docs/protocol.md`, with matching JS codec, firmware parser and hex fixtures in the same PR. | W1, W3, F5, CI |
@@ -188,7 +189,7 @@ channel) and changes only `i2s_out` plus wiring, not the protocol, synth or web 
 | Partial sequence upload then disconnect | Staging buffer discarded/not committed; active sequence unaffected; no partial playback |
 | Preset blob corrupt or wrong version | Ignored; error status; motors silent; no autoplay |
 | I2S backend fault (no DMA data) | `auto_clear` makes DMA output zeros; motors stop; firmware logs an error if detectable |
-| Motor overheats / buzzes harshly | User stops with all-stop or power; H5 records the ceiling and instructions; firmware clamp limits continuous amplitude |
+| Motor overheats / buzzes harshly | User stops with all-stop or power; H5 records the ceiling and instructions from empirical temperature checks; firmware clamp limits continuous amplitude |
 | Browser lacks Web Bluetooth / page served over HTTP | Page explains requirement and stays inert; no connect attempt |
 
 ## 7. Not designed in v0.1 (deferred)

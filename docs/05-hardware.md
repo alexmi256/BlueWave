@@ -1,18 +1,27 @@
 # 05 — Hardware notes
 
-This file is the working hardware reference for BlueWave. Everything marked **proposed** is
-confirmed or corrected by the issue named beside it before it is treated as fact.
+This file is the working hardware reference for BlueWave. Owner decision (2026-12-18): no
+multimeter bench measurements. Motor limits are provisional/unmeasured and the generic AliExpress
+MAX98357A breakouts' on-board straps are assumed until F4's empirical channel-isolation test. The
+pin map source is WeAct Studio vendor schematic/pin documentation plus the esptool-identified
+module; a physical silkscreen check is optional, not a gate. Items marked **assumed/provisional**
+are replaced only when an empirical check (F4, H5) records a result here.
 
 ## 1. Parts
 
 | Ref | Part | Qty | Notes |
 |---|---|---|---|
-| U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. N16R8 = 16 MB flash, 8 MB octal PSRAM |
-| A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | One per motor; I2S/TDM input, BTL speaker output, no MCLK needed |
-| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found** (H1 measures) |
+| U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
+| A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
+| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found; unmeasured** (owner decision: no multimeter bench pass). Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g; initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
 | PS1 | 5 V supply, ≥3 A (final value from H4 power budget) | 1 | Barrel/screw-terminal or USB-C; bench supply with current limit preferred for bring-up |
 
-## 2. Proposed pin map (confirm against the board in H3)
+## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
+
+Source: WeAct Studio vendor schematic and pin documentation for the ESP32-S3 Core N16R8, plus the
+module identified by esptool (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM). H3 records this pin map
+in docs/05 section 2; a physical silkscreen check is optional and not a gate, and no multimeter
+measurement is required.
 
 | Signal | ESP32-S3 GPIO | Connects to | Notes |
 |---|---|---|---|
@@ -22,14 +31,20 @@ confirmed or corrected by the issue named beside it before it is treated as fact
 | GND | GND pins | Amp `GND`, PSU negative, motor return is BTL (do **not** ground it) | Common ground, star at PSU/bulk cap |
 | 5 V | VIN pin / PSU | Amp `VIN` of each board, PSU +5 V | Local decoupling at each amp |
 
-- **Avoid:** GPIO35–37 (octal PSRAM on N16R8 — confirm on board), GPIO19/20 (native USB), GPIO26–32
-  (module internal SPI flash, not exposed), GPIO43/44 (UART0), strapping pins GPIO0/3/45/46, and
-  GPIO48 if it is the on-board RGB LED. Do not put a pull-up or load on strapping pins.
+- **Avoid:** GPIO35–37 (octal PSRAM on N16R8), GPIO19/20 (native USB), GPIO26–32 (module internal
+  SPI flash, not exposed), GPIO43/44 (UART0), strapping pins GPIO0/3/45/46, and GPIO48 if it is the
+  on-board RGB LED. Do not put a pull-up or load on strapping pins.
 - MCLK is not needed by MAX98357A; leave it unassigned.
 - In TDM the ESP32-S3 only needs one I2S peripheral for all three motors. Its second I2S peripheral
   is unused (it is the fallback in ADR 0001 if TDM fails on hardware).
 
 ## 3. MAX98357A wiring and channel strapping
+
+**The strap table is assumed for generic AliExpress breakout boards.** Owner decision (2026-12-18):
+H2 is a closed as-not-planned decision record; the boards' on-board `SD`/`GAIN` resistors are
+unverified and no continuity/resistance bench measurement is taken. The wiring follows the
+MAX98357A datasheet Table 7 / AN6643 Table 2 assuming `SD_MODE` direct high; F4's empirical
+channel-isolation test is the verification.
 
 Every board is wired the same way except for the `GAIN` pin:
 
@@ -43,12 +58,24 @@ Every board is wired the same way except for the `GAIN` pin:
   `GAIN_SLOT` together (datasheet Table 7, AN6643 Table 2). With SD_MODE high (= VDD), GAIN to
   GND/VDD/float selects channels 0/1/2. If SD ends up pulled up through a resistor (e.g. a module's
   on-board pull-up) the voltage can fall into the `RLARGE` band, where the same GAIN states select
-  channels 5/6/7 instead. Wiring the `SD` pin straight to `VIN` bypasses any on-board pull-up; H2
-  verifies on the actual boards that nothing else (like a resistor to GND) forms a divider.
-- **Module check (H2):** identify the breakout revision, photograph it, measure continuity/resistance
-  from `SD` and `GAIN` to `VIN`/`GND`, and record whether any trace needs cutting or a resistor
-  removing. Confirm that the `VIN` rail used is 5 V (amp supply range 2.5–5.5 V) and the speaker
-  terminals are the differential BTL pair.
+  channels 5/6/7 instead. Wiring the `SD` pin straight to `VIN` is assumed to bypass any on-board
+  pull-up on generic modules; no physical board check is a gate.
+- **Assume, do not measure (H2 closed):** the generic breakouts are assumed to have standard
+  MAX98357A pinouts, work with `SD` tied directly to `VIN`, and have differential BTL `+`/`−`
+  speaker terminals. No trace cutting, resistor removal or board inspection is required before the
+  build; record any board difference noticed during assembly. F4 verifies the actual channel
+  selection on hardware.
+- **If a board selects the wrong TDM channel (F4 / bring-up):** stop and check, in order:
+  1. Verify the wiring and `SD_MODE`/`GAIN_SLOT` combination against MAX98357A datasheet Table 7 /
+     AN6643 Table 2 (`SD` tied directly to `VIN`; `GAIN` GND / `VIN` / float for channels 0 / 1 / 2),
+     plus BCLK/LRCLK/frame-sync timing and 3.3 V logic levels.
+  2. Try the alternate SD pull-up band: if the module's on-board network places `SD_MODE` in the
+     `RLARGE` band, the same `GAIN` choices select channels 5 / 6 / 7 (Table 7). Use that band as an
+     empirical workaround only if it restores correct independent channels, and record the strap
+     wiring used.
+  3. If TDM still does not decode or isolate correctly, stop, record the failing evidence, and fall
+     back to ADR 0001's two-bus standard-I2S plan (I2S0 stereo L/R for motors 1–2 and I2S1 left for
+     motor 3) rather than hacking around it.
 - **Speaker output:** connect the motor's two leads between the board's `+` and `−` speaker
   terminals. Never connect either lead to ground. Assign a polarity convention (e.g. red = `+`) and
   keep it identical for M1–M3 so phase offsets are meaningful; if a motor is wired reversed,
@@ -83,17 +110,19 @@ MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this c
 Standard I2S (Philips), stereo 2-slot frame, 16-bit, 16 kHz, mono data placed in the left slot, MCLK
 unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the final multi-motor mode.
 
-## 4. Power and electrical notes (first pass; H3/H4 finalise)
+## 4. Power and electrical notes (conservative provisional values; H3 documents, H4 finalises)
 
-- **Drive level reference.** Foster 639897 is rated 1.0 Vrms into 5.7 Ω → 0.175 W, 0.175 A rms.
-  643235 is unmeasured; begin at low digital amplitude (10 % of full scale or less) and confirm
-  voltage across the coil and motor temperature before raising anything (H1/H5). The MAX98357A can
-  deliver watts into 4 Ω, far more than a small voice coil's rated dissipation; the amp's own
-  current limit protects the amp, not the actuator. Firmware ceilings are the primary protection.
-- **Average vs peak current.** Three motors at the 0.175 W reference level draw about 0.53 W of
+- **Drive level reference (provisional/unmeasured).** Foster 639897 is rated 1.0 Vrms into 5.7 Ω →
+  0.175 W, 0.175 A rms. FOSTER 643235 is unmeasured and the owner will not take multimeter bench
+  measurements. Begin at a conservative digital amplitude ≤10 % of full scale and do not raise it
+  without on-device temperature checks showing margin (H5). The MAX98357A can deliver watts into
+  4 Ω, far more than a small voice coil's rated dissipation; the amp's own current limit protects
+  the amp, not the actuator. Firmware ceilings are the primary protection.
+- **Average vs peak current.** Three motors at the 0.175 W provisional reference draw about 0.53 W of
   acoustic/mechanical power (≈0.6 W from 5 V after amp losses), while ESP32-S3 peaks (radio + CPU)
   and amp transient peaks add headroom. A 5 V ≥3 A supply is the recommended starting rating; H3
-  computes and documents the final figure.
+  computes the power budget and H4 finalises it from the provisional reference (no bench
+  measurement required).
 - **Decoupling.** Place bulk capacitance (e.g. 470 µF low-ESR) near the amp VIN distribution point
   and local ceramic decoupling (10 µF + 0.1 µF) at each amp VIN–GND. Keep the high-current 5 V and
   ground loop short and separate from the I2S lines; star ground at the supply/bulk cap.
@@ -105,26 +134,27 @@ unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the fina
 - **Shielding/EMI:** filterless class-D outputs switch at high frequency; keep motor leads short and
   twisted, away from the I2S clock lines where practical. The voice-coil inductance and the plate
   act as the load; no output LC filter is required by the datasheet.
-- **Thermal:** voice-coil actuators heat with sustained drive. Record temperatures in H5 and include
-  motor/amp temperature checks in M4's 30-minute run.
+- **Thermal:** voice-coil actuators heat with sustained drive. On-device temperature checks replace
+  bench measurements: record motor/amp/ambient temperatures during H5 runs (starting at ≤10 %
+  digital amplitude) and include motor/amp temperature checks in M4's 30-minute run.
 
-## 5. Mechanical interface (planned; M1/M2)
+## 5. Mechanical interface (planned; ME1/ME2)
 
 - Motors sit on a circle under the plate, **120° apart**, with a consistent vibration axis and
-  polarity (plan assumption Q2: axis normal to the plate; revisit after M1's spike). Each motor is
-  rigidly coupled to the plate (clamp, bracket or adhesive chosen in M1/M2) so vibration reaches the
-  plate rather than the frame.
+  polarity (plan assumption Q2: axis normal to the plate; revisit after ME1's spike). Each motor is
+  rigidly coupled to the plate (clamp, bracket or adhesive chosen in ME1/ME2) so vibration reaches
+  the plate rather than the frame.
 - Motor leads are labelled M1/M2/M3 with polarity marked; the harness plan is issue H4.
 - Plate material, thickness, size and media (salt/sand) start as described in the brief's open
-  questions and are refined by the spike (M1) and catalogue experiments (M3).
+  questions and are refined by the spike (ME1) and catalogue experiments (ME3).
 
 ## 6. Where the numbers live
 
-| Data | Owner | Location when measured |
+| Data | Owner | Location / status |
 |---|---|---|
-| Motor DCR, dimensions, polarity | H1 | this file + docs/media/H1/ |
-| Breakout revision & strap verification | H2 | this file + docs/media/H2/ |
-| Pin map verification vs board | H3 | section 2 of this file |
-| Drive ceilings (amplitude %, freq limits, duty) | H5 | this file + firmware limits header |
+| Motor DCR, dimensions, polarity | Not measured (H1 closed as not-planned decision record) | Provisional 639897 reference and ≤10 % initial digital amplitude in this file; on-device temperature checks in H5; polarity convention applied at wiring (section 3) |
+| Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
+| Pin map | H3 | Section 2 of this file (WeAct vendor pin docs + esptool-identified module; silkscreen check optional, not a gate) |
+| Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
 | TDM frame scope captures & channel isolation | F4 | docs/media/F4/ + comment |
-| Plate feasibility & pattern catalogue | M1, M3 | docs/07-plate-feasibility.md (M1), docs/08-pattern-catalogue.md (M3) |
+| Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |

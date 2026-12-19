@@ -28,8 +28,9 @@ MILESTONES = [
     (
         "M1",
         "M1 — Bench recon and hardware facts",
-        "Measure the actual kit, verify MAX98357A breakout channel straps, confirm the pin map. "
-        "Docs and bench notes only.",
+        "Record hardware decisions and lock the wiring facts before code: H1/H2 closed as "
+        "not-planned decision records, H3 vendor-doc pin map + wiring/power/safety guide "
+        "from provisional limits. Docs only.",
     ),
     (
         "M2",
@@ -64,38 +65,45 @@ EPICS = [
         "labels": ["area:hardware", "epic"],
         "body": """## Context
 
-Hardware facts gate every other area. The kit is 4 FOSTER 643235 actuators, 5 MAX98357A
-breakouts and a WeAct ESP32-S3 Core N16R8; only the ESP32-S3 and MAX98357A are publicly
-documented. This epic measures the motors, verifies the actual amplifier board straps against the
-MAX98357A TDM channel table, locks the pin map and produces the wiring/power guide for the
-single-motor bench and the three-motor TDM bus, plus the thermal ceiling constants the firmware
-must enforce. See docs/01-research-findings.md and docs/05-hardware.md.
+Hardware facts gate every other area. The kit is 4 FOSTER 643235 actuators, 5 generic
+MAX98357A breakouts and a WeAct ESP32-S3 Core N16R8; only the ESP32-S3 and MAX98357A are publicly
+documented. Owner decision (2026-12-18): no multimeter bench measurements. H1 and H2 are closed
+as not-planned decision records with conservative provisional assumptions. This epic records the
+pin map and single-motor wiring/power/safety guide from WeAct vendor pin docs and provisional
+limits (H3), the three-motor TDM bus/harness (H4), and empirical drive-limit temperature checks
+(H5); F4 empirically verifies the assumed breakout straps and channel isolation. See
+docs/01-research-findings.md and docs/05-hardware.md.
 
 ## Goal
 
-All hardware facts needed by firmware and mechanics are measured, verified on the kit and written
-in docs/05-hardware.md; no wiring or ceiling is based on an unverified guess.
+Hardware facts needed by firmware and mechanics are documented from vendor pin docs, datasheet
+tables and recorded conservative assumptions: the single-motor wiring/power/safety guide is ready
+to follow without a multimeter pass, F4's channel-isolation test verifies the assumed straps, and
+H5 records empirical temperature-check ceilings with documented fallbacks.
 
 ## Children
 
 | order | ticket | milestone | what it is |
 |---|---|---|---|
-| 1 | {{H1}} | M1 | Measure the four FOSTER 643235 motors (DCR, dimensions, polarity) |
-| 2 | {{H2}} | M1 | Verify MAX98357A breakout revisions and TDM channel-strap wiring |
-| 3 | {{H3}} | M1 | Verified pin map + single-motor wiring, power and safety guide |
+| 1 | {{H1}} | M1 | Closed as not planned: FOSTER 643235 decision record (unmeasured; provisional 639897 reference) |
+| 2 | {{H2}} | M1 | Closed as not planned: generic MAX98357A strap decision record (assumed; F4 test) |
+| 3 | {{H3}} | M1 | Pin map + single-motor wiring, power and safety guide from vendor docs and provisional limits |
 | 4 | {{H4}} | M3 | Three-motor TDM bus wiring and harness plan |
-| 5 | {{H5}} | M2 | Thermal/acoustic drive-limit measurement and ceiling constants |
+| 5 | {{H5}} | M2 | Empirical motor temperature checks and drive-ceiling constants |
 
 ## Dependencies
 
-{{H3}} needs {{H1}} and {{H2}}. {{H4}} needs {{H3}} and {{H2}}. {{H5}} needs {{H1}} and {{F1}}.
+{{H3}} has no dependencies (H1/H2 are closed decision records). {{H4}} needs {{H3}}. {{H5}}
+needs {{F1}}.
 
 ## Invariants
 
 - docs/05-hardware.md is the single hardware reference; pins, straps and ceilings are only changed
-  with a measurement or a datasheet table recorded there.
-- MAX98357A TDM: SD tied directly high (VIN); GAIN=GND/VDD/float selects slots 0/1/2; 8 x 16-bit
-  frame at 16 kHz (ADR 0001).
+  with a recorded datasheet table, documented provisional assumption, or empirical check (F4/H5)
+  recorded there.
+- MAX98357A TDM: SD tied directly high (VIN); GAIN=GND/VDD/float selects slots 0/1/2 assuming
+  generic-module straps (H2 closed decision record); 8 x 16-bit frame at 16 kHz (ADR 0001); F4
+  empirically verifies channel isolation and the two-bus fallback.
 - BTL speaker outputs are differential; no motor lead is grounded. Safety rules in AGENTS.md apply.
 
 ## Maintenance rule
@@ -239,7 +247,7 @@ and the thermal limits from {{H5}}.
 
 A built, documented rig with three motors positioned at 120 degrees, a reproducible pattern
 catalogue (including sequence JSON files), and a standalone enclosed unit that runs for 30 minutes
-within the measured limits.
+within the limits recorded in docs/05-hardware.md (updated by H5 empirical temperature checks).
 
 ## Children
 
@@ -257,8 +265,7 @@ within the measured limits.
 
 ## Invariants
 
-- Motor drive during experiments stays inside the limits measured in H5/docs/05-hardware.md; start
-  low and check temperature.
+- Motor drive during experiments stays inside the conservative provisional limits in docs/05-hardware.md and the limits recorded by H5 empirical temperature checks; start at <= 10 % initial amplitude and check temperature.
 - Every pattern in the catalogue is reproducible from recorded parameters/sequence JSON plus the
   documented plate/media setup.
 - Motor polarity and orientation conventions from docs/05-hardware.md and H4 are preserved.
@@ -327,31 +334,37 @@ CHILDREN = [
         "milestone": "M1",
         "labels": ["area:hardware", "spike"],
         "deps": [],
-        "body": """## Context
+        "body": """## Status
 
-No public datasheet for FOSTER 643235 was found; docs/01-research-findings.md uses Foster
-ACOUSTICHAPTIC 639897 (5.7 ohm, 1.0 Vrms, 65 Hz, 28 g, 2.61 Gp-p at 65 Hz) only as a provisional
-reference. Every electrical ceiling, the power budget and the wiring guide depend on measurements
-of the four motors actually on hand.
+Closed as not planned — decision record (owner decision, 2026-12-18). The owner will not take
+multimeter bench measurements. The original measurement scope and acceptance criteria are
+withdrawn; this issue is not a gate for {{H3}}, firmware or mechanics.
 
-## Scope
+## Owner decision
 
-- Measure DC resistance of all four motors with a multimeter; record meter model/date and each
-  reading.
-- Record dimensions, mass, lead length, connector type, lead colours and any markings; take
-  labelled photos into `docs/media/H1/` (no serial numbers/host strings).
-- Assign and physically mark a polarity convention (e.g. red = `+`); note whether leads are
-  consistent across the four units.
-- Add a "FOSTER 643235 measurements" section to `docs/05-hardware.md` with the per-motor table and
-  comparison against the 639897 reference.
+FOSTER 643235 (DualSense voice-coil actuator) remains unmeasured: no public datasheet exists,
+and DCR, impedance, dimensions, mass and markings are not bench-measured. Keep the conservative
+assumptions below and use empirical checks instead of a measurement pass.
 
-## Acceptance criteria
+## Conservative assumptions in use
 
-- [ ] Table lists DCR for all 4 motors plus mean/min/max; method and date recorded.
-- [ ] Dimensions, mass, lead colour/connector and markings documented; photos committed under `docs/media/H1/`.
-- [ ] Polarity convention marked on every motor and recorded; any unit that differs is noted.
-- [ ] Comparison with 639897 states the ratio/delta explicitly; unresolved spec items marked with the unknown mark (❓).
-- [ ] `docs/05-hardware.md` updated and committed.
+- Provisional drive reference remains Foster 639897: 5.7 ohm, 1.0 Vrms, 65 Hz, 28 g (0.175 W
+  arithmetic reference). It is explicitly a different part, not a 643235 rating.
+- Initial digital amplitude is capped at <= 10 % of full scale; frequency floor is 20 Hz and DC
+  drive is forbidden.
+- Mounting uses conservative clearance for the motors on hand, with fit checked against the
+  physical part during the {{ME2}} build (not a bench measurement gate).
+- Polarity is assigned by a consistent lead-colour convention (e.g. red = `+`) when wiring
+  M1–M3; any reversed motor is noted and compensated by a 180° phase offset in software.
+
+## Empirical checks replacing measurements
+
+- Electrical/thermal limits: on-device temperature checks in {{H5}} at the conservative <= 10 %
+  initial amplitude, raising nothing until temperatures show margin; firmware clamps remain the
+  primary protection (R8).
+- Presence, wiring and continuity: {{F1}} single-motor bring-up and {{ME1}} sand spike show the
+  motor responds and ramps correctly; {{F4}} channel isolation confirms motors 1/2/3 map to
+  their intended slots. No per-motor DCR table or bench photos are required.
 """,
     },
     {
@@ -360,34 +373,36 @@ of the four motors actually on hand.
         "milestone": "M1",
         "labels": ["area:hardware"],
         "deps": [],
-        "body": """## Context
+        "body": """## Status
 
-MAX98357A TDM channel selection is a combination of `SD_MODE` and `GAIN_SLOT` (datasheet Table 7 /
-AN6643 Table 2; docs/01-research-findings.md). The proposed wiring in docs/05 requires `SD` tied
-directly to `VIN` (direct high) and `GAIN` strapped GND / VIN / floating for TDM slots 0 / 1 / 2.
-Breakout modules vary in on-board resistors, so the actual boards must be checked before trusting
-the strap table.
+Closed as not planned — decision record (owner decision, 2026-12-18). No board inspection,
+photo pass or continuity/resistance measurement is required. The original measurement scope and
+acceptance criteria are withdrawn; this issue is not a gate for {{H3}}, {{H4}} or {{F4}}.
 
-## Scope
+## Owner decision
 
-- Inspect and photograph all 5 boards (front/back); record silkscreen revision and chip marking.
-- With power off, measure continuity/resistance from `SD` to `VIN`/`GND` and from `GAIN` to
-  `VIN`/`GND`; identify on-board resistor values and whether tying `SD` directly to `VIN` bypasses
-  any divider.
-- Confirm the speaker terminals are the differential BTL pair and identify the `VIN` pin and the
-  module supply range.
-- Decide per-board strapping: A1 (motor 1) GAIN to GND, A2 (motor 2) GAIN to VIN, A3 (motor 3) GAIN
-  floating, SD to VIN direct on all three; list whether any trace cut / resistor removal is needed;
-  assign the two spares.
-- Record the per-board table and a "how to verify" note in `docs/05-hardware.md` section 3 with
-  photos in `docs/media/H2/`.
+The MAX98357A breakouts on hand are generic AliExpress boards whose on-board `SD`/`GAIN`
+resistors are unverified. No physical verification pass is scheduled: assume the standard
+datasheet Table 7 strap wiring for generic modules and verify it empirically in {{F4}}'s
+channel-isolation test.
 
-## Acceptance criteria
+## Conservative assumptions in use
 
-- [ ] Per-board table: board ID, revision, measured SD-VIN / SD-GND / GAIN-VIN / GAIN-GND, required mod, planned role (A1/A2/A3/spare).
-- [ ] Explicit statement (quoting the datasheet table) that SD direct high plus GAIN GND/VDD/float selects TDM channels 0/1/2, or the exact deviation found.
-- [ ] Photo of each board and of modified pads if any; no identifying strings.
-- [ ] `docs/05-hardware.md` section 3 updated with a verification procedure (what to measure before power-on).
+- MAX98357A TDM channel selection follows datasheet Table 7 / AN6643 Table 2: `SD` tied directly
+  to `VIN` (SD_MODE direct high); `GAIN` GND / VIN / float selects TDM channels 0 / 1 / 2 =
+  motors 1 / 2 / 3; TDM gain is fixed at 12 dB.
+- No trace cutting or resistor removal is assumed. Breakouts are assumed to have differential
+  BTL `+`/`-` speaker terminals, 5 V VIN supply and the local decoupling in docs/05-hardware.md.
+- The same wiring works for `std_bringup` 2-slot I2S (SD high selects the left channel) and
+  `tdm8_16`; no rewiring is needed at M3.
+
+## Empirical check replacing measurement
+
+- {{F4}} runs the three-motor TDM channel-isolation test (enable one slot at a time; record the
+  3x3 slot-vs-board table and logic-analyzer captures in `docs/media/F4/`).
+- If a board selects the wrong channel, follow docs/05-hardware.md section 3: re-check the
+  Table 7 straps, try the alternate SD pull-up band (`RLARGE` -> channels 5/6/7), or fall back to
+  ADR 0001's two-bus standard-I2S plan rather than hacking around it.
 """,
     },
     {
@@ -395,35 +410,48 @@ the strap table.
         "title": "Pin map and single-motor wiring, power and safety guide",
         "milestone": "M1",
         "labels": ["area:hardware"],
-        "deps": ["H1", "H2"],
+        "deps": [],
         "body": """## Context
 
-First hardware bring-up needs one motor connected to one amp and the ESP32 with an unambiguous,
-verified pin map, a power budget and a power-on checklist. The proposed bus pins are GPIO4=BCLK,
-GPIO5=WS/LRC, GPIO6=DIN on the WeAct Studio ESP32-S3 Core N16R8; docs/05-hardware.md section 2
-lists the constraints (PSRAM, USB, UART, strapping pins to avoid). This guide is used directly by
-the bring-up firmware issue {{F1}}.
+First hardware bring-up needs one motor connected to one amp and the ESP32 with an unambiguous pin
+map, a power budget and a power-on checklist. The pin map source is WeAct Studio vendor
+schematic/pin documentation for the ESP32-S3 Core N16R8 plus the esptool-identified module
+(ESP32-S3, 16 MB flash, 8 MB embedded PSRAM); a physical silkscreen check is optional and not a
+gate. {{H1}} and {{H2}} are closed as-not-planned decision records: no multimeter bench
+measurements, the provisional 639897 reference (5.7 ohm, 1.0 Vrms, 65 Hz, 28 g) with initial
+amplitude <= 10 % full scale, and generic MAX98357A breakout straps assumed until {{F4}}'s
+empirical channel-isolation test. The proposed bus pins are GPIO4=BCLK, GPIO5=WS/LRC, GPIO6=DIN;
+docs/05-hardware.md section 2 lists the constraints (PSRAM, USB, UART, strapping pins to avoid).
+This guide is used directly by the bring-up firmware issue {{F1}}.
 
 ## Scope
 
-- Verify the actual WeAct board pinout against its silkscreen (and vendor schematic if available):
-  confirm GPIO4/5/6 are broken out; identify VIN, 5V/3V3 pins, GND, BOOT/RESET, USB and the
-  on-board RGB LED GPIO; record any correction to docs/05 section 2.
+- Record the pin map in `docs/05-hardware.md` section 2 from WeAct vendor schematic/pin
+  documentation and the esptool-identified module: confirm GPIO4/5/6 are broken out from those
+  sources; identify VIN, 5V/3V3 pins, GND, BOOT/RESET, USB and the on-board RGB LED GPIO; note the
+  module identity (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM) and any correction to docs/05
+  section 2 from vendor docs. A physical silkscreen check is optional, not a gate; no multimeter
+  measurement is required.
 - Update `docs/05-hardware.md` with: final pin table (signal, GPIO, pin name, amp pin), pin
   avoidance list with reasons, single-motor wiring table (ESP32 + 5 V supply + one MAX98357A +
-  motor), decoupling placement, BTL speaker connection rule, and a power budget calculation with
-  the final PSU rating.
-- Write a power-on/bring-up checklist: pre-power checks (DCR, shorts, polarity, PSU
-  voltage/current limit), first-power steps (lowest amplitude, current-limited bench supply if
-  available), what to observe, abort conditions, and where to record the result.
-- State that the single-motor wiring is identical to the TDM-ready wiring (SD tied to VIN, board
-  A1 GAIN to GND), so no rewire is required at M3.
+  motor), decoupling placement, BTL speaker connection rule, and a power budget calculation from
+  the provisional 0.175 W/motor reference plus ESP32/amp headroom with the final PSU rating
+  (default 5 V >= 3 A, brief Q4). Mark motor limits provisional/unmeasured (<= 10 % initial
+  digital amplitude until {{H5}} empirical temperature checks) and the MAX98357A SD/GAIN straps
+  as assumed for generic modules with {{F4}} verification and wrong-channel fallback pointers.
+- Write a power-on/bring-up checklist: pre-power visual checks (wiring matches tables, no shorts
+  between 5 V/GND, polarity labels, PSU voltage/current limit; no multimeter resistance
+  measurements required), first-power steps (amplitude <= 10 % of full scale on the lowest
+  setting, current-limited bench supply if available), what to observe, motor/amp temperature
+  checks, abort conditions, and where to record the result.
+- State that the single-motor wiring is identical to the TDM-ready wiring (SD tied directly to
+  VIN, board A1 GAIN to GND), so no rewire is required at M3.
 
 ## Acceptance criteria
 
-- [ ] Pin table verified on the physical board; every proposed pin confirmed or corrected in docs/05 section 2 with the source (photo/silkscreen/schematic note).
-- [ ] Wiring table lists every net and pin; no amp input exceeds 3.3 V; no motor lead grounded.
-- [ ] Power budget arithmetic shown (ESP32 peak + 3 amps at reference drive + headroom) and PSU rating stated (default: 5 V >= 3 A, brief Q4).
+- [ ] Pin table in `docs/05-hardware.md` section 2 cites WeAct vendor schematic/pin documentation and the esptool-identified module (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM); physical silkscreen check optional, not a gate; no multimeter measurement required.
+- [ ] Wiring table lists every net and pin; no amp input exceeds 3.3 V; no motor lead grounded; motor limits marked provisional/unmeasured (<= 10 % initial amplitude until H5 temperature checks) and straps marked assumed for generic modules with F4 test/fallback pointer.
+- [ ] Power budget arithmetic shown from the provisional 639897 reference (ESP32 peak + 3 amps at reference + headroom) and PSU rating stated (default: 5 V >= 3 A, brief Q4); no bench measurement gate.
 - [ ] Checklist has >= 8 concrete steps including abort conditions and recording location; committed in `docs/05-hardware.md`.
 """,
     },
@@ -432,35 +460,41 @@ the bring-up firmware issue {{F1}}.
         "title": "Three-motor TDM bus wiring and harness plan",
         "milestone": "M3",
         "labels": ["area:hardware"],
-        "deps": ["H3", "H2"],
+        "deps": ["H3"],
         "body": """## Context
 
 The three-motor rig shares BCLK, WS/LRC and DIN across three MAX98357A boards; each board has its
 own speaker pair, its own GAIN strap and a direct SD-to-VIN tie (docs/01-research-findings.md,
-docs/05-hardware.md section 3). This issue turns the single-motor guide into the full bus build and
-harness plan, and the resulting harness is what {{F4}} validates on the bench.
+docs/05-hardware.md section 3). The breakouts are generic AliExpress boards whose on-board
+resistors are unverified ({{H2}} is a closed as-not-planned decision record); the strap table is
+assumed for generic modules and {{F4}} empirically verifies channel isolation. This issue turns
+the single-motor guide into the full bus build and harness plan, and the resulting harness is
+what {{F4}} validates on the bench.
 
 ## Scope
 
 - Extend `docs/05-hardware.md` with a net-by-net three-motor wiring table: ESP32 GPIO4 BCLK to all
   boards' BCLK; GPIO5 to all LRC; GPIO6 to all DIN; 5 V distribution to each VIN with local 10 uF +
   0.1 uF and a bulk 470 uF at the distribution point; common GND; SD-to-VIN direct per board; GAIN
-  straps A1 GND / A2 VDD / A3 float.
+  straps A1 GND / A2 VDD / A3 float (assumed for generic modules; note F4 verification and the
+  wrong-channel fallback). No breakout board inspection, rework or measurement is required.
 - Specify the harness: wire colours, labels `M1/M2/M3` and polarity convention, twisted motor
   pairs, connector types, approximate lengths, strain relief, and optional logic-analyzer test
   points on BCLK/LRC/DIN/GND.
-- Compute the final power budget from {{H3}} and {{H1}} (peak and typical) and confirm
-  supply/fuse/connector ratings; list BOM additions (caps, wire, connectors, headers) with
-  quantities.
-- Document assembly order and a pre-power inspection checklist for the bus (no shorts between
-  5 V/GND, continuity of shared lines, no reversed straps, motor leads not grounded).
+- Compute the final power budget from {{H3}}'s provisional reference (0.175 W/motor, 639897
+  reference; peak and typical) and confirm supply/fuse/connector ratings; motor limits stay
+  provisional/unmeasured (<= 10 % initial amplitude, {{H5}} temperature checks). List BOM
+  additions (caps, wire, connectors, headers) with quantities.
+- Document assembly order and a pre-power inspection checklist for the bus (visual check against
+  the net table: no shorts between 5 V/GND, shared-line wiring correct, no reversed straps,
+  motor leads not grounded; an optional continuity check is not a gate).
 
 ## Acceptance criteria
 
-- [ ] Net table lists every connection for U1, A1-A3, M1-M3, PS1 and decoupling; strap table matches docs/05 section 3.
+- [ ] Net table lists every connection for U1, A1-A3, M1-M3, PS1 and decoupling; strap table matches docs/05 section 3 (assumed generic-module straps with F4 empirical verification/fallback pointer).
 - [ ] Harness plan includes labels/polarity, wire pairs, connectors, lengths and test points.
-- [ ] Power budget arithmetic and selected supply/connector ratings recorded; BOM included.
-- [ ] Pre-power inspection checklist committed in `docs/05-hardware.md` and usable as the build gate for M3 tests.
+- [ ] Power budget arithmetic from the provisional reference and selected supply/connector ratings recorded; motor limits marked provisional/unmeasured; BOM included.
+- [ ] Pre-power inspection checklist committed in `docs/05-hardware.md` and usable as the build gate for M3 tests; no multimeter measurements required.
 """,
     },
     {
@@ -468,35 +502,39 @@ harness plan, and the resulting harness is what {{F4}} validates on the bench.
         "title": "Measure motor thermal limits and fix firmware drive-ceiling constants",
         "milestone": "M2",
         "labels": ["area:hardware"],
-        "deps": ["H1", "F1"],
+        "deps": ["F1"],
         "body": """## Context
 
 Sand patterns need sustained drive, and voice coils heat. The reference Foster 639897 is rated
-1.0 Vrms into 5.7 ohm (0.175 W); FOSTER 643235 is unmeasured ({{H1}}). Firmware must enforce a
-measured-safe ceiling (R8 in the brief), so the conservative constants used by {{F1}} and {{F2}}
-are superseded by real measurements here.
+1.0 Vrms into 5.7 ohm (0.175 W); FOSTER 643235 is unmeasured ({{H1}} is a closed as-not-planned
+decision record; no multimeter bench pass). Firmware must enforce a conservative ceiling (R8),
+starting at <= 10 % digital amplitude. This issue replaces the provisional drive constants used
+by {{F1}} and {{F2}} with empirical on-device temperature checks and chosen ceiling constants,
+without requiring multimeter bench measurements.
 
 ## Scope
 
-- With the {{F1}} single-motor bring-up on A1/M1, measure motor voltage (scope/true-RMS across the
-  coil) and current versus digital amplitude and frequency; record motor surface temperature and
-  ambient at intervals over runs of at least 5 minutes at several levels including the planned
-  ceiling and the lowest usable frequency; note any harsh buzz/rattle/thermal drift/coil rubbing.
+- With the {{F1}} single-motor bring-up on A1/M1, start at <= 10 % digital full-scale amplitude
+  and step through several amplitude and frequency levels in short runs; run at least 5 minutes at
+  several levels including the planned ceiling and the lowest usable frequency. Record on-device
+  temperature checks (ESP32-S3 internal temperature readings if available plus motor/amp/ambient
+  surface temperature observations) and note any harsh buzz/rattle/thermal drift/coil rubbing.
 - Use a bench supply with current limit where possible and safe amplitude steps; never exceed the
-  provisional 1.0 Vrms/0.175 W reference until a level has been shown safe with short runs and
-  temperature monitoring.
+  provisional 1.0 Vrms/0.175 W reference and never start above <= 10 % digital amplitude until
+  short runs plus temperature checks show margin. No multimeter coil voltage/current measurements
+  are required.
 - Derive: provisional continuous amplitude ceiling (% digital full scale), peak/transient
   allowance, frequency floor/ceiling recommendations (default 20-1000 Hz, brief Q6), minimum ramp
   time, and duty/long-run guidance.
-- Record method, meter/scope, ambient, date, table and chosen constants in `docs/05-hardware.md`
+- Record method, ambient conditions, date, table and chosen constants in `docs/05-hardware.md`
   and tell {{F2}}'s limits header what values to use; post a summary comment on this issue.
 
 ## Acceptance criteria
 
-- [ ] Measurement table: amplitude %, frequency Hz, coil Vrms/Arms (or supply current), temperature rise vs time, observation per level; conditions and date recorded.
+- [ ] Measurement table: digital amplitude %, frequency Hz, run duration, on-device/ambient temperature rise vs time, observation per level; conditions and date recorded.
 - [ ] Chosen constants (max amplitude %, min/max Hz, min ramp ms) with margin rationale, written in `docs/05-hardware.md` and referenced by the firmware limits header.
 - [ ] At least one 5+ minute run at the chosen ceiling with temperature logged under a documented safe limit; failure-symptom list documented.
-- [ ] No motor driven beyond the provisional reference before that level was measured safe; exceptions/decisions recorded in the issue comment.
+- [ ] No motor driven above the <= 10 % initial amplitude before a level passed temperature checks; exceptions/decisions recorded in the issue comment; no multimeter bench measurement required.
 """,
     },
     # ------------------------------------------------------------------ FIRMWARE
@@ -545,18 +583,19 @@ here.
 This is the prove-it step from the brief: one motor, one MAX98357A and the ESP32 must produce
 controlled vibration before any protocol or UI exists. Standard 2-slot I2S is enough and uses the
 same board wiring as the final TDM build (docs/05-hardware.md section 3.2). The result feeds
-{{H5}} measurements and the {{ME1}} sand spike.
+{{H5}} empirical temperature checks and the {{ME1}} sand spike.
 
 ## Scope
 
 - Implement the bring-up profile `std_bringup`: I2S0 master TX, Philips standard 2-slot, 16 kHz,
-  16-bit, mono in the left slot, no MCLK; pins per docs/05 section 2 (GPIO4 BCLK, GPIO5 WS, GPIO6
-  DIN, subject to {{H3}}). Provide a bring-up app/flag that renders a sine (minimal oscillator is
-  fine here; the full engine is {{F2}}).
+  16-bit, mono in the left slot, no MCLK; pins per the {{H3}} pin map in docs/05 section 2
+  (GPIO4 BCLK, GPIO5 WS, GPIO6 DIN from WeAct vendor docs + esptool-identified module). Provide a
+  bring-up app/flag that renders a sine (minimal oscillator is fine here; the full engine is {{F2}}).
 - Constants at the top/limits header: frequency and amplitude; start at a conservative amplitude
-  (<= 10 % digital full scale) until {{H5}} measures limits; soft fade-in/out (ramp >= 100 ms) on
-  start/stop; a configurable slow sweep through a short frequency list so {{H5}} and the sand spike
-  can run without code edits beyond constants (documented in a comment).
+  (<= 10 % digital full scale) with {{H5}} temperature checks setting any later ceiling; soft
+  fade-in/out (ramp >= 100 ms) on start/stop; a configurable slow sweep through a short frequency
+  list so {{H5}} and the sand spike can run without code edits beyond constants (documented in a
+  comment).
 - Capture proof for the record: logic-analyzer/scope screenshot(s) of BCLK/LRC/DIN showing 16 kHz
   LRCLK and 16-bit left-slot data, no MCLK; note build commit, wiring and date; media under
   `docs/media/F1/`.
@@ -567,7 +606,7 @@ same board wiring as the final TDM build (docs/05-hardware.md section 3.2). The 
 - [ ] Motor visibly/audibly vibrates at the configured frequency; changing to at least 2 distinct frequency constants changes the felt/vibrating pitch as expected and is recorded in the issue comment.
 - [ ] Start/stop is faded with no sharp click (observed/recorded); default amplitude is conservative (<= 10 %) and documented.
 - [ ] Logic-analyzer/scope evidence shows 16 kHz LRCLK and 16-bit data in the left slot; captures committed under `docs/media/F1/` with build commit, wiring, date.
-- [ ] Sweep list/method supports {{H5}} and the {{ME1}} spike without structural code changes; wiring matches docs/05 section 3 (SD to VIN, A1 GAIN to GND).
+- [ ] Sweep list/method supports {{H5}} and the {{ME1}} spike without structural code changes; wiring matches docs/05 section 3 (SD to VIN, A1 GAIN to GND; assumed generic-module straps, verified empirically in F4); no H1/H2 measurement gate.
 """,
     },
     {
@@ -591,10 +630,11 @@ units are owned by `docs/protocol.md` ({{W1}}): implement that contract, do not 
 - Parameter updates at block boundaries glide frequency/amplitude/phase over ramp_ms per the
   protocol semantics (default pulse = 50 % square, brief Q5); global master amplitude/mute; soft
   start/stop.
-- Enforce safety clamps from one limits header (H5 values once available; provisional conservative
-  constants meanwhile with comments pointing to docs/05): amplitude ceiling after all scaling,
-  20 Hz floor (zero-Hz request treated as silence), default 1000 Hz ceiling (brief Q6), minimum
-  ramp; keep all voices computed even when unfitted (active_mask is an output-backend concern).
+- Enforce safety clamps from one limits header (provisional conservative constants <= 10 %
+  initial amplitude, 20 Hz floor, 1000 Hz default ceiling until {{H5}} empirical temperature
+  checks; comments pointing to docs/05): amplitude ceiling after all scaling, 20 Hz floor
+  (zero-Hz request treated as silence), default 1000 Hz ceiling (brief Q6), minimum ramp; keep all
+  voices computed even when unfitted (active_mask is an output-backend concern).
 - Host tests (ctest): frequency accuracy per waveform, amplitude bounds, phase continuity and
   bounded sample-step across parameter changes/ramp, clamp enforcement, zero output when
   disabled/boot, independence of voices (changing voice 1 never alters voice 2 samples when targets
@@ -655,8 +695,11 @@ and {{W7a}} authors sequences against this model.
 Highest technical risk of the project (ADR 0001): moving from 1 to 3 motors on the single shared
 I2S bus. ESP32-S3 TDM limits slots by width, so the frame must be 8 x 16-bit (128 BCLK, 16 kHz,
 PCM-short WS pulse) with slots 0-2 active and 3-7 zeroed; MAX98357A auto-detects TDM from the
-short frame pulse and selects slots 0/1/2 via GAIN straps with SD high. The wiring is {{H4}}; the
-remaining risk is whether these modules decode PCM-short TDM reliably.
+short frame pulse and selects slots 0/1/2 via GAIN straps with SD high. The wiring is {{H4}}.
+The breakouts are generic AliExpress modules with unverified on-board resistors ({{H2}} is a
+closed as-not-planned decision record), so the strap table is assumed; this issue's empirical
+channel-isolation test is the verification that replaces H2. The remaining risk is whether these
+modules decode PCM-short TDM reliably.
 
 ## Scope
 
@@ -668,7 +711,8 @@ remaining risk is whether these modules decode PCM-short TDM reliably.
 - On hardware with the {{H4}} harness and three motors: capture BCLK/LRC/DIN, confirm 16 kHz LRCLK,
   128 BCLK/frame, 1-BCLK WS pulse, data in slots 0-2 and zeros in 3-7; run a channel-isolation test
   enabling one motor at a time and record which physical board/motor responds, producing a 3x3
-  slot-vs-board table.
+  slot-vs-board table. This test empirically verifies the assumed generic-module SD/GAIN straps;
+  no separate breakout inspection or multimeter measurement is required.
 - Record scope captures, test method, build commit and date under `docs/media/F4/`; update
   `docs/05-hardware.md` TDM section with confirmed details (or reopen ADR 0001 if it fails).
 
@@ -677,7 +721,7 @@ remaining risk is whether these modules decode PCM-short TDM reliably.
 - [ ] Logic-analyzer evidence shows 16 kHz LRCLK, 128 BCLK per frame, 1-BCLK frame-sync pulse, non-zero data only in slots 0-2; captures in `docs/media/F4/` with build/wiring/date.
 - [ ] Isolation 3x3 table: enabling motor N drives only board N/motor N; the other two are silent below the documented threshold; no pop/click when switching the active voice.
 - [ ] Host test asserts frame constants (8 x 16 bits = 128 BCLK, 2.048 MHz at 16 kHz); `tdm8_16` and `std_bringup` share the synth seam; active mask reported correctly for both profiles.
-- [ ] If MAX98357A fails to detect/decode TDM after verifying pulse width, frame length, LRCLK and strap levels: stop, record the failing evidence, reopen ADR 0001 and switch to the two-bus standard-I2S fallback rather than hacking around it.
+- [ ] If a board selects the wrong channel, check MAX98357A Table 7 straps per docs/05 section 3 and try the alternate SD pull-up band (RLARGE -> channels 5/6/7). If MAX98357A still fails to detect/decode TDM after verifying pulse width, frame length, LRCLK and strap levels: stop, record the failing evidence, reopen ADR 0001 and switch to the two-bus standard-I2S fallback rather than hacking around it.
 - [ ] docs/05 TDM section updated with verified status (or fallback documented).
 """,
     },
@@ -1148,7 +1192,9 @@ assumption: axis normal to the plate; revisit if {{ME1}} says otherwise).
 - Produce a dimensioned design (SVG drawing and/or STL/3MF plus short notes) under `mechanical/`:
   a base/receiver ring with three motor pockets spaced 120 degrees apart (document ring radius
   relative to plate size), consistent motor orientation, removable plate clamping/attachment,
-  clearance for motor leads, optional feet. Use the actual motor dimensions from {{H1}}.
+  clearance for motor leads, optional feet. Use conservative mounting clearance for the FOSTER
+  643235 motors on hand ({{H1}} is a closed as-not-planned decision record: dimensions are
+  unmeasured) and check fit on the actual motors during the build.
 - Define wiring/harness routing and connector mounts aligned with {{H4}} labels M1/M2/M3 and the
   polarity convention; include fasteners/print settings BOM.
 - Build/fit the mount: install three motors (or dummy motors if necessary) at 120 +/- 2 degrees,

@@ -11,13 +11,13 @@ evidence but not yet measured or directly stated; ❓ **unknown**, needs a bench
 
 ## 1. The parts
 
-### 1.1 FOSTER 643235 (PS5 DualSense grip actuator) — ❓ unknown datasheet
+### 1.1 FOSTER 643235 (PS5 DualSense grip actuator) — ❓ unknown datasheet, unmeasured
 
 | Claim | Status | Evidence |
 |---|---|---|
 | The PS5 DualSense controller uses voice-coil actuators for its two grip haptics, not spinning-weight ERM motors | ✅ | PCGamingWiki, "Controller:DualSense" — voice-coil-actuator-based haptic feedback |
 | FOSTER 643235 is the DualSense grip motor and is a voice-coil actuator ("like a small speaker") | ⬜ | Owner's identification of the part marking; DualSense teardown descriptions. No vendor page or datasheet for 643235 was found in searches (English or Japanese) |
-| Electrical/mechanical limits for 643235 (impedance, rated voltage, F0, mass, travel) | ❓ | Not published in the sources searched. Must be measured in H1/H5 |
+| Electrical/mechanical limits for 643235 (impedance, rated voltage, F0, mass, travel) | ❓ | Not published in the sources searched. Owner decision (2026-12-18): the motor remains unmeasured (no multimeter bench pass). Use the 639897 provisional reference, ≤10 % initial digital amplitude and on-device temperature checks (H5) instead |
 
 Nearest published Foster actuator for comparison (hapStak's actuator, not the DualSense one) —
 Foster Electric product page "バイブレーションアクチュエーター" (`foster.co.jp/products/vibration-actuator/other.html`):
@@ -29,9 +29,9 @@ Foster Electric product page "バイブレーションアクチュエーター" 
 | 576865 | 6 Ω | 5 W | 75 Hz | — | 60 g | ✅ |
 
 Arithmetic from the 639897 row: 1.0 Vrms across 5.7 Ω is 0.175 W average, 0.175 A rms. **That is a
-reference figure for a different part, not a rating for 643235.** It is the initial target ceiling:
-start at low digital amplitude and measure coil voltage/current and temperature (H5) before going
-higher.
+reference figure for a different part, not a rating for 643235.** It remains the provisional drive
+reference. Initial drive is capped at a conservative ≤10 % digital full scale, and on-device
+temperature checks (H5) replace bench measurements; raise nothing unless those checks show margin.
 
 ### 1.2 MAX98357A amplifier breakout — ✅ datasheet
 
@@ -78,8 +78,11 @@ for TDM, with three corrections/clarifications:
 2. **`SD` must be tied directly to VDD (high), on every board.** A pull-up resistor on the module
    (common on breakouts) may put SD_MODE in the RLARGE band instead, which selects channels 5/6/7
    from GAIN=GND/float/VDD. Tying the `SD` pin straight to the `VIN` pin shorts any on-board
-   pull-up and gives the direct-high state. The actual breakout revision's resistors are verified
-   in issue H2.
+   pull-up and gives the direct-high state. The breakouts on hand are generic AliExpress boards whose
+   on-board SD/GAIN resistors are unverified (owner decision, 2026-12-18); the Table 7 strap table is
+   assumed for generic modules and verification is deferred to F4's empirical channel-isolation test.
+   Wrong-channel remedies (check Table 7 straps, try the alternate SD pull-up band, or fall back to
+   ADR 0001's two-bus standard-I2S plan) are in `docs/05-hardware.md` section 3.
 3. **TDM is only active when the firmware sends a TDM frame** (128 BCLK/frame, 16-bit, 1-BCLK WS
    pulse). In standard 2-slot I2S bring-up the same wiring makes the same board output the left
    channel (SD high), and GAIN then selects gain rather than channel. No rewiring is needed when
@@ -121,8 +124,8 @@ time of research).
 | TDM slot config exposes `data_bit_width`, `slot_bit_width`, `slot_mask`, `total_slot`, `ws_width`, `skip_mask`; `I2S_TDM_PCM_SHORT_SLOT_DEFAULT_CONFIG` gives the 1-BCLK WS pulse that MAX98357A TDM expects | ✅ docs, "TDM Mode" and API reference |
 | `skip_mask = true` sends only enabled slots; to emit a fixed 8-slot frame we must leave it false, enable all 8 slots, and zero slots 3–7 | ✅ API reference |
 | ESP32-S3-WROOM-1-**N16R8** carries 16 MB Quad-SPI flash and 8 MB **Octal-SPI** PSRAM | ✅ WROOM-1 datasheet Table 1-1 |
-| GPIO35–37 are consumed by the octal PSRAM on N16R8 modules; GPIO26–32 are the module's internal SPI flash and not on the headers; GPIO19/20 are USB D−/D+, GPIO43/44 are UART0, GPIO0/3/45/46 are strapping pins, GPIO48 commonly drives the on-board RGB LED | ⬜ from the module pin definitions and WeAct board conventions — verify on the actual board silkscreen in H3 |
-| Candidate I2S pins: **GPIO4 = BCLK, GPIO5 = WS/LRCLK, GPIO6 = DIN** (pure GPIOs, no strapping, no PSRAM, no USB/UART conflict) | ⬜ proposed; confirmed against the WeAct Core board in H3 |
+| GPIO35–37 are consumed by the octal PSRAM on N16R8 modules; GPIO26–32 are the module's internal SPI flash and not on the headers; GPIO19/20 are USB D−/D+, GPIO43/44 are UART0, GPIO0/3/45/46 are strapping pins, GPIO48 commonly drives the on-board RGB LED | ⬜ from ESP32-S3 module documentation and WeAct vendor pin documentation; H3 records the pin map. A physical silkscreen check is optional, not a gate |
+| Candidate I2S pins: **GPIO4 = BCLK, GPIO5 = WS/LRCLK, GPIO6 = DIN** (pure GPIOs, no strapping, no PSRAM, no USB/UART conflict) | ⬜ from WeAct vendor schematic/pin documentation plus the esptool-identified module (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM); H3 records the pin map. A physical silkscreen check is optional, not a gate |
 
 **Hardware limit consequence.** A MAX98357A TDM 8-channel frame at 32-bit slots is 256 BCLK, i.e.
 8 slots of 32 bits — **not supported by the ESP32-S3 hardware** (it allows at most 4 × 32-bit).
@@ -147,11 +150,11 @@ MAX98357A TDM at 16-bit slots is 8 slots × 16 bits = 128 BCLK, which is support
 
 | Finding | Change to the plan |
 |---|---|
-| MAX98357A TDM is real but selects channels via **SD_MODE + GAIN_SLOT**, and only 8/16-bit frame sizes are usable on ESP32-S3 | Use **one** I2S bus in 8×16-bit TDM; motors on slots 0/1/2; fix wiring in docs/05 and verify board straps (H2) + TDM decode on hardware (F4). ADR 0001 records the two-bus standard-I2S fallback. |
+| MAX98357A TDM is real but selects channels via **SD_MODE + GAIN_SLOT**, and only 8/16-bit frame sizes are usable on ESP32-S3 | Use **one** I2S bus in 8×16-bit TDM; motors on slots 0/1/2; fix wiring in docs/05 and assume generic-module straps (H2 is a closed not-planned decision record) with F4's empirical channel-isolation test. ADR 0001 records the two-bus standard-I2S fallback. |
 | Same wiring works for I2S STD bring-up and TDM | Bring up one motor in STD 2-slot mode (F1), then switch the firmware backend to TDM when motors 2–3 are attached (F4); no rewiring. |
-| TDM fixes gain at 12 dB; class-D amp can deliver watts while the reference actuator is rated 0.175 W | Firmware amplitude clamp + soft ramps + lease-on-disconnect are mandatory (R8); measure the real 643235 DCR/thermal limits (H1/H5) before setting final ceilings. |
+| TDM fixes gain at 12 dB; class-D amp can deliver watts while the reference actuator is rated 0.175 W | Firmware amplitude clamp + soft ramps + lease-on-disconnect are mandatory (R8); start at ≤10 % digital full scale and use on-device temperature checks (H5) before raising ceilings (H1 closed not planned; no multimeter bench pass). |
 | hapStak uses 16 kHz 16-bit mono I2S with fade in/out and an NS4168 amp | Adopt 16 kHz/16-bit as the engine rate and enforce smooth fades; NS4168 is only a reference, our kit uses MAX98357A. |
-| No public datasheet for FOSTER 643235 | Add bench measurement H1 before any wiring/power claims; use 639897's 5.7 Ω / 1.0 Vrms only as a provisional reference and say so. |
+| No public datasheet for FOSTER 643235 | Record it as unmeasured (H1 is a closed not-planned decision record); use 639897's 5.7 Ω / 1.0 Vrms only as a provisional reference, start at ≤10 % digital amplitude, and rely on on-device temperature checks (H5); H3 proceeds from vendor pin docs and provisional limits. |
 | Sand patterning by these LRAs on a small plate is not established by any source found | Add an early sand-on-plate feasibility spike (M1) in M2 and treat pattern work as a milestone with its own experiments (M2–M3), not as a guaranteed outcome. |
 | Web Bluetooth requires HTTPS + user gesture, has no MTU guarantee | Static GitHub Pages app; binary protocol with ≤20-byte-safe chunks and CRC; connect only on click; explain unsupported browsers. |
 | ESP32-S3 has two I2S peripherals | One is enough for TDM; the second stays unused (or is the fallback bus if TDM fails). |
@@ -160,11 +163,11 @@ MAX98357A TDM at 16-bit slots is 8 slots × 16 bits = 128 BCLK, which is support
 
 | Unknown | Owner |
 |---|---|
-| Actual DCR, impedance, polarity, mass of the 4 FOSTER 643235 motors; usable voltage/frequency range | H1, H5 |
-| Exact WeAct ESP32-S3 Core N16R8 header pinout and silkscreen names for GPIO4/5/6 | H3 |
-| Breakout-board revision: which resistors are fitted on SD, GAIN, VIN; whether 5 V VIN is clean and decoupled; whether speaker outputs are differential '+'/'−' | H2 |
+| Actual DCR, impedance, polarity, mass of the 4 FOSTER 643235 motors; usable voltage/frequency range | Not measured (H1 closed as not-planned decision record; no multimeter bench pass). Provisional 639897 reference and ≤10 % initial digital amplitude in docs/05; on-device temperature checks in H5 |
+| WeAct ESP32-S3 Core N16R8 header pinout mapping for GPIO4/5/6 | H3 records the pin map from WeAct vendor schematic/pin documentation and the esptool-identified module; physical silkscreen check optional, not a gate |
+| Breakout-board revision: which resistors are fitted on SD, GAIN, VIN; whether 5 V VIN is clean and decoupled; whether speaker outputs are differential '+'/'−' | Generic AliExpress boards assumed to follow MAX98357A Table 7; H2 closed as not-planned decision record; F4 empirical channel-isolation test verifies |
 | Whether ESP32-S3 TDM (PCM-short, 8×16-bit) is auto-detected and decoded on slots 0/1/2 by these MAX98357A boards without audible pop/click | F4 |
-| Motor current and temperature versus amplitude and frequency over several minutes; safe continuous ceiling | H5 |
+| Motor temperature versus digital amplitude and frequency over several minutes (on-device/temperature checks); safe continuous ceiling | H5 |
 | Whether visible sand motion/patterns occur, at which frequencies/amplitudes, and with which plate material/thickness/medium | M1 (spike), M3 |
 
 ## 4. Sources
