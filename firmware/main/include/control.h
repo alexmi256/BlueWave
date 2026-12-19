@@ -36,12 +36,22 @@ typedef struct {
     bool status_sent_once;
     uint32_t last_status_ms;
     uint16_t notify_seq;
+    uint32_t link_epoch;
+    bool link_epoch_seen;
 } bw_control_t;
 
 void bw_control_init(bw_control_t *ctrl, const bw_control_config_t *cfg);
 void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms);
 void bw_control_disconnect(bw_control_t *ctrl, uint32_t now_ms);
 void bw_control_set_notifications(bw_control_t *ctrl, bool enabled);
+
+/* Poll the transport link snapshot once per render block. Any epoch change is
+ * a link transition (including a disconnect+reconnect between polls): the
+ * old link is disconnected first so live output ramps to silence, then a
+ * connected link starts a fresh lease without resuming output. */
+void bw_control_sync_link(bw_control_t *ctrl, bool connected,
+                          bool notifications_enabled, uint32_t link_epoch,
+                          uint32_t now_ms);
 
 /* Lease timeout check; call once per render block boundary. */
 void bw_control_tick(bw_control_t *ctrl, uint32_t now_ms);

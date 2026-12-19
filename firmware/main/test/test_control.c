@@ -7,6 +7,48 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef BW_TEST_WRAP_ALLOC
+static int g_alloc_guard;
+static unsigned g_alloc_calls;
+
+extern void *__real_malloc(size_t size);
+extern void *__real_calloc(size_t count, size_t size);
+extern void *__real_realloc(void *ptr, size_t size);
+extern void __real_free(void *ptr);
+
+void *__wrap_malloc(size_t size)
+{
+    if (g_alloc_guard) {
+        g_alloc_calls++;
+    }
+    return __real_malloc(size);
+}
+
+void *__wrap_calloc(size_t count, size_t size)
+{
+    if (g_alloc_guard) {
+        g_alloc_calls++;
+    }
+    return __real_calloc(count, size);
+}
+
+void *__wrap_realloc(void *ptr, size_t size)
+{
+    if (g_alloc_guard) {
+        g_alloc_calls++;
+    }
+    return __real_realloc(ptr, size);
+}
+
+void __wrap_free(void *ptr)
+{
+    if (g_alloc_guard) {
+        g_alloc_calls++;
+    }
+    __real_free(ptr);
+}
+#endif
+
 static int16_t g_ch[BW_SYNTH_VOICES][5120];
 
 static int hex_nibble(char c)
@@ -278,8 +320,57 @@ static void test_lease_and_status_throttle(void)
     BW_TEST_PASS("lease expiry/disconnect safety and status throttling");
 }
 
+static void test_sync_link_epoch(void)
+{
+    bw_control_t ctrl;
+    bw_control_config_t cfg = {
+        .fw_major = 0,
+        .fw_minor = 1,
+        .fw_patch = 0,
+        .active_mask = 0x07,
+    };
+    bw_control_init(&ctrl, &cfg);
+    bw_control_sync_link(&ctrl, true, true, 1u, 0u);
+    BW_TEST_ASSERT(ctrl.connected && ctrl.lease_active &&
+                   ctrl.notifications_enabled);
+    send_hex(&ctrl, "01 01 04 00 0a 00 10 01 01 c8 00 14 5a 00 32 00 d0 a2",
+             100u, "01 02 04 00 02 00 10 00 b4 fe");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+
+    /* Disconnect+reconnect between polls bumps the epoch twice but leaves
+     * connected=true: the old link must still be disconnected first so live
+     * output ramps out and never resumes on the new link. */
+    bw_control_sync_link(&ctrl, true, true, 3u, 200u);
+    BW_TEST_ASSERT(ctrl.connected && ctrl.lease_active &&
+                   ctrl.notifications_enabled);
+    BW_TEST_ASSERT(ctrl.lease_deadline_ms == 200u + BW_LEASE_TIMEOUT_MS);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    for (unsigned i = 0; i < 32u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    BW_TEST_ASSERT(all_zero(g_ch[0], 160u));
+
+    send_hex(&ctrl, "01 01 04 00 0a 00 10 01 01 c8 00 14 5a 00 32 00 d0 a2",
+             300u, "01 02 04 00 02 00 10 00 b4 fe");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+    bw_control_sync_link(&ctrl, false, false, 4u, 400u);
+    BW_TEST_ASSERT(!ctrl.connected && !ctrl.lease_active &&
+                   !ctrl.notifications_enabled);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    for (unsigned i = 0; i < 32u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    BW_TEST_ASSERT(all_zero(g_ch[0], 160u));
+    BW_TEST_PASS("epoch-based link sync handles missed/rapid link events");
+}
+
 static void test_no_dynamic_allocation(void)
 {
+#ifdef BW_TEST_WRAP_ALLOC
+    g_alloc_guard = 1;
+    g_alloc_calls = 0;
+#endif
     bw_control_t ctrl;
     init_connected(&ctrl);
     uint8_t req[BW_MAX_FRAME_LEN];
@@ -295,7 +386,12 @@ static void test_no_dynamic_allocation(void)
     size_t notify_len = 0;
     (void)bw_control_poll_status(&ctrl, 500u, notify, sizeof(notify),
                                  &notify_len);
-    BW_TEST_PASS("control path is static (no heap calls)");
+    bw_control_sync_link(&ctrl, true, true, 1u, 600u);
+#ifdef BW_TEST_WRAP_ALLOC
+    g_alloc_guard = 0;
+    BW_TEST_ASSERT(g_alloc_calls == 0u);
+#endif
+    BW_TEST_PASS("control path performs no dynamic allocation");
 }
 
 typedef struct {
@@ -307,6 +403,7 @@ static const test_case_t tests[] = {
     {"control_fixture_matrix", test_fixture_matrix},
     {"control_deferred_and_errors", test_deferred_and_errors},
     {"control_lease_and_throttle", test_lease_and_status_throttle},
+    {"control_sync_link_epoch", test_sync_link_epoch},
     {"control_no_dynamic_allocation", test_no_dynamic_allocation},
 };
 

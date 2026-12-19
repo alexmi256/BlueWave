@@ -87,31 +87,37 @@ static void render_task(void *arg)
 
     for (;;) {
         uint32_t now_ms = app_now_ms();
-        /* Drain BLE transport events and apply at this block boundary. */
-        while (ble_srv_receive_event(&event, 0)) {
-            switch (event.type) {
-            case BW_BLE_EVENT_CONNECTED:
-                bw_control_connect(&control, now_ms);
+        bw_ble_link_state_t link;
+        ble_srv_get_link_state(&link);
+        bw_control_sync_link(&control, link.connected,
+                             link.notifications_enabled, link.epoch, now_ms);
+
+        /* Drain BLE transport events and apply at this block boundary. When
+         * disconnected, discard stale events; when connected, only pop an
+         * event while the response queue has a free slot so a RESPONSE can
+         * never be dropped. */
+        bool response_slot = ble_srv_can_enqueue_response();
+        while (!link.connected || response_slot) {
+            if (!ble_srv_receive_event(&event, 0)) {
                 break;
-            case BW_BLE_EVENT_DISCONNECTED:
-                bw_control_disconnect(&control, now_ms);
-                break;
-            case BW_BLE_EVENT_SUBSCRIBE:
-                bw_control_set_notifications(&control,
-                                             event.notifications_enabled);
-                break;
-            case BW_BLE_EVENT_RX_FRAME: {
+            }
+            if (!link.connected || event.link_epoch != link.epoch) {
+                continue;
+            }
+            bool produced_response = false;
+            if (event.type == BW_BLE_EVENT_RX_FRAME) {
                 size_t response_len = 0u;
                 if (bw_control_process_frame(
                         &control, event.frame, event.frame_len, now_ms,
                         response, sizeof(response), &response_len) ==
                         (uint8_t)BW_ERR_OK &&
                     response_len > 0u) {
-                    (void)ble_srv_enqueue_response(response, response_len);
+                    if (!ble_srv_enqueue_response(response, response_len)) {
+                        ESP_LOGE(TAG, "response queue rejected frame");
+                    }
+                    produced_response = true;
                 }
-                break;
-            }
-            case BW_BLE_EVENT_CHUNK_ERROR: {
+            } else if (event.type == BW_BLE_EVENT_CHUNK_ERROR) {
                 size_t response_len = 0u;
                 if (bw_control_process_chunk_error(
                         &control, event.error_code, event.has_seq, event.seq,
@@ -119,12 +125,14 @@ static void render_task(void *arg)
                         sizeof(response), &response_len) ==
                         (uint8_t)BW_ERR_OK &&
                     response_len > 0u) {
-                    (void)ble_srv_enqueue_response(response, response_len);
+                    if (!ble_srv_enqueue_response(response, response_len)) {
+                        ESP_LOGE(TAG, "response queue rejected frame");
+                    }
+                    produced_response = true;
                 }
-                break;
             }
-            default:
-                break;
+            if (produced_response) {
+                response_slot = ble_srv_can_enqueue_response();
             }
         }
 

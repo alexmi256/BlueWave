@@ -26,20 +26,23 @@ extern "C" {
 #endif
 
 typedef enum {
-    BW_BLE_EVENT_CONNECTED = 1,
-    BW_BLE_EVENT_DISCONNECTED,
-    BW_BLE_EVENT_SUBSCRIBE,
-    BW_BLE_EVENT_RX_FRAME,
+    BW_BLE_EVENT_RX_FRAME = 1,
     BW_BLE_EVENT_CHUNK_ERROR
 } bw_ble_event_type_t;
 
 typedef struct {
+    bool connected;
+    uint32_t epoch;
+    bool notifications_enabled;
+} bw_ble_link_state_t;
+
+typedef struct {
     bw_ble_event_type_t type;
     uint32_t now_ms;
-    bool notifications_enabled; /* SUBSCRIBE */
-    uint16_t frame_len;         /* RX_FRAME */
+    uint32_t link_epoch;
+    uint16_t frame_len; /* RX_FRAME */
     uint8_t frame[BW_MAX_FRAME_LEN];
-    uint8_t error_code;         /* CHUNK_ERROR */
+    uint8_t error_code; /* CHUNK_ERROR */
     bool has_seq;
     uint16_t seq;
     bool has_opcode;
@@ -53,9 +56,21 @@ typedef struct {
  */
 esp_err_t ble_srv_start(void);
 
-/* Pop the next transport event for the control/render task (non-blocking for
- * timeout_ms == 0). Returns false when none is pending. */
+/*
+ * Snapshot the current link state. The control/render task polls this each
+ * render block so connect/disconnect/subscribe transitions (and the epoch
+ * bump on every link change) can never be lost to a busy event queue.
+ */
+void ble_srv_get_link_state(bw_ble_link_state_t *state);
+
+/* Pop the next RX transport event for the control/render task (non-blocking
+ * for timeout_ms == 0). Returns false when none is pending. */
 bool ble_srv_receive_event(bw_ble_event_t *event, uint32_t timeout_ms);
+
+/* True while the response queue has a free slot. The render task's single
+ * response producer checks this before popping an event so RESPONSE frames
+ * are never dropped for lack of queue space. */
+bool ble_srv_can_enqueue_response(void);
 
 /* Queue a complete RESPONSE or STATUS notification frame for delivery on
  * Status TX. Non-blocking; copies the frame. The status queue has depth one

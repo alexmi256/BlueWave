@@ -80,6 +80,34 @@ void bw_control_set_notifications(bw_control_t *ctrl, bool enabled)
     ctrl->notifications_enabled = enabled;
 }
 
+void bw_control_sync_link(bw_control_t *ctrl, bool connected,
+                          bool notifications_enabled, uint32_t link_epoch,
+                          uint32_t now_ms)
+{
+    if (ctrl == NULL) {
+        return;
+    }
+    bool epoch_changed =
+        !ctrl->link_epoch_seen || ctrl->link_epoch != link_epoch;
+    if (epoch_changed) {
+        if (ctrl->connected) {
+            bw_control_disconnect(ctrl, now_ms);
+        } else if (!connected) {
+            (void)bw_exec_update_link(&ctrl->exec, false, false);
+        }
+        if (connected) {
+            bw_control_connect(ctrl, now_ms);
+        }
+        ctrl->link_epoch = link_epoch;
+        ctrl->link_epoch_seen = true;
+    }
+    if (connected) {
+        bw_control_set_notifications(ctrl, notifications_enabled);
+    } else if (ctrl->connected) {
+        bw_control_disconnect(ctrl, now_ms);
+    }
+}
+
 void bw_control_tick(bw_control_t *ctrl, uint32_t now_ms)
 {
     if (ctrl == NULL || !ctrl->lease_active) {

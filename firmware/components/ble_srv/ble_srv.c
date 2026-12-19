@@ -61,6 +61,7 @@ static uint8_t s_own_addr_type;
 static portMUX_TYPE s_link_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static bool s_subscribed;
+static uint32_t s_link_epoch;
 
 /* RX reassembly is only touched by the NimBLE host task (one client). */
 static bw_proto_reassembler_t s_reassembler;
@@ -70,11 +71,15 @@ static uint32_t ble_now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-static void ble_link_snapshot(uint16_t *conn_handle, bool *subscribed)
+static void ble_link_snapshot(uint16_t *conn_handle, bool *subscribed,
+                              uint32_t *epoch)
 {
     taskENTER_CRITICAL(&s_link_mux);
     *conn_handle = s_conn_handle;
     *subscribed = s_subscribed;
+    if (epoch != NULL) {
+        *epoch = s_link_epoch;
+    }
     taskEXIT_CRITICAL(&s_link_mux);
 }
 
@@ -89,15 +94,6 @@ static bool ble_post_event(const bw_ble_event_t *event)
         return false;
     }
     return true;
-}
-
-static void ble_post_simple_event(bw_ble_event_type_t type)
-{
-    bw_ble_event_t event;
-    memset(&event, 0, sizeof(event));
-    event.type = type;
-    event.now_ms = ble_now_ms();
-    (void)ble_post_event(&event);
 }
 
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
@@ -116,7 +112,7 @@ static void ble_advertise(void)
 {
     uint16_t conn_handle;
     bool subscribed;
-    ble_link_snapshot(&conn_handle, &subscribed);
+    ble_link_snapshot(&conn_handle, &subscribed, NULL);
     if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         return;
     }
@@ -165,12 +161,12 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             taskENTER_CRITICAL(&s_link_mux);
             s_conn_handle = event->connect.conn_handle;
             s_subscribed = false;
+            s_link_epoch++;
             taskEXIT_CRITICAL(&s_link_mux);
             bw_proto_reassembler_reset(&s_reassembler);
             ble_clear_tx_queues();
             ESP_LOGI(TAG, "connected handle=%u",
                      (unsigned)event->connect.conn_handle);
-            ble_post_simple_event(BW_BLE_EVENT_CONNECTED);
         } else {
             ESP_LOGW(TAG, "connect failed status=%d", event->connect.status);
             ble_advertise();
@@ -182,25 +178,18 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         taskENTER_CRITICAL(&s_link_mux);
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_subscribed = false;
+        s_link_epoch++;
         taskEXIT_CRITICAL(&s_link_mux);
         bw_proto_reassembler_reset(&s_reassembler);
         ble_clear_tx_queues();
-        ble_post_simple_event(BW_BLE_EVENT_DISCONNECTED);
         ble_advertise();
         return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (event->subscribe.attr_handle == s_tx_val_handle) {
-            bool enabled = event->subscribe.cur_notify != 0;
             taskENTER_CRITICAL(&s_link_mux);
-            s_subscribed = enabled;
+            s_subscribed = event->subscribe.cur_notify != 0;
             taskEXIT_CRITICAL(&s_link_mux);
-            bw_ble_event_t ev;
-            memset(&ev, 0, sizeof(ev));
-            ev.type = BW_BLE_EVENT_SUBSCRIBE;
-            ev.now_ms = ble_now_ms();
-            ev.notifications_enabled = enabled;
-            (void)ble_post_event(&ev);
         }
         return 0;
 
@@ -251,6 +240,11 @@ static int ble_rx_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     bw_ble_event_t event;
     memset(&event, 0, sizeof(event));
     event.now_ms = ble_now_ms();
+    uint16_t conn_h = BLE_HS_CONN_HANDLE_NONE;
+    bool subscribed = false;
+    ble_link_snapshot(&conn_h, &subscribed, &event.link_epoch);
+    (void)conn_h;
+    (void)subscribed;
     uint16_t frame_len = 0u;
     bw_proto_feed_result_t result = bw_proto_reassembler_feed(
         &s_reassembler, chunk, feed_len, event.now_ms, event.frame,
@@ -311,7 +305,7 @@ static void ble_tx_send_item(const bw_ble_tx_item_t *item)
 {
     uint16_t conn_handle;
     bool subscribed;
-    ble_link_snapshot(&conn_handle, &subscribed);
+    ble_link_snapshot(&conn_handle, &subscribed, NULL);
     if (conn_handle == BLE_HS_CONN_HANDLE_NONE || !subscribed ||
         item->len == 0u || item->len > BW_MAX_FRAME_LEN) {
         return;
@@ -321,7 +315,7 @@ static void ble_tx_send_item(const bw_ble_tx_item_t *item)
     for (uint16_t i = 0; i < chunk_count; i++) {
         uint16_t current_conn;
         bool current_subscribed;
-        ble_link_snapshot(&current_conn, &current_subscribed);
+        ble_link_snapshot(&current_conn, &current_subscribed, NULL);
         if (current_conn != conn_handle || !current_subscribed) {
             return; /* drop remainder on link loss; next frame starts at 0 */
         }
@@ -454,6 +448,18 @@ esp_err_t ble_srv_start(void)
     return ESP_OK;
 }
 
+void ble_srv_get_link_state(bw_ble_link_state_t *state)
+{
+    if (state == NULL) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_link_mux);
+    state->connected = (s_conn_handle != BLE_HS_CONN_HANDLE_NONE);
+    state->epoch = s_link_epoch;
+    state->notifications_enabled = s_subscribed;
+    taskEXIT_CRITICAL(&s_link_mux);
+}
+
 bool ble_srv_receive_event(bw_ble_event_t *event, uint32_t timeout_ms)
 {
     if (s_event_queue == NULL || event == NULL) {
@@ -461,6 +467,12 @@ bool ble_srv_receive_event(bw_ble_event_t *event, uint32_t timeout_ms)
     }
     TickType_t ticks = (timeout_ms == 0u) ? 0 : pdMS_TO_TICKS(timeout_ms);
     return xQueueReceive(s_event_queue, event, ticks) == pdTRUE;
+}
+
+bool ble_srv_can_enqueue_response(void)
+{
+    return s_response_queue != NULL &&
+           uxQueueSpacesAvailable(s_response_queue) > 0u;
 }
 
 static bool ble_enqueue_tx(QueueHandle_t queue, const uint8_t *frame,
