@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware-build:
+    name: firmware-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache firmware build
+        uses: actions/cache@v4
+        with:
+          path: firmware/build
+          key: firmware-build-${{ runner.os }}-${{ hashFiles('firmware/**') }}
+          restore-keys: |
+            firmware-build-${{ runner.os }}-
+      - name: Build firmware (esp32s3)
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3
+          idf.py build
+
+  firmware-host-tests:
+    name: firmware-host-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache host test build
+        uses: actions/cache@v4
+        with:
+          path: firmware/host/build
+          key: host-tests-${{ runner.os }}-${{ hashFiles('firmware/host/**', 'firmware/components/**') }}
+          restore-keys: |
+            host-tests-${{ runner.os }}-
+      - name: Host tests (CMake/CTest)
+        run: |
+          cmake -S firmware/host -B firmware/host/build
+          cmake --build firmware/host/build
+          ctest --test-dir firmware/host/build --output-on-failure
+
+  web-tests:
+    name: web-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Web codec tests (Node)
+        run: node --test tests/web/

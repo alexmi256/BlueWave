@@ -73,6 +73,23 @@ Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specifie
 | [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
 | [AGENTS.md](AGENTS.md) | the ground rules an agent or contributor reads before changing anything |
 
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs three status checks on every pull
+request and on pushes to `main`, with read-only `contents` permissions, no secrets, concurrency
+cancellation and minimal build caching:
+
+| Status check | What it runs | Local equivalent |
+|---|---|---|
+| `firmware-build` | `idf.py set-target esp32s3` and `idf.py build` in `firmware/` inside `espressif/idf:v6.1.1` | With ESP-IDF v6.1.1 exported (`$IDF_PATH/export.sh`), from `firmware/`: `idf.py set-target esp32s3 && idf.py build` |
+| `firmware-host-tests` | CMake/CTest host suite for the pure firmware modules | `cmake -S firmware/host -B firmware/host/build && cmake --build firmware/host/build && ctest --test-dir firmware/host/build --output-on-failure` |
+| `web-tests` | `node --test tests/web/` on pinned Node 22.23.5 | `node --test tests/web/` (Node 22.23.5) |
+
+All three can be run locally in sequence with `bash tools/check.sh` after exporting the ESP-IDF
+v6.1.1 environment. Toolchain pins are recorded in
+[docs/03-conventions.md](docs/03-conventions.md); changing one updates this workflow in the same
+PR.
+
 ## Links
 
 - Issues and milestones: https://github.com/alexmi256/BlueWave/issues
