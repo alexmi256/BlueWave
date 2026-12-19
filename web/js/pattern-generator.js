@@ -15,6 +15,8 @@
  *   repeated for the requested cycles (default 65 Hz, 80 ms on / 220 ms off).
  * - Pulse train / throb (`pulse_train`): same gated on/off core with a shorter
  *   off time (default 65 Hz, 80 ms on / 40 ms off).
+ * - Heartbeat (`heartbeat`): double-tap gate (on, short gap, on, longer rest)
+ *   repeated for the requested cycles (default 65 Hz, 60/80/60/350 ms, 6 cycles).
  * - Swell (`swell`): amplitude ramp-up then ramp-down with optional linear
  *   frequency sweep between low/high frequency (default 65 Hz fixed,
  *   20→80→20 %, 8 steps up + 8 steps down).
@@ -47,6 +49,7 @@ export const PATTERN_KIND = Object.freeze({
   TWO_TONE: 'two_tone',
   PING: 'ping',
   PULSE_TRAIN: 'pulse_train',
+  HEARTBEAT: 'heartbeat',
   SWELL: 'swell',
 });
 
@@ -68,6 +71,12 @@ export const PATTERN_TEMPLATE_INFO = Object.freeze([
     label: 'Pulse train / throb',
     description:
       'Repeats a tone burst with a short off gap for a more continuous throb (on-step + off-step per cycle).',
+  }),
+  Object.freeze({
+    kind: PATTERN_KIND.HEARTBEAT,
+    label: 'Heartbeat (double tap)',
+    description:
+      'Repeats a double tap: two short tone bursts separated by a brief gap, followed by a longer rest (four steps per cycle).',
   }),
   Object.freeze({
     kind: PATTERN_KIND.SWELL,
@@ -107,6 +116,18 @@ export const PATTERN_DEFAULTS = Object.freeze({
     on_ms: 80,
     off_ms: 40,
     cycles: 20,
+    amplitude_pct: 10,
+    phase_deg: 0,
+    ramp_ms: 50,
+  }),
+  [PATTERN_KIND.HEARTBEAT]: Object.freeze({
+    motors: Object.freeze([true, true, true]),
+    waveform: WAVEFORM.PULSE,
+    frequency_hz: 65,
+    on_ms: 60,
+    gap_ms: 80,
+    rest_ms: 350,
+    cycles: 6,
     amplitude_pct: 10,
     phase_deg: 0,
     ramp_ms: 50,
@@ -333,7 +354,7 @@ function makeStep(durationMs, motors, lim) {
 export function createDefaultPatternConfig(kind, overrides = {}) {
   if (!Object.values(PATTERN_KIND).includes(kind)) {
     throw new PatternValidationError(
-      `Unknown pattern template ${JSON.stringify(kind)}; expected two_tone, ping, pulse_train or swell.`,
+      `Unknown pattern template ${JSON.stringify(kind)}; expected two_tone, ping, pulse_train, heartbeat or swell.`,
       { field: 'template' },
     );
   }
@@ -567,6 +588,141 @@ export function generatePingPattern(rawConfig = {}, limits) {
 /** Generate pulse-train/throb steps using the gated on/off core. */
 export function generatePulseTrainPattern(rawConfig = {}, limits) {
   return generateGatedPattern(PATTERN_KIND.PULSE_TRAIN, rawConfig, limits);
+}
+
+// ---------------------------------------------------------------------------
+// Heartbeat (double tap)
+// ---------------------------------------------------------------------------
+
+function parseGapMs(raw, field, label, lim, warnings) {
+  const parsed = parseNumberInput(raw, field, label);
+  const rounded = Math.round(parsed);
+  const clamped = clamp(rounded, 0, lim.duration_max_ms);
+  if (clamped !== rounded) {
+    warnings.push(
+      `${label} clamped from ${raw} ms to ${clamped} ms (allowed 0–${lim.duration_max_ms} ms).`,
+    );
+  }
+  return clamped;
+}
+
+/**
+ * Generate a double-tap heartbeat: on, brief gap off, on, longer rest off,
+ * repeated for the requested cycles. Both taps use `on_ms`.
+ */
+export function generateHeartbeatPattern(rawConfig = {}, limits) {
+  const lim = resolvePatternLimits(limits);
+  if (!isPlainObject(rawConfig)) {
+    throw new PatternValidationError('Heartbeat configuration must be an object.', {
+      field: 'config',
+    });
+  }
+  const defaults = PATTERN_DEFAULTS[PATTERN_KIND.HEARTBEAT];
+  const warnings = [];
+  const shared = parseShared(rawConfig, defaults, lim, warnings);
+
+  const frequencyHz = clampFrequency(
+    rawConfig.frequency_hz ?? defaults.frequency_hz,
+    'frequency_hz',
+    'Tone frequency',
+    lim,
+    warnings,
+  );
+  const onMs = parseDurationMs(
+    rawConfig.on_ms ?? defaults.on_ms,
+    'on_ms',
+    'Tap on time',
+    lim,
+    warnings,
+  );
+  const gapMs = parseGapMs(
+    rawConfig.gap_ms ?? defaults.gap_ms,
+    'gap_ms',
+    'Gap between taps',
+    lim,
+    warnings,
+  );
+  const restMs = parseGapMs(
+    rawConfig.rest_ms ?? defaults.rest_ms,
+    'rest_ms',
+    'Rest after double tap',
+    lim,
+    warnings,
+  );
+
+  const cycleSlots = [
+    { on: true, durationMs: onMs },
+    ...(gapMs > 0 ? [{ on: false, durationMs: gapMs }] : []),
+    { on: true, durationMs: onMs },
+    ...(restMs > 0 ? [{ on: false, durationMs: restMs }] : []),
+  ];
+  const stepsPerCycle = cycleSlots.length;
+  const maxCycles = Math.max(1, Math.floor(lim.max_steps / stepsPerCycle));
+  const requestedCycles = parseNumberInput(
+    rawConfig.cycles ?? defaults.cycles,
+    'cycles',
+    'Cycle count',
+  );
+  const roundedCycles = Math.round(requestedCycles);
+  const cycles = clamp(roundedCycles, 1, maxCycles);
+  if (cycles !== roundedCycles) {
+    warnings.push(
+      `Cycle count clamped from ${roundedCycles} to ${cycles} (allowed 1–${maxCycles} at ${stepsPerCycle} step(s) per cycle and a ${lim.max_steps}-step limit).`,
+    );
+  }
+
+  const steps = [];
+  for (let cycle = 0; cycle < cycles; cycle += 1) {
+    for (const slot of cycleSlots) {
+      if (steps.length >= lim.max_steps) break;
+      steps.push(
+        makeStep(
+          slot.durationMs,
+          buildMotorList(
+            shared,
+            slot.on ? { frequencyHz } : { allOff: true },
+          ),
+          lim,
+        ),
+      );
+    }
+  }
+  if (steps.length < cycles * stepsPerCycle) {
+    warnings.push(
+      `Heartbeat steps truncated to fit the ${lim.max_steps}-step limit.`,
+    );
+  }
+
+  const periodMs = cycleSlots.reduce((total, slot) => total + slot.durationMs, 0);
+  const totalDurationMs = steps.reduce((total, step) => total + step.duration_ms, 0);
+  return {
+    kind: PATTERN_KIND.HEARTBEAT,
+    steps,
+    stepCount: steps.length,
+    totalDurationMs,
+    cycles,
+    pulseCount: cycles * 2,
+    onMs,
+    gapMs,
+    restMs,
+    frequencyHz,
+    periodMs,
+    cycleSlots: cycleSlots.map((slot) => (slot.on ? 'on' : 'off')),
+    repetitionRateHz: periodMs > 0 ? 1000 / periodMs : 0,
+    config: {
+      motors: shared.motors,
+      waveform: shared.waveform,
+      frequency_hz: frequencyHz,
+      on_ms: onMs,
+      gap_ms: gapMs,
+      rest_ms: restMs,
+      cycles,
+      amplitude_pct: shared.amplitudePct,
+      phase_deg: shared.phaseClamped,
+      ramp_ms: shared.rampMs,
+    },
+    warnings,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -832,11 +988,13 @@ export function generatePattern(kind, rawConfig = {}, limits) {
       return generatePingPattern(rawConfig, limits);
     case PATTERN_KIND.PULSE_TRAIN:
       return generatePulseTrainPattern(rawConfig, limits);
+    case PATTERN_KIND.HEARTBEAT:
+      return generateHeartbeatPattern(rawConfig, limits);
     case PATTERN_KIND.SWELL:
       return generateSwellPattern(rawConfig, limits);
     default:
       throw new PatternValidationError(
-        `Unknown pattern template ${JSON.stringify(kind)}; expected two_tone, ping, pulse_train or swell.`,
+        `Unknown pattern template ${JSON.stringify(kind)}; expected two_tone, ping, pulse_train, heartbeat or swell.`,
         { field: 'template' },
       );
   }

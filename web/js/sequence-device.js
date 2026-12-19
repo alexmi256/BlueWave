@@ -20,6 +20,7 @@ import {
   sequenceTotalDurationMs,
   validateSequence,
 } from './sequence-model.js';
+import { reportedMaxAmplitudePct } from './quick-patterns.js';
 
 export const PLAYING_BANNER_TEXT =
   'Sequence playing on the device — safe to close this page. Playback is autonomous and continues if this page disconnects or closes.';
@@ -219,7 +220,7 @@ export function uploadProgressText(progress) {
     case 'stop':
       return 'Stopping the currently playing sequence before replacing it…';
     case 'start':
-      return 'Upload committed; sending SEQ_START for the quick pattern loop…';
+      return 'Upload committed; sending SEQ_START for the quick pattern…';
     case 'committed':
       return `Upload complete: ${steps} step(s) committed. Reading device status…`;
     case 'done':
@@ -374,6 +375,14 @@ export function buildSequenceViewModel(state) {
       'Wait for the current preset operation to finish.';
   }
   const canRunQuickPattern = quickPatternDisabledReason === '';
+  const maxAmplitudeCeilingPct = reportedMaxAmplitudePct(info);
+  let maxAmpTestDisabledReason = quickPatternDisabledReason;
+  if (!maxAmpTestDisabledReason && maxAmplitudeCeilingPct === null) {
+    maxAmpTestDisabledReason = info
+      ? 'Device INFO did not report max_amplitude_pct; max-amplitude test unavailable.'
+      : 'Waiting for device INFO.max_amplitude_pct; max-amplitude test unavailable.';
+  }
+  const canRunMaxAmpTest = maxAmpTestDisabledReason === '';
   const canPlay =
     connected &&
     Boolean(status) &&
@@ -433,6 +442,9 @@ export function buildSequenceViewModel(state) {
     canCancel,
     canRunQuickPattern,
     quickPatternDisabledReason,
+    canRunMaxAmpTest,
+    maxAmpTestDisabledReason,
+    maxAmplitudeCeilingPct,
     uploadProgressPercent,
     uploadProgressText: uploadProgressText(upload),
     uploadMessage: upload.message ?? '',

@@ -20,10 +20,10 @@ as committed.
 | `js/global-panel.js` | Global controls bar DOM component: master amplitude slider/number, master mute, global ramp, all-stop and explicit restart, per-motor effective-amplitude readout, relative-phase lock/unlock, offset display and rotate-all dial. |
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
-| `js/pattern-generator.js` | Pure pattern-template generators (no DOM): two-tone beat (alternating A/B frequencies, Δf beat difference and switch rate), ping/tap and pulse-train/throb (shared on/off gate with explicit Off steps), and swell (amplitude ramp-up/down envelope with optional frequency glide). Clamps frequencies to the 20–250 Hz UI band and device limits, validates every generated step through `protocol.js`, envelopes/cadence are previewed, and insertion/removal is all-or-nothing within the 128-step cap. |
-| `js/quick-patterns.js` | Pure one-click looping quick-pattern presets (Pulse buzz, Two-tone beat, Ping / tap, Pulse train / throb, Swell) built from the existing pattern generators: all FOREVER / loop_count 0, Pulse, 10 % requested amplitude (swell 2→10→2 %), 20–250 Hz and 50 ms ramps, validated through `validateSequence`/the protocol codec before upload. |
-| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states including quick-pattern disconnected/uploading/preset-busy reasons). |
-| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, visible Quick patterns cards with confirmation/restore, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/pattern-generator.js` | Pure pattern-template generators (no DOM): two-tone beat (alternating A/B frequencies, Δf beat difference and switch rate), ping/tap and pulse-train/throb (shared on/off gate with explicit Off steps), heartbeat (double-tap on/gap/on/rest cycle with explicit Off steps) and swell (amplitude ramp-up/down envelope with optional frequency glide). Clamps frequencies to the 20–250 Hz UI band and device limits, validates every generated step through `protocol.js`, envelopes/cadence are previewed, and insertion/removal is all-or-nothing within the 128-step cap. |
+| `js/quick-patterns.js` | Single source of truth for the one-click Quick patterns: looping presets (Pulse buzz, Two-tone beat, Ping / tap, Pulse train / throb, Slow throb, Heartbeat, Swell) built from the existing pattern generators with FOREVER / loop_count 0, Pulse, 10 % requested amplitude (swell 2→10→2 %), 20–250 Hz and 50 ms ramps; plus the separate Max amplitude test one-shot (ONCE / loop_count 0, 1 step Pulse 65 Hz 1 s) whose amplitude is read dynamically from `INFO.max_amplitude_pct` and disabled when INFO/ceiling is unavailable. Descriptions, Customize… prefill and tests derive from the same configs; everything is validated through `validateSequence`/the protocol codec before upload. |
+| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states including quick-pattern disconnected/uploading/preset-busy reasons and max-amplitude INFO ceiling availability). |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, visible Quick patterns cards with parameter descriptions, Try loop / Run one-shot actions, Customize… prefill into Generate pattern, confirmation/restore, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
 | `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
 | `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
 | `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
@@ -208,6 +208,8 @@ columns on medium widths and a single stacked column on mobile.
     tone on-step plus an explicit waveform-off step per cycle; preview lists cadence and pulses.
   - **Pulse train / throb:** the same on/off gate with a shorter default off time (80 ms on,
     40 ms off, 20 cycles) for a denser throb.
+  - **Heartbeat:** the same tone with a double-tap gate: tap on (60 ms), gap (80 ms),
+    second tap (60 ms), rest (350 ms), 6 cycles (24 steps).
   - **Swell:** low/high frequency (65/65 Hz; equal = fixed), up/down segment times (800/800 ms),
     up/down step counts (8/8), and minimum/maximum amplitude (20/80 %). Ramp-up reaches the peak
     once and ramp-down returns to the minimum; the preview lists every step's direction,
@@ -223,19 +225,48 @@ columns on medium widths and a single stacked column on mobile.
   No new protocol opcodes or firmware commands are needed. Headless Chromium render checks of the
   two-tone and swell dialogs are saved under `docs/media/68/` (`pattern-templates.png` and
   `pattern-templates-swell.png`); no hardware run is claimed.
-- **Quick patterns (one-click looping presets)** are shown as visible cards at the top of the
-  Sequence editor & playback section (no dialog needed to discover): **Pulse buzz** (65 Hz Pulse,
-  500 ms single step), **Two-tone beat** (60/70 Hz alternating every 100 ms, 20 steps),
-  **Ping / tap** (65 Hz Pulse 80 ms on / 220 ms off, 8 cycles = 16 steps), **Pulse train / throb**
-  (65 Hz Pulse 80 ms on / 40 ms off, 20 cycles = 40 steps) and **Swell** (65 Hz Pulse 2→10→2 %,
-  8 up + 8 down steps of 100 ms, staying inside the 10 % production ceiling). All five are Loop
-  mode FOREVER / loop_count 0, Pulse waveform, 10 % requested amplitude (Swell 2–10 %), 20–250 Hz
-  and 50 ms ramps; they are generated through the existing pure pattern generators, validated
-  through `validateSequence`/the protocol codec and never exceed 128 steps (device limits clamp
-  them if lower). Each card has the pattern name, one-line description and a **Try loop** button
-  with accessible labels/titles and a visible status hint; buttons are disabled with the specific
-  reason while disconnected, waiting for device info/status, uploading, or another preset operation
-  is busy.
+- **Quick patterns (one-click presets)** are shown as visible cards at the top of the Sequence
+  editor & playback section (no dialog needed to discover). Each card shows the preset name and a
+  parameter-bearing description derived from the same config used by its one-click action, the
+  **Customize…** prefill and the tests, plus **Try loop** and **Customize…** buttons:
+  - **Pulse buzz** — 65 Hz Pulse, 10 %, 500 ms single step.
+  - **Two-tone beat** — retuned to 50/80 Hz Pulse alternating every 150 ms, 16 steps (Δ30 Hz,
+    clearly distinct from Pulse buzz).
+  - **Ping / tap** — 65 Hz Pulse 80 ms on / 220 ms off, 8 cycles = 16 steps.
+  - **Pulse train / throb** — 65 Hz Pulse 80 ms on / 40 ms off, 20 cycles = 40 steps.
+  - **Slow throb** — 65 Hz Pulse 200 ms on / 250 ms off, 8 cycles = 16 steps.
+  - **Heartbeat** — 65 Hz Pulse double tap 60 ms on / 80 ms off / 60 ms on / 350 ms off, 6 cycles
+    = 24 steps.
+  - **Swell** — 65 Hz Pulse 2→10→2 %, 8 up + 8 down steps of 100 ms, staying inside the 10 %
+    production ceiling.
+
+  All seven looping cards are Loop mode FOREVER / loop_count 0, Pulse waveform, 10 % requested
+  amplitude (Swell 2–10 %), 20–250 Hz and 50 ms ramps; they are generated through the pure pattern
+  generators, validated through `validateSequence`/the protocol codec and never exceed 128 steps
+  (device limits clamp them if lower). Buttons are disabled with the specific reason while
+  disconnected, waiting for device info/status, uploading, or another preset operation is busy.
+  **Customize…** opens the existing Generate pattern dialog prefilled with that preset’s exact
+  current parameters (template fields, motors, waveform, amplitude, phase, ramp) so the user can
+  tweak and insert a custom version without starting from blank; the dialog’s own template
+  defaults remain unchanged. It is disabled while an upload is in progress.
+  - **Max amplitude test (separate one-shot, not a loop)** appears in its own clearly marked
+    **ONE-SHOT** card/section: a single 1 s Pulse 65 Hz step whose amplitude is read dynamically
+    from the connected device’s reported `INFO.max_amplitude_pct` (for example 100 % on bench
+    firmware, 50/20/10 % on others — never hardcoded). It is Loop mode **ONCE** / loop_count 0,
+    labelled one-shot, and disabled with a clear hint when INFO/`max_amplitude_pct` is unavailable
+    (its Customize… prefill is disabled in that state too). No 100 % looping shortcut exists.
+    It always asks for confirmation naming the current ceiling before replacing anything:
+    “Burst at bench ceiling 100% — one-shot; short test only, bench firmware/thermal
+    supervision.” (For non-100 reported ceilings the warning says “device ceiling N%” so a
+    production ceiling is not mislabelled as a bench ceiling.)
+    Cancel/Escape leaves everything untouched. On confirm it uses the same staged upload flow
+    (`SEQ_CLEAR` → acknowledged `SEQ_APPEND` → atomic `SEQ_COMMIT`), sends `SEQ_START` only after
+    the commit ACK, re-reads `GET_STATUS`, shows the device-derived SEQUENCE banner while playing,
+    and when the device reports the ONCE pass finished (status notification or readback) updates
+    the message/banner truthfully to IDLE — the step stops automatically with no loop. Stop
+    sequence can end it early. **Restore previous steps** / Undo works the same as other quick
+    patterns, and failures/disconnects report that the one-shot is not confirmed running.
+
   Clicking **Try loop** when steps already exist or the device is playing opens an accessible
   confirmation dialog naming the pattern and explaining that the editor steps will be replaced,
   uploaded and started FOREVER (and that a playing sequence will be stopped first because
@@ -410,21 +441,29 @@ explicit restart, linked/unlocked/rotate-all phase commands, error rollback, rec
 profile and no documented-protocol violations.
 `tests/web/pattern.test.mjs` covers every pattern template's pure math (two-tone exact A/B
 alternation, Δf/switch rate, odd lengths and cycles alias; ping/pulse-train on/off cadence,
-explicit off motor fields, zero-off and 128/one-slot caps; swell amplitude envelope, optional
+heartbeat double-tap on/gap/on/rest cadence and gaps; explicit off motor fields, zero-off and
+128/one-slot caps; swell amplitude envelope, optional
 frequency glide, segment duration distribution, amplitude swap/clamps), frequency/parameter/clamp
 warnings, protocol codec/JSON round-trips, atomic 128-step/max_steps insertion and removal
 bounds, and mounted dialog DOM interactions (defaults, template switching, preview summaries and
 lists, custom per-motor insertion, visible >250 Hz clamping, full/near-full overflow prevention,
 cancel/close, remove/undo and stale-undo clearing, invalid input and upload locking).
-`tests/web/quick-patterns.test.mjs` covers all five pure preset configs (step counts/durations/
-frequencies/waveforms/amplitudes/ramps/FOREVER/loop_count 0), protocol-codec encode/decode and
-`validateSequence` validation, device-limit clamping and unknown-id errors; mounted Quick pattern
-card rendering/descriptions/accessible labels and disconnected/uploading/preset-busy disabled
-hints; confirmation dialogs when replacing steps or a playing sequence with cancel/Escape no-ops;
-immediate no-dialog start for an empty idle editor; replace upload→commit→`SEQ_START`→status
-ordering and device-derived banner; Restore/Undo recovering previous steps and loop metadata;
-and `initApp` end-to-end over a fake GATT responder for quick-loop start/Stop, replacing a playing
-sequence (stop → status → upload → commit → start → status), pre-commit/commit/`SEQ_START`
-failures with truthful errors and retry, cancel mid-upload, and disconnect mid-upload leaving no
-commit/start and allowing reconnect+retry.
+`tests/web/quick-patterns.test.mjs` covers all seven looping pure preset configs plus the separate
+max-amplitude one-shot (step counts/durations/frequencies/waveforms/amplitudes/ramps/FOREVER vs
+ONCE/loop_count 0), protocol-codec encode/decode and `validateSequence` validation, device-limit
+clamping and unknown-id errors; max-amplitude amplitude following `INFO.max_amplitude_pct` for
+10/50/100 and disabling with a hint when INFO/ceiling is unavailable; single-source descriptions
+and exact Customize… prefill round-trips for every preset through the pure generator; mounted
+Quick pattern card rendering (looping cards and separate one-shot section)/dynamic description
+and ceiling updates/accessible labels/Customize and disabled hints for disconnected/uploading/
+preset-busy/missing-ceiling states; confirmation dialogs when replacing steps or a playing
+sequence (and always for the max-amplitude burst, naming the current ceiling) with cancel/Escape
+no-ops; immediate no-dialog start for an empty idle looping editor; max-amplitude one-shot
+upload→commit→`SEQ_START`→status ordering, ONCE auto-end status notification updating banner/
+message truthfully, early Stop, Restore/Undo; Customize… opening Generate pattern with exact
+values and inserting custom steps; and `initApp` end-to-end over a fake GATT responder for
+quick-loop start/Stop, replacing a playing sequence (stop → status → upload → commit → start →
+status), pre-commit/commit/`SEQ_START` failures (including one-shot wording) with truthful errors
+and retry, cancel mid-upload, and disconnect mid-upload leaving no commit/start and allowing
+reconnect+retry.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

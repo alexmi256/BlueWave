@@ -8,6 +8,7 @@ import {
   PATTERN_TEMPLATE_INFO,
   PatternValidationError,
   createDefaultPatternConfig,
+  generateHeartbeatPattern,
   generatePattern,
   generatePingPattern,
   generatePulseTrainPattern,
@@ -228,7 +229,7 @@ test('two-tone pattern clamps frequencies, parameters, steps and rejects malform
     (err) => err instanceof PatternValidationError && /Unknown pattern template/.test(err.message),
   );
   assert.equal(PATTERN_DEFAULTS[PATTERN_KIND.TWO_TONE].waveform, WAVEFORM.PULSE);
-  assert.equal(PATTERN_TEMPLATE_INFO.length, 4);
+  assert.equal(PATTERN_TEMPLATE_INFO.length, 5);
   assert.equal(UI_FREQ_MAX_HZ, 250);
   assert.equal(resolvePatternLimits(null).frequency_max_hz, 250);
 });
@@ -423,6 +424,76 @@ test('pulse train uses the shared gate core with shorter default off time and ca
   }
 });
 
+test('heartbeat pattern generates repeating double-tap on/gap/on/rest steps with explicit off steps', () => {
+  const result = generateHeartbeatPattern({}, LIMITS);
+  assert.equal(result.kind, PATTERN_KIND.HEARTBEAT);
+  assert.equal(result.cycles, 6);
+  assert.equal(result.pulseCount, 12);
+  assert.equal(result.stepCount, 24);
+  assert.equal(result.totalDurationMs, 3300);
+  assert.equal(result.periodMs, 550);
+  assert.deepEqual(result.cycleSlots, ['on', 'off', 'on', 'off']);
+  for (let index = 0; index < result.stepCount; index += 1) {
+    const step = result.steps[index];
+    const slot = index % 4;
+    const on = slot === 0 || slot === 2;
+    assert.equal(step.duration_ms, [60, 80, 60, 350][slot]);
+    for (const m of step.motors) {
+      assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
+      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.phase_deg, 0);
+      assert.equal(m.ramp_ms, 50);
+    }
+  }
+  assertStepsValidateThroughCodec(result.steps);
+
+  const noGaps = generateHeartbeatPattern({ gap_ms: 0, rest_ms: 0, cycles: 2 }, LIMITS);
+  assert.deepEqual(noGaps.cycleSlots, ['on', 'on']);
+  assert.equal(noGaps.stepCount, 4);
+  assert.equal(noGaps.totalDurationMs, 240);
+
+  const clamped = generateHeartbeatPattern(
+    {
+      frequency_hz: 1000,
+      on_ms: 0,
+      gap_ms: 999999,
+      rest_ms: -5,
+      cycles: 500,
+      amplitude_pct: 200,
+      ramp_ms: 1,
+    },
+    LIMITS,
+  );
+  assert.equal(clamped.stepCount, 126);
+  assert.equal(clamped.cycles, 42);
+  assert.equal(clamped.frequencyHz, 250);
+  assert.equal(clamped.onMs, 1);
+  assert.equal(clamped.gapMs, 65535);
+  assert.equal(clamped.restMs, 0);
+  assert.equal(clamped.config.amplitude_pct, 100);
+  assert.equal(clamped.config.ramp_ms, 20);
+  assert.ok(clamped.warnings.length > 0);
+
+  const oneSlot = generateHeartbeatPattern({ cycles: 5 }, { ...LIMITS, max_steps: 1 });
+  assert.equal(oneSlot.stepCount, 1);
+  assert.equal(oneSlot.steps[0].duration_ms, 60);
+
+  for (const [config, pattern] of [
+    [{ frequency_hz: '' }, /Tone frequency must be a number/],
+    [{ on_ms: 'x' }, /Tap on time must be a number/],
+    [{ gap_ms: '' }, /Gap between taps must be a number/],
+    [{ rest_ms: 'x' }, /Rest after double tap must be a number/],
+    [{ motors: [false, false, false] }, /at least one motor/i],
+    [{ waveform: 0 }, /Waveform must be/],
+  ]) {
+    assert.throws(
+      () => generateHeartbeatPattern(config, LIMITS),
+      (err) => err instanceof PatternValidationError && pattern.test(err.message),
+    );
+  }
+});
+
 test('swell pattern generates an amplitude up/down envelope with optional frequency glide', () => {
   const result = generateSwellPattern({}, LIMITS);
   assert.equal(result.kind, PATTERN_KIND.SWELL);
@@ -600,6 +671,7 @@ test('every template caps at max_steps and validates through the codec/upload pl
     [PATTERN_KIND.TWO_TONE, { steps: 500 }],
     [PATTERN_KIND.PING, { cycles: 500 }],
     [PATTERN_KIND.PULSE_TRAIN, { cycles: 500 }],
+    [PATTERN_KIND.HEARTBEAT, { cycles: 500 }],
     [PATTERN_KIND.SWELL, { steps_up: 200, steps_down: 200 }],
   ];
   for (const [kind, overrides] of configs) {
@@ -836,6 +908,10 @@ function makePatternEditorDocument() {
     class: 'sweep-grid pattern-fields',
     hidden: '',
   });
+  el('sequence-pattern-fields-heartbeat', 'div', {
+    class: 'sweep-grid pattern-fields',
+    hidden: '',
+  });
   el('sequence-pattern-fields-swell', 'div', {
     class: 'sweep-grid pattern-fields',
     hidden: '',
@@ -852,6 +928,11 @@ function makePatternEditorDocument() {
   el('sequence-pattern-pulse-on-ms', 'input', { type: 'number', value: '80' });
   el('sequence-pattern-pulse-off-ms', 'input', { type: 'number', value: '40' });
   el('sequence-pattern-pulse-cycles', 'input', { type: 'number', value: '20' });
+  el('sequence-pattern-heartbeat-frequency-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-heartbeat-on-ms', 'input', { type: 'number', value: '60' });
+  el('sequence-pattern-heartbeat-gap-ms', 'input', { type: 'number', value: '80' });
+  el('sequence-pattern-heartbeat-rest-ms', 'input', { type: 'number', value: '350' });
+  el('sequence-pattern-heartbeat-cycles', 'input', { type: 'number', value: '6' });
   el('sequence-pattern-swell-freq-low-hz', 'input', { type: 'number', value: '65' });
   el('sequence-pattern-swell-freq-high-hz', 'input', { type: 'number', value: '65' });
   el('sequence-pattern-swell-up-ms', 'input', { type: 'number', value: '800' });
@@ -943,6 +1024,7 @@ test('pattern dialog opens with two-tone defaults, previews beat timeline and cl
     assert.equal(h.elements.get('sequence-pattern-fields-two-tone').hidden, false);
     assert.equal(h.elements.get('sequence-pattern-fields-ping').hidden, true);
     assert.equal(h.elements.get('sequence-pattern-fields-pulse-train').hidden, true);
+    assert.equal(h.elements.get('sequence-pattern-fields-heartbeat').hidden, true);
     assert.equal(h.elements.get('sequence-pattern-fields-swell').hidden, true);
     assert.equal(h.elements.get('sequence-pattern-amplitude-field').hidden, false);
     assert.match(h.elements.get('sequence-pattern-description').textContent, /autonomously/i);
@@ -1053,6 +1135,23 @@ test('pattern dialog switches templates and previews ping, pulse train and swell
     list = h.elements.get('sequence-pattern-preview-list');
     assert.equal(list.children.length, 40);
     assert.equal(list.children[1].textContent, 'Step 2 (off) — off — 40 ms');
+
+    setInput(h, 'sequence-pattern-template', PATTERN_KIND.HEARTBEAT);
+    assert.equal(h.elements.get('sequence-pattern-fields-pulse-train').hidden, true);
+    assert.equal(h.elements.get('sequence-pattern-fields-heartbeat').hidden, false);
+    preview = h.editor.getPatternPreview();
+    assert.equal(preview.kind, PATTERN_KIND.HEARTBEAT);
+    assert.equal(preview.cycles, 6);
+    assert.equal(preview.stepCount, 24);
+    summary = h.elements.get('sequence-pattern-summary').textContent;
+    assert.match(summary, /Heartbeat: 6 double-tap cycle\(s\)/);
+    assert.match(summary, /on 60 ms \/ gap 80 ms \/ on 60 ms \/ rest 350 ms/);
+    list = h.elements.get('sequence-pattern-preview-list');
+    assert.equal(list.children.length, 24);
+    assert.equal(list.children[0].textContent, 'Step 1 (on) — 65 Hz — 60 ms');
+    assert.equal(list.children[1].textContent, 'Step 2 (off) — off — 80 ms');
+    assert.equal(list.children[2].textContent, 'Step 3 (on) — 65 Hz — 60 ms');
+    assert.equal(list.children[3].textContent, 'Step 4 (off) — off — 350 ms');
 
     setInput(h, 'sequence-pattern-template', PATTERN_KIND.SWELL);
     assert.equal(h.elements.get('sequence-pattern-fields-pulse-train').hidden, true);

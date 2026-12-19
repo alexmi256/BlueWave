@@ -5,13 +5,22 @@ import * as p from '../../web/js/protocol.js';
 import {
   QUICK_PATTERN_ACTION_LABEL,
   QUICK_PATTERN_CONFIGS,
+  QUICK_PATTERN_CUSTOMIZE_LABEL,
   QUICK_PATTERN_IDS,
   QUICK_PATTERN_INFO,
+  QUICK_PATTERN_ONE_SHOT_ACTION_LABEL,
   QuickPatternError,
   generateQuickPattern,
   generateQuickPatternSequence,
+  getQuickPatternCustomizePrefill,
   getQuickPatternInfo,
+  reportedMaxAmplitudePct,
 } from '../../web/js/quick-patterns.js';
+import {
+  PATTERN_KIND,
+  PATTERN_TEMPLATE_INFO,
+  generatePattern,
+} from '../../web/js/pattern-generator.js';
 import {
   addSequenceStep,
   cloneSequence,
@@ -23,7 +32,12 @@ import {
   buildSequenceViewModel,
   createIdleUploadState,
 } from '../../web/js/sequence-device.js';
-import { mountSequenceEditor, quickPatternButtonId } from '../../web/js/sequence-editor.js';
+import {
+  mountSequenceEditor,
+  quickPatternButtonId,
+  quickPatternCustomizeButtonId,
+  quickPatternDescriptionId,
+} from '../../web/js/sequence-editor.js';
 import { initApp } from '../../web/js/app.js';
 import { createStore } from '../../web/js/store.js';
 import { createInitialMotors } from '../../web/js/motor-controls.js';
@@ -51,7 +65,9 @@ const INFO = Object.freeze({
   silence_ramp_ms: 300,
 });
 
+const BENCH_INFO = Object.freeze({ ...INFO, max_amplitude_pct: 100 });
 const LIMITS = sequenceLimitsFromInfo(INFO);
+const BENCH_LIMITS = sequenceLimitsFromInfo(BENCH_INFO);
 
 function motor(overrides = {}) {
   return {
@@ -94,8 +110,8 @@ function makeSequence(stepCount) {
 // Pure preset generation and validation
 // ---------------------------------------------------------------------------
 
-test('quick pattern presets cover the five required loops and validate through the protocol codec', () => {
-  assert.equal(QUICK_PATTERN_INFO.length, 5);
+test('quick pattern presets cover seven looping presets plus a separate max-amplitude one-shot', () => {
+  assert.equal(QUICK_PATTERN_INFO.length, 8);
   assert.deepEqual(
     QUICK_PATTERN_INFO.map((entry) => entry.id),
     [
@@ -103,24 +119,42 @@ test('quick pattern presets cover the five required loops and validate through t
       QUICK_PATTERN_IDS.TWO_TONE_BEAT,
       QUICK_PATTERN_IDS.PING_TAP,
       QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
+      QUICK_PATTERN_IDS.SLOW_THROB,
+      QUICK_PATTERN_IDS.HEARTBEAT,
       QUICK_PATTERN_IDS.SWELL,
+      QUICK_PATTERN_IDS.MAX_AMP_TEST,
     ],
   );
   assert.deepEqual(
     QUICK_PATTERN_INFO.map((entry) => entry.name),
-    ['Pulse buzz', 'Two-tone beat', 'Ping / tap', 'Pulse train / throb', 'Swell'],
+    [
+      'Pulse buzz',
+      'Two-tone beat',
+      'Ping / tap',
+      'Pulse train / throb',
+      'Slow throb',
+      'Heartbeat',
+      'Swell',
+      'Max amplitude test',
+    ],
   );
   for (const info of QUICK_PATTERN_INFO) {
-    assert.equal(info.actionLabel, 'Try loop');
-    assert.equal(info.actionLabel, QUICK_PATTERN_ACTION_LABEL);
+    const expectedLabel = info.oneShot
+      ? QUICK_PATTERN_ONE_SHOT_ACTION_LABEL
+      : QUICK_PATTERN_ACTION_LABEL;
+    assert.equal(info.actionLabel, expectedLabel);
     assert.ok(info.description.length > 10);
+    assert.equal(info.oneShot, info.id === QUICK_PATTERN_IDS.MAX_AMP_TEST);
     assert.deepEqual(getQuickPatternInfo(info.id), info);
   }
+  assert.equal(QUICK_PATTERN_CUSTOMIZE_LABEL, 'Customize…');
 
   for (const info of QUICK_PATTERN_INFO) {
+    if (info.oneShot) continue;
     const generated = generateQuickPattern(info.id, LIMITS);
     assert.equal(generated.id, info.id);
     assert.equal(generated.name, info.name);
+    assert.equal(generated.oneShot, false);
     assert.equal(generated.sequence.loop_mode, LOOP_MODE.FOREVER);
     assert.equal(generated.sequence.loop_count, 0);
     assert.ok(generated.stepCount >= 1 && generated.stepCount <= 128);
@@ -155,6 +189,39 @@ test('quick pattern presets cover the five required loops and validate through t
       assert.deepEqual(decoded, step);
     }
   }
+
+  // Max-amplitude one-shot follows INFO.max_amplitude_pct for 10/50/100 and
+  // is always ONCE (never a FOREVER loop and never hardcoded to 100 %).
+  for (const ceiling of [10, 50, 100]) {
+    const info = { ...INFO, max_amplitude_pct: ceiling };
+    const limits = sequenceLimitsFromInfo(info);
+    const generated = generateQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST, limits, {
+      deviceInfo: info,
+    });
+    assert.equal(generated.oneShot, true);
+    assert.equal(generated.sequence.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(generated.sequence.loop_count, 0);
+    assert.equal(generated.stepCount, 1);
+    assert.equal(generated.totalDurationMs, 1000);
+    assert.equal(generated.steps[0].duration_ms, 1000);
+    for (const m of generated.steps[0].motors) {
+      assert.equal(m.waveform, WAVEFORM.PULSE);
+      assert.equal(m.frequency_hz, 65);
+      assert.equal(m.amplitude_pct, ceiling);
+      assert.equal(m.ramp_ms, 50);
+    }
+    assert.equal(validateSequence(generated.sequence, limits).valid, true);
+    assert.match(generated.description, new RegExp(`ceiling ${ceiling} %`));
+    assert.match(generated.description, /one-shot/);
+    assert.match(generated.description, /ONCE/);
+    const encoded = p.encodeSequenceStep(generated.steps[0], {
+      maxFrequencyHz: info.max_frequency_hz,
+    });
+    assert.deepEqual(
+      p.decodeSequenceStep(encoded, { maxFrequencyHz: info.max_frequency_hz }),
+      generated.steps[0],
+    );
+  }
 });
 
 test('quick pattern configs produce the exact expected steps, durations, frequencies and envelope', () => {
@@ -170,20 +237,24 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   }
 
   const twoTone = generateQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT, LIMITS);
-  assert.equal(twoTone.stepCount, 20);
-  assert.equal(twoTone.totalDurationMs, 2000);
+  assert.equal(twoTone.stepCount, 16);
+  assert.equal(twoTone.totalDurationMs, 2400);
+  assert.equal(twoTone.pattern.beatDifferenceHz, 30);
   assert.deepEqual(
     twoTone.steps.map((step) => step.motors[0].frequency_hz),
-    Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? 60 : 70)),
+    Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 50 : 80)),
   );
   for (const step of twoTone.steps) {
-    assert.equal(step.duration_ms, 100);
+    assert.equal(step.duration_ms, 150);
     for (const m of step.motors) {
       assert.equal(m.waveform, WAVEFORM.PULSE);
       assert.equal(m.amplitude_pct, 10);
       assert.equal(m.ramp_ms, 50);
     }
   }
+  assert.match(twoTone.description, /50\/80 Hz/);
+  assert.match(twoTone.description, /150 ms/);
+  assert.match(twoTone.description, /Δ30 Hz/);
 
   const ping = generateQuickPattern(QUICK_PATTERN_IDS.PING_TAP, LIMITS);
   assert.equal(ping.stepCount, 16);
@@ -221,6 +292,43 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     }
   }
 
+  const slowThrob = generateQuickPattern(QUICK_PATTERN_IDS.SLOW_THROB, LIMITS);
+  assert.equal(slowThrob.stepCount, 16);
+  assert.equal(slowThrob.totalDurationMs, 3600);
+  for (let index = 0; index < slowThrob.steps.length; index += 1) {
+    const step = slowThrob.steps[index];
+    const on = index % 2 === 0;
+    assert.equal(step.duration_ms, on ? 200 : 250);
+    for (const m of step.motors) {
+      assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
+      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.ramp_ms, 50);
+    }
+  }
+  assert.match(slowThrob.description, /200 ms on \/ 250 ms off/);
+  assert.match(slowThrob.description, /8 cycles/);
+
+  const heartbeat = generateQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT, LIMITS);
+  assert.equal(heartbeat.stepCount, 24);
+  assert.equal(heartbeat.totalDurationMs, 3300);
+  const heartbeatDurations = [60, 80, 60, 350];
+  for (let index = 0; index < heartbeat.steps.length; index += 1) {
+    const step = heartbeat.steps[index];
+    const slot = index % 4;
+    const on = slot === 0 || slot === 2;
+    assert.equal(step.duration_ms, heartbeatDurations[slot]);
+    for (const m of step.motors) {
+      assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
+      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.ramp_ms, 50);
+      assert.equal(m.phase_deg, 0);
+    }
+  }
+  assert.match(heartbeat.description, /60 ms on \/ 80 ms off \/ 60 ms on \/ 350 ms off/);
+  assert.match(heartbeat.description, /6 cycles/);
+
   const swell = generateQuickPattern(QUICK_PATTERN_IDS.SWELL, LIMITS);
   assert.equal(swell.stepCount, 16);
   assert.equal(swell.totalDurationMs, 1600);
@@ -244,14 +352,18 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   }
 
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.PULSE_BUZZ].off_ms, 0);
+  assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.MAX_AMP_TEST].amplitude_pct, null);
 });
 
-test('quick patterns clamp to device limits and reject unknown ids', () => {
+test('quick patterns clamp to device limits, reject unknown ids and disable max amp without INFO ceiling', () => {
   const small = { ...LIMITS, max_steps: 8 };
   for (const info of QUICK_PATTERN_INFO) {
-    const generated = generateQuickPattern(info.id, small);
+    const generated = generateQuickPattern(info.id, small, { deviceInfo: INFO });
     assert.ok(generated.stepCount <= 8, `${info.id} respects max_steps`);
-    assert.equal(generated.sequence.loop_mode, LOOP_MODE.FOREVER);
+    assert.equal(
+      generated.sequence.loop_mode,
+      info.oneShot ? LOOP_MODE.ONCE : LOOP_MODE.FOREVER,
+    );
     assert.equal(generated.sequence.loop_count, 0);
     assert.equal(validateSequence(generated.sequence, small).valid, true);
   }
@@ -265,6 +377,81 @@ test('quick patterns clamp to device limits and reject unknown ids', () => {
   assert.throws(
     () => generateQuickPattern('not_a_pattern', LIMITS),
     (err) => err instanceof QuickPatternError && /Unknown quick pattern/.test(err.message),
+  );
+
+  assert.equal(reportedMaxAmplitudePct(INFO), 10);
+  assert.equal(reportedMaxAmplitudePct(BENCH_INFO), 100);
+  assert.equal(reportedMaxAmplitudePct(null), null);
+  assert.equal(reportedMaxAmplitudePct({ ...INFO, max_amplitude_pct: undefined }), null);
+  assert.equal(reportedMaxAmplitudePct({ ...INFO, max_amplitude_pct: 0 }), null);
+  for (const bad of [
+    [null, {}],
+    [LIMITS, {}],
+    [sequenceLimitsFromInfo(null), {}],
+    [LIMITS, { deviceInfo: null }],
+    [LIMITS, { deviceInfo: { ...INFO, max_amplitude_pct: undefined } }],
+  ]) {
+    assert.throws(
+      () => generateQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST, bad[0], bad[1]),
+      (err) =>
+        err instanceof QuickPatternError &&
+        err.unavailable === true &&
+        /max_amplitude_pct|ceiling is not available/i.test(err.message),
+    );
+  }
+});
+
+test('customize prefill round-trips each quick preset through the pure pattern generator', () => {
+  for (const info of QUICK_PATTERN_INFO) {
+    const deviceInfo = info.oneShot ? BENCH_INFO : INFO;
+    const limits = info.oneShot ? BENCH_LIMITS : LIMITS;
+    const prefill = getQuickPatternCustomizePrefill(info.id, { deviceInfo });
+    assert.ok(Object.values(PATTERN_KIND).includes(prefill.template));
+    assert.ok(PATTERN_TEMPLATE_INFO.some((entry) => entry.kind === prefill.template));
+    const generatedFromDialog = generatePattern(
+      prefill.template,
+      prefill.config,
+      limits,
+    );
+    const quick = generateQuickPattern(info.id, limits, { deviceInfo });
+    assert.deepEqual(generatedFromDialog.steps, quick.steps, info.id);
+    assert.equal(generatedFromDialog.stepCount, quick.stepCount);
+  }
+
+  const twoTone = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.TWO_TONE_BEAT, {
+    deviceInfo: INFO,
+  });
+  assert.equal(twoTone.template, PATTERN_KIND.TWO_TONE);
+  assert.equal(twoTone.config.tone_a_hz, 50);
+  assert.equal(twoTone.config.tone_b_hz, 80);
+  assert.equal(twoTone.config.switch_ms, 150);
+  assert.equal(twoTone.config.steps, 16);
+
+  const heartbeat = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.HEARTBEAT, {
+    deviceInfo: INFO,
+  });
+  assert.equal(heartbeat.template, PATTERN_KIND.HEARTBEAT);
+  assert.equal(heartbeat.config.on_ms, 60);
+  assert.equal(heartbeat.config.gap_ms, 80);
+  assert.equal(heartbeat.config.rest_ms, 350);
+  assert.equal(heartbeat.config.cycles, 6);
+
+  const bench = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.MAX_AMP_TEST, {
+    deviceInfo: BENCH_INFO,
+  });
+  assert.equal(bench.template, PATTERN_KIND.PULSE_TRAIN);
+  assert.equal(bench.config.frequency_hz, 65);
+  assert.equal(bench.config.on_ms, 1000);
+  assert.equal(bench.config.off_ms, 0);
+  assert.equal(bench.config.cycles, 1);
+  assert.equal(bench.config.amplitude_pct, 100);
+
+  assert.throws(
+    () =>
+      getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.MAX_AMP_TEST, {
+        deviceInfo: null,
+      }),
+    (err) => err instanceof QuickPatternError && err.unavailable === true,
   );
 });
 
@@ -309,18 +496,35 @@ function makeQuickEditorDocument({ emptyContainer = true } = {}) {
   el('sequence-import-file', 'input', { type: 'file' });
   el('sequence-export-button', 'button');
   el('sequence-quick-pattern-hint', 'p');
+  el('sequence-max-amp-hint', 'p');
   const quickContainer = el('sequence-quick-patterns', 'div', {
+    class: 'quick-patterns',
+  });
+  const maxAmpContainer = el('sequence-max-amp-test', 'div', {
     class: 'quick-patterns',
   });
   if (!emptyContainer) {
     for (const info of QUICK_PATTERN_INFO) {
+      const container = info.oneShot ? maxAmpContainer : quickContainer;
       const card = new FakeElement('article');
+      const description = new FakeElement('p', {
+        id: quickPatternDescriptionId(info.id),
+        'data-quick-pattern-description': info.id,
+      });
+      card.appendChild(description);
+      elements.set(description.id, description);
+      const customize = new FakeElement('button', {
+        id: quickPatternCustomizeButtonId(info.id),
+        'data-quick-pattern-customize': info.id,
+      });
+      card.appendChild(customize);
+      elements.set(customize.id, customize);
       const button = new FakeElement('button', {
         id: quickPatternButtonId(info.id),
         'data-quick-pattern-action': info.id,
       });
       card.appendChild(button);
-      quickContainer.appendChild(card);
+      container.appendChild(card);
       elements.set(button.id, button);
     }
   }
@@ -332,6 +536,84 @@ function makeQuickEditorDocument({ emptyContainer = true } = {}) {
   el('sequence-quick-pattern-confirm-text', 'p');
   el('sequence-quick-pattern-confirm-button', 'button');
   el('sequence-quick-pattern-confirm-cancel-button', 'button');
+
+  // Pattern dialog DOM for Customize… round-trips.
+  el('sequence-generate-pattern-button', 'button');
+  el('sequence-pattern-result', 'div', { hidden: '' });
+  el('sequence-pattern-result-text', 'p');
+  el('sequence-pattern-result-actions', 'div', { hidden: '' });
+  el('sequence-pattern-remove-button', 'button', { hidden: '' });
+  el('sequence-pattern-undo-button', 'button', { hidden: '' });
+  el('sequence-pattern-dialog', 'dialog', { hidden: '' });
+  el('sequence-pattern-close-button', 'button');
+  el('sequence-pattern-cancel-button', 'button');
+  el('sequence-pattern-insert-button', 'button');
+  const patternTemplate = el('sequence-pattern-template', 'select', {
+    value: 'two_tone',
+  });
+  for (const info of PATTERN_TEMPLATE_INFO) {
+    const option = new FakeElement('option', { value: info.kind });
+    option.textContent = info.label;
+    patternTemplate.appendChild(option);
+  }
+  el('sequence-pattern-description', 'p');
+  el('sequence-pattern-motor-1', 'input', { type: 'checkbox', checked: '' });
+  el('sequence-pattern-motor-2', 'input', { type: 'checkbox', checked: '' });
+  el('sequence-pattern-motor-3', 'input', { type: 'checkbox', checked: '' });
+  el('sequence-pattern-fields-two-tone', 'div', { class: 'sweep-grid pattern-fields' });
+  el('sequence-pattern-fields-ping', 'div', {
+    class: 'sweep-grid pattern-fields',
+    hidden: '',
+  });
+  el('sequence-pattern-fields-pulse-train', 'div', {
+    class: 'sweep-grid pattern-fields',
+    hidden: '',
+  });
+  el('sequence-pattern-fields-heartbeat', 'div', {
+    class: 'sweep-grid pattern-fields',
+    hidden: '',
+  });
+  el('sequence-pattern-fields-swell', 'div', {
+    class: 'sweep-grid pattern-fields',
+    hidden: '',
+  });
+  el('sequence-pattern-tone-a-hz', 'input', { type: 'number', value: '60' });
+  el('sequence-pattern-tone-b-hz', 'input', { type: 'number', value: '70' });
+  el('sequence-pattern-switch-ms', 'input', { type: 'number', value: '100' });
+  el('sequence-pattern-two-tone-steps', 'input', { type: 'number', value: '20' });
+  el('sequence-pattern-ping-frequency-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-ping-on-ms', 'input', { type: 'number', value: '80' });
+  el('sequence-pattern-ping-off-ms', 'input', { type: 'number', value: '220' });
+  el('sequence-pattern-ping-cycles', 'input', { type: 'number', value: '8' });
+  el('sequence-pattern-pulse-frequency-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-pulse-on-ms', 'input', { type: 'number', value: '80' });
+  el('sequence-pattern-pulse-off-ms', 'input', { type: 'number', value: '40' });
+  el('sequence-pattern-pulse-cycles', 'input', { type: 'number', value: '20' });
+  el('sequence-pattern-heartbeat-frequency-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-heartbeat-on-ms', 'input', { type: 'number', value: '60' });
+  el('sequence-pattern-heartbeat-gap-ms', 'input', { type: 'number', value: '80' });
+  el('sequence-pattern-heartbeat-rest-ms', 'input', { type: 'number', value: '350' });
+  el('sequence-pattern-heartbeat-cycles', 'input', { type: 'number', value: '6' });
+  el('sequence-pattern-swell-freq-low-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-swell-freq-high-hz', 'input', { type: 'number', value: '65' });
+  el('sequence-pattern-swell-up-ms', 'input', { type: 'number', value: '800' });
+  el('sequence-pattern-swell-down-ms', 'input', { type: 'number', value: '800' });
+  el('sequence-pattern-swell-steps-up', 'input', { type: 'number', value: '8' });
+  el('sequence-pattern-swell-steps-down', 'input', { type: 'number', value: '8' });
+  el('sequence-pattern-swell-amp-min', 'input', { type: 'number', value: '20' });
+  el('sequence-pattern-swell-amp-max', 'input', { type: 'number', value: '80' });
+  el('sequence-pattern-waveform', 'select', { value: '3' });
+  el('sequence-pattern-amplitude-field', 'label');
+  el('sequence-pattern-amplitude', 'input', { type: 'number', value: '10' });
+  el('sequence-pattern-phase', 'input', { type: 'number', value: '0' });
+  el('sequence-pattern-ramp', 'input', { type: 'number', value: '50' });
+  el('sequence-pattern-position', 'select', { value: '' });
+  el('sequence-pattern-summary', 'p');
+  el('sequence-pattern-warnings', 'p');
+  el('sequence-pattern-preview-list', 'ol');
+  el('sequence-pattern-message', 'p');
+  el('sequence-pattern-amplitude-hint', 'p');
+
   const steps = el('sequence-steps', 'div');
   const template = createFakeSequenceTemplate();
   elements.set('sequence-step-template', template);
@@ -347,11 +629,11 @@ function makeQuickEditorDocument({ emptyContainer = true } = {}) {
     },
     body: new FakeElement('body'),
   };
-  return { doc, elements, quickContainer };
+  return { doc, elements, quickContainer, maxAmpContainer };
 }
 
 function makeQuickEditorHarness(initial = {}, options = {}) {
-  const { doc, elements, quickContainer } = makeQuickEditorDocument();
+  const { doc, elements, quickContainer, maxAmpContainer } = makeQuickEditorDocument();
   const store = createStore({
     connection: 'disconnected',
     deviceInfo: null,
@@ -385,7 +667,7 @@ function makeQuickEditorHarness(initial = {}, options = {}) {
   });
   assert.ok(editor);
   const unsubscribe = store.subscribe((state) => editor.render(state));
-  return { doc, elements, quickContainer, store, editor, requests, unsubscribe };
+  return { doc, elements, quickContainer, maxAmpContainer, store, editor, requests, unsubscribe };
 }
 
 function setInput(h, id, value, event = 'change') {
@@ -394,27 +676,54 @@ function setInput(h, id, value, event = 'change') {
   el.dispatch(event);
 }
 
-test('quick pattern cards render names, descriptions and disabled hints for disconnected/uploading/busy states', () => {
+test('quick pattern cards render names, parameter descriptions, customize buttons and disabled hints', () => {
+  const loopInfos = QUICK_PATTERN_INFO.filter((info) => !info.oneShot);
+  const oneShotInfos = QUICK_PATTERN_INFO.filter((info) => info.oneShot);
   const h = makeQuickEditorHarness();
   try {
-    assert.equal(h.quickContainer.children.length, 5);
-    for (let index = 0; index < QUICK_PATTERN_INFO.length; index += 1) {
-      const info = QUICK_PATTERN_INFO[index];
-      const card = h.quickContainer.children[index];
-      const [title, description] = card.children.filter((child) => child.tagName !== 'BUTTON');
-      assert.equal(title.textContent, info.name);
-      assert.equal(description.textContent, info.description);
-      const button = card.children.find((child) => child.tagName === 'BUTTON');
-      assert.equal(button.textContent, 'Try loop');
-      assert.equal(button.getAttribute('data-quick-pattern-action'), info.id);
-      assert.equal(
-        button.getAttribute('aria-label'),
-        `Try looping quick pattern: ${info.name}`,
-      );
-      assert.equal(button.disabled, true);
-      assert.match(button.title, /Connect to the device/);
-    }
+    assert.equal(h.quickContainer.children.length, loopInfos.length);
+    assert.equal(h.maxAmpContainer.children.length, oneShotInfos.length);
+
+    const assertCards = (container, infos, dynamic = false) => {
+      infos.forEach((info, index) => {
+        const card = container.children[index];
+        const title = card.children.find((child) => child.tagName === 'H4');
+        const description = card.children.find(
+          (child) => child.tagName === 'P',
+        );
+        assert.equal(title.textContent, info.name);
+        const expectedDescription = dynamic
+          ? getQuickPatternInfo(info.id, { ceilingPct: 10 }).description
+          : info.description;
+        assert.equal(description.textContent, expectedDescription);
+        const button = card.querySelector(
+          `[data-quick-pattern-action="${info.id}"]`,
+        );
+        assert.equal(button.textContent, info.actionLabel);
+        assert.equal(button.disabled, true);
+        assert.match(button.title, /Connect to the device/);
+        const customize = card.querySelector(
+          `[data-quick-pattern-customize="${info.id}"]`,
+        );
+        assert.equal(customize.textContent, 'Customize…');
+        if (info.oneShot) {
+          assert.equal(customize.disabled, true);
+          assert.match(customize.title, /max_amplitude_pct|unavailable|Connect/i);
+          assert.match(description.textContent, /unavailable/);
+        } else {
+          assert.equal(
+            button.getAttribute('aria-label'),
+            `Try looping quick pattern: ${info.name}`,
+          );
+          assert.equal(customize.disabled, false, info.id);
+          assert.match(customize.title, /prefilled with the exact/);
+        }
+      });
+    };
+    assertCards(h.quickContainer, loopInfos);
+    assertCards(h.maxAmpContainer, oneShotInfos);
     assert.match(h.elements.get('sequence-quick-pattern-hint').textContent, /Connect/);
+    assert.match(h.elements.get('sequence-max-amp-hint').textContent, /unavailable/i);
 
     h.store.setState({
       connection: 'connected',
@@ -424,10 +733,65 @@ test('quick pattern cards render names, descriptions and disabled hints for disc
     for (const button of h.editor.quickButtons.values()) {
       assert.equal(button.disabled, false);
     }
+    for (const customize of h.editor.quickCustomizeButtons.values()) {
+      assert.equal(customize.disabled, false);
+    }
     assert.match(
       h.elements.get('sequence-quick-pattern-hint').textContent,
       /Try loop replaces/,
     );
+    assert.match(
+      h.elements.get('sequence-max-amp-hint').textContent,
+      /ONE-SHOT test at the current device ceiling 10%/,
+    );
+    const maxButton = h.editor.quickButtons.get(QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.equal(
+      maxButton.getAttribute('aria-label'),
+      'Run max-amplitude one-shot test at device ceiling 10%',
+    );
+    const maxDescription = h.maxAmpContainer.querySelector(
+      '[data-quick-pattern-description="max_amp_test"]',
+    );
+    assert.match(maxDescription.textContent, /device ceiling 10 %/);
+    assert.match(maxDescription.textContent, /one-shot/);
+    assert.match(maxDescription.textContent, /not a loop/);
+
+    // Ceiling follows INFO dynamically (100 on bench firmware, 50/20 on others).
+    h.store.setState({ deviceInfo: BENCH_INFO });
+    assert.match(maxDescription.textContent, /device ceiling 100 %/);
+    assert.equal(
+      maxButton.getAttribute('aria-label'),
+      'Run max-amplitude one-shot test at device ceiling 100%',
+    );
+    h.store.setState({
+      deviceInfo: { ...INFO, max_amplitude_pct: 50 },
+    });
+    assert.match(maxDescription.textContent, /device ceiling 50 %/);
+
+    // Missing INFO.max_amplitude_pct disables only the max-amplitude test with a hint.
+    h.store.setState({
+      deviceInfo: { ...INFO, max_amplitude_pct: undefined },
+    });
+    assert.equal(maxButton.disabled, true);
+    assert.match(maxButton.title, /max_amplitude_pct/i);
+    assert.match(maxDescription.textContent, /unavailable/);
+    assert.equal(
+      h.editor.quickCustomizeButtons.get(QUICK_PATTERN_IDS.MAX_AMP_TEST).disabled,
+      true,
+    );
+    assert.match(
+      h.elements.get('sequence-max-amp-hint').textContent,
+      /unavailable.*max_amplitude_pct/i,
+    );
+    assert.equal(
+      h.editor.quickButtons.get(QUICK_PATTERN_IDS.PULSE_BUZZ).disabled,
+      false,
+    );
+    assert.match(
+      h.elements.get('sequence-quick-pattern-hint').textContent,
+      /Max amplitude test disabled/,
+    );
+    h.store.setState({ deviceInfo: INFO });
 
     h.store.setState({
       sequenceUpload: {
@@ -440,6 +804,10 @@ test('quick pattern cards render names, descriptions and disabled hints for disc
       assert.equal(button.disabled, true);
       assert.match(button.title, /upload/i);
       assert.equal(getQuickPatternInfo(id) !== null, true);
+    }
+    for (const customize of h.editor.quickCustomizeButtons.values()) {
+      assert.equal(customize.disabled, true);
+      assert.match(customize.title, /upload/i);
     }
     assert.match(
       h.elements.get('sequence-quick-pattern-hint').textContent,
@@ -467,6 +835,16 @@ test('quick pattern cards render names, descriptions and disabled hints for disc
 
     // View model mirrors the same disabled/busy reasons.
     assert.equal(buildSequenceViewModel(h.store.getState()).canRunQuickPattern, true);
+    assert.equal(buildSequenceViewModel(h.store.getState()).canRunMaxAmpTest, true);
+    const noCeiling = buildSequenceViewModel({
+      connection: 'connected',
+      deviceInfo: { ...INFO, max_amplitude_pct: undefined },
+      status: status(),
+      sequence: createInitialSequence(),
+      sequenceUpload: createIdleUploadState(),
+    });
+    assert.equal(noCeiling.canRunMaxAmpTest, false);
+    assert.match(noCeiling.maxAmpTestDisabledReason, /max_amplitude_pct/i);
     const disconnected = buildSequenceViewModel({
       connection: 'disconnected',
       sequence: createInitialSequence(),
@@ -474,6 +852,7 @@ test('quick pattern cards render names, descriptions and disabled hints for disc
     });
     assert.equal(disconnected.canRunQuickPattern, false);
     assert.match(disconnected.quickPatternDisabledReason, /Connect/);
+    assert.equal(disconnected.canRunMaxAmpTest, false);
   } finally {
     h.unsubscribe();
   }
@@ -567,10 +946,10 @@ test('quick pattern replace uploads and starts, then Restore recovers the previo
     const after = h.store.getState().sequence;
     assert.equal(after.loop_mode, LOOP_MODE.FOREVER);
     assert.equal(after.loop_count, 0);
-    assert.equal(after.steps.length, 20);
-    assert.equal(after.steps[0].duration_ms, 100);
-    assert.equal(after.steps[0].motors[0].frequency_hz, 60);
-    assert.equal(after.steps[1].motors[0].frequency_hz, 70);
+    assert.equal(after.steps.length, 16);
+    assert.equal(after.steps[0].duration_ms, 150);
+    assert.equal(after.steps[0].motors[0].frequency_hz, 50);
+    assert.equal(after.steps[1].motors[0].frequency_hz, 80);
     assert.equal(validateSequence(after, LIMITS).valid, true);
     assert.equal(h.requests.length, 1);
     assert.equal(h.requests[0].id, QUICK_PATTERN_IDS.TWO_TONE_BEAT);
@@ -697,6 +1076,244 @@ test('quick pattern reports a plain refusal message when the app callback report
   }
 });
 
+test('max amplitude one-shot always confirms with current ceiling, runs ONCE and restores/undoes', async () => {
+  const h = makeQuickEditorHarness({
+    connection: 'connected',
+    deviceInfo: BENCH_INFO,
+    status: status(),
+    sequence: makeSequence(2),
+  });
+  try {
+    const original = cloneSequence(h.store.getState().sequence);
+    const dialog = h.elements.get('sequence-quick-pattern-confirm-dialog');
+    const maxButton = h.editor.quickButtons.get(QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.equal(maxButton.textContent, 'Run one-shot');
+    maxButton.dispatch('click');
+    assert.equal(dialog.hidden, false);
+    assert.match(
+      h.elements.get('sequence-quick-pattern-confirm-title').textContent,
+      /Run max-amplitude one-shot at 100%/,
+    );
+    const text = h.elements.get('sequence-quick-pattern-confirm-text').textContent;
+    assert.match(text, /device ceiling 100%/);
+    assert.match(
+      text,
+      /Burst at bench ceiling 100% — one-shot; short test only, bench firmware\/thermal supervision/,
+    );
+    assert.match(text, /ONCE/);
+    assert.match(text, /stops automatically when the step ends/);
+    assert.match(text, /editor already contains 2 step\(s\)/);
+    assert.equal(
+      h.elements.get('sequence-quick-pattern-confirm-button').textContent,
+      'Replace and run one-shot',
+    );
+    assert.deepEqual(h.store.getState().sequence, original);
+    assert.equal(h.requests.length, 0);
+
+    h.elements.get('sequence-quick-pattern-confirm-cancel-button').dispatch('click');
+    assert.equal(dialog.hidden, true);
+    assert.deepEqual(h.store.getState().sequence, original);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.editor.getQuickPatternUndo(), null);
+
+    // Even an empty idle editor asks to confirm the max-amplitude burst.
+    h.store.setState({ sequence: createInitialSequence(), status: status() });
+    await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.equal(dialog.open, true);
+    assert.match(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /Burst at bench ceiling 100%/,
+    );
+    h.elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+
+    const after = h.store.getState().sequence;
+    assert.equal(after.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(after.loop_count, 0);
+    assert.equal(after.steps.length, 1);
+    assert.equal(after.steps[0].duration_ms, 1000);
+    for (const m of after.steps[0].motors) {
+      assert.equal(m.waveform, WAVEFORM.PULSE);
+      assert.equal(m.frequency_hz, 65);
+      assert.equal(m.amplitude_pct, 100);
+      assert.equal(m.ramp_ms, 50);
+    }
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].id, QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.equal(h.requests[0].oneShot, true);
+    assert.equal(h.requests[0].ceilingPct, 100);
+    assert.deepEqual(h.requests[0].sequence, after);
+    assert.equal(
+      h.elements.get('sequence-loop-mode').value,
+      String(LOOP_MODE.ONCE),
+    );
+    assert.match(
+      h.elements.get('sequence-quick-pattern-result-text').textContent,
+      /Replaced editor steps with quick pattern “Max amplitude test” \(1 step\(s\), ONCE one-shot at ceiling 100%\)/,
+    );
+    const restore = h.elements.get('sequence-quick-pattern-restore-button');
+    assert.equal(restore.hidden, false);
+    assert.equal(restore.disabled, false);
+    assert.equal(h.editor.getQuickPatternUndo().snapshot.steps.length, 0);
+
+    restore.dispatch('click');
+    assert.equal(h.store.getState().sequence.steps.length, 0);
+    assert.match(
+      h.elements.get('sequence-quick-pattern-result-text').textContent,
+      /Restored the 0 editor step\(s\) from before quick pattern “Max amplitude test”/,
+    );
+    assert.equal(restore.hidden, true);
+
+    // Another ceiling (50 %) changes the confirmation warning and generated amplitude.
+    h.store.setState({
+      deviceInfo: { ...INFO, max_amplitude_pct: 50 },
+      sequence: makeSequence(1),
+    });
+    await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.match(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /device ceiling 50%/,
+    );
+    assert.match(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /Burst at device ceiling 50% — one-shot/,
+    );
+    assert.doesNotMatch(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /bench ceiling 50%/,
+    );
+    h.elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+    assert.equal(h.store.getState().sequence.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(h.store.getState().sequence.steps[0].motors[0].amplitude_pct, 50);
+    assert.equal(h.requests[1].ceilingPct, 50);
+
+    // Missing INFO ceiling refuses without changing the editor or sending a request.
+    const beforeRefusal = cloneSequence(h.store.getState().sequence);
+    const requestCount = h.requests.length;
+    h.store.setState({ deviceInfo: { ...INFO, max_amplitude_pct: undefined } });
+    const refused = await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST);
+    assert.equal(refused.ok, false);
+    assert.match(refused.reason, /max_amplitude_pct/i);
+    assert.deepEqual(h.store.getState().sequence, beforeRefusal);
+    assert.equal(h.requests.length, requestCount);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('Customize… prefills the Generate pattern dialog with exact preset values and inserts the custom version', () => {
+  const h = makeQuickEditorHarness({
+    connection: 'connected',
+    deviceInfo: BENCH_INFO,
+    status: status(),
+  });
+  try {
+    const dialog = h.elements.get('sequence-pattern-dialog');
+    assert.equal(dialog.hidden, true);
+
+    // Two-tone beat prefill matches the retuned quick preset (50/80 Hz, 150 ms, 16 steps).
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.TWO_TONE_BEAT)
+      .dispatch('click');
+    assert.equal(dialog.hidden, false);
+    assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.TWO_TONE);
+    assert.equal(h.elements.get('sequence-pattern-tone-a-hz').value, '50');
+    assert.equal(h.elements.get('sequence-pattern-tone-b-hz').value, '80');
+    assert.equal(h.elements.get('sequence-pattern-switch-ms').value, '150');
+    assert.equal(h.elements.get('sequence-pattern-two-tone-steps').value, '16');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '10');
+    assert.equal(h.elements.get('sequence-pattern-waveform').value, String(WAVEFORM.PULSE));
+    assert.equal(h.elements.get('sequence-pattern-fields-two-tone').hidden, false);
+    let preview = h.editor.getPatternPreview();
+    assert.equal(preview.kind, PATTERN_KIND.TWO_TONE);
+    assert.equal(preview.stepCount, 16);
+    assert.equal(preview.beatDifferenceHz, 30);
+    assert.match(
+      h.elements.get('sequence-pattern-summary').textContent,
+      /50\/80 Hz alternating every 150 ms/,
+    );
+    h.elements.get('sequence-pattern-insert-button').dispatch('click');
+    assert.deepEqual(
+      h.store.getState().sequence.steps,
+      generateQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT, BENCH_LIMITS, {
+        deviceInfo: BENCH_INFO,
+      }).steps,
+    );
+    assert.equal(h.requests.length, 0, 'Customize is local and does not upload/start');
+
+    // Heartbeat prefill shows the heartbeat template with exact double-tap fields.
+    h.store.setState({ sequence: createInitialSequence() });
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.HEARTBEAT)
+      .dispatch('click');
+    assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.HEARTBEAT);
+    assert.equal(h.elements.get('sequence-pattern-fields-heartbeat').hidden, false);
+    assert.equal(h.elements.get('sequence-pattern-fields-two-tone').hidden, true);
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-frequency-hz').value, '65');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-on-ms').value, '60');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-gap-ms').value, '80');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-rest-ms').value, '350');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-cycles').value, '6');
+    preview = h.editor.getPatternPreview();
+    assert.equal(preview.kind, PATTERN_KIND.HEARTBEAT);
+    assert.equal(preview.stepCount, 24);
+    assert.equal(preview.totalDurationMs, 3300);
+    assert.match(
+      h.elements.get('sequence-pattern-summary').textContent,
+      /Heartbeat: 6 double-tap cycle\(s\)/,
+    );
+    const previewList = h.elements.get('sequence-pattern-preview-list');
+    assert.equal(previewList.children.length, 24);
+    assert.equal(previewList.children[0].textContent, 'Step 1 (on) — 65 Hz — 60 ms');
+    assert.equal(previewList.children[1].textContent, 'Step 2 (off) — off — 80 ms');
+    assert.equal(previewList.children[2].textContent, 'Step 3 (on) — 65 Hz — 60 ms');
+    assert.equal(previewList.children[3].textContent, 'Step 4 (off) — off — 350 ms');
+
+    // Swell prefill keeps the 2→10 % quick envelope inside the pattern dialog.
+    h.editor.quickCustomizeButtons.get(QUICK_PATTERN_IDS.SWELL).dispatch('click');
+    assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.SWELL);
+    assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '2');
+    assert.equal(h.elements.get('sequence-pattern-swell-amp-max').value, '10');
+    assert.equal(h.elements.get('sequence-pattern-swell-up-ms').value, '800');
+    assert.equal(h.elements.get('sequence-pattern-swell-down-ms').value, '800');
+    preview = h.editor.getPatternPreview();
+    assert.equal(preview.amplitudeMinPct, 2);
+    assert.equal(preview.amplitudeMaxPct, 10);
+    assert.match(h.elements.get('sequence-pattern-summary').textContent, /amplitude 2→10→2%/);
+
+    // Max amplitude prefill uses the reported 100 % ceiling, not a hardcoded value.
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.MAX_AMP_TEST)
+      .dispatch('click');
+    assert.equal(
+      h.elements.get('sequence-pattern-template').value,
+      PATTERN_KIND.PULSE_TRAIN,
+    );
+    assert.equal(h.elements.get('sequence-pattern-pulse-frequency-hz').value, '65');
+    assert.equal(h.elements.get('sequence-pattern-pulse-on-ms').value, '1000');
+    assert.equal(h.elements.get('sequence-pattern-pulse-off-ms').value, '0');
+    assert.equal(h.elements.get('sequence-pattern-pulse-cycles').value, '1');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '100');
+    preview = h.editor.getPatternPreview();
+    assert.equal(preview.stepCount, 1);
+    assert.equal(preview.totalDurationMs, 1000);
+    assert.equal(preview.steps[0].motors[0].amplitude_pct, 100);
+
+    // The dialog's own template defaults remain unchanged (configurable, not overwritten).
+    const defaultTwoTone = generatePattern(PATTERN_KIND.TWO_TONE, {}, BENCH_LIMITS);
+    assert.deepEqual(defaultTwoTone.frequencies.slice(0, 2), [60, 70]);
+
+    // Without INFO ceiling, Customize for the max-amplitude card is disabled and inert.
+    h.store.setState({ deviceInfo: { ...INFO, max_amplitude_pct: undefined } });
+    const maxCustomize = h.editor.quickCustomizeButtons.get(
+      QUICK_PATTERN_IDS.MAX_AMP_TEST,
+    );
+    assert.equal(maxCustomize.disabled, true);
+    assert.equal(h.editor.customizeQuickPattern(QUICK_PATTERN_IDS.MAX_AMP_TEST), null);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // App end-to-end: upload -> commit -> start ordering, ACK/status gating, errors
 // ---------------------------------------------------------------------------
@@ -717,10 +1334,11 @@ async function waitUntil(predicate, message = 'condition', timeoutMs = 3000) {
   }
 }
 
-function makeFakeQuickGatt() {
+function makeFakeQuickGatt(info = INFO) {
   const commands = [];
   const requestCalls = [];
   const state = {
+    info,
     active: { steps: [], loop_mode: LOOP_MODE.ONCE, loop_count: 0 },
     staging: [],
     status: status({ mode: MODE.IDLE }),
@@ -770,7 +1388,7 @@ function makeFakeQuickGatt() {
           respond(p.ERR_OK, { uptime_ms: 123456 });
           return;
         case OPCODE.INFO:
-          respond(p.ERR_OK, INFO);
+          respond(p.ERR_OK, state.info);
           return;
         case OPCODE.GET_STATUS:
           if (state.delayNextStatusMs > 0) {
@@ -921,7 +1539,14 @@ function makeFakeQuickGatt() {
       },
     },
   };
-  return { commands, requestCalls, state, navigatorObj };
+  const notifyStatus = (nextStatus) => {
+    state.status = nextStatus;
+    const frame = p.encodeStatusNotificationFrame(0, nextStatus, {
+      maxFrequencyHz: state.info.max_frequency_hz,
+    });
+    for (const chunk of p.splitChunks(frame)) tx.emit(chunk);
+  };
+  return { commands, requestCalls, state, navigatorObj, notifyStatus };
 }
 
 function makeFakeQuickAppDocument(navigatorObj) {
@@ -984,10 +1609,15 @@ function makeFakeQuickAppDocument(navigatorObj) {
   add('sequence-import-file', 'input', { type: 'file' });
   add('sequence-export-button', 'button');
   add('sequence-quick-pattern-hint', 'p');
+  add('sequence-max-amp-hint', 'p');
   for (const info of QUICK_PATTERN_INFO) {
     add(quickPatternButtonId(info.id), 'button', {
       type: 'button',
       'data-quick-pattern-action': info.id,
+    });
+    add(quickPatternCustomizeButtonId(info.id), 'button', {
+      type: 'button',
+      'data-quick-pattern-customize': info.id,
     });
   }
   add('sequence-quick-pattern-result', 'div', { hidden: '' });
@@ -1016,8 +1646,8 @@ function makeFakeQuickAppDocument(navigatorObj) {
   return { doc, elements, steps };
 }
 
-async function connectQuickApp() {
-  const fake = makeFakeQuickGatt();
+async function connectQuickApp(info = INFO) {
+  const fake = makeFakeQuickGatt(info);
   const { doc, elements } = makeFakeQuickAppDocument(fake.navigatorObj);
   const app = initApp(doc);
   elements.get('connect-button').dispatch('click');
@@ -1107,6 +1737,131 @@ test('initApp quick loop runs upload -> commit -> SEQ_START -> status and suppor
     );
     assert.deepEqual(opcodes().slice(-2), [OPCODE.SEQ_STOP, OPCODE.GET_STATUS]);
     assert.equal(app.store.getState().error, null);
+    assert.equal(elements.get('sequence-stop-button').disabled, true);
+  } finally {
+    await cleanupApp(app);
+  }
+});
+
+test('initApp max-amplitude one-shot confirms the 100% bench ceiling, uploads ONCE, auto-ends truthfully and supports Stop', async () => {
+  const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+  try {
+    const dialog = elements.get('sequence-quick-pattern-confirm-dialog');
+    const maxButton = elements.get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST));
+    assert.equal(maxButton.disabled, false);
+    assert.match(
+      elements.get('sequence-max-amp-hint').textContent,
+      /ONE-SHOT test at the current device ceiling 100%/,
+    );
+    const startIndex = fake.commands.length;
+    maxButton.dispatch('click');
+    assert.equal(dialog.hidden, false);
+    const warning = elements.get('sequence-quick-pattern-confirm-text').textContent;
+    assert.match(warning, /device ceiling 100%/);
+    assert.match(warning, /Burst at bench ceiling 100% — one-shot; short test only/);
+    assert.match(warning, /bench firmware\/thermal supervision/);
+    elements.get('sequence-quick-pattern-confirm-cancel-button').dispatch('click');
+    assert.equal(fake.commands.length, startIndex);
+    assert.equal(app.store.getState().sequence.steps.length, 0);
+
+    maxButton.dispatch('click');
+    elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.SEQUENCE &&
+        app.store.getState().sequenceUpload.message.includes('one-shot is running') &&
+        elements.get('sequence-playing-banner').hidden === false,
+      'max-amplitude one-shot started',
+    );
+    const issued = opcodes().slice(startIndex);
+    assert.deepEqual(issued, [
+      OPCODE.SEQ_CLEAR,
+      OPCODE.SEQ_APPEND,
+      OPCODE.SEQ_COMMIT,
+      OPCODE.SEQ_START,
+      OPCODE.GET_STATUS,
+    ]);
+    assert.equal(fake.state.active.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(fake.state.active.loop_count, 0);
+    assert.equal(fake.state.active.steps.length, 1);
+    const activeStep = fake.state.active.steps[0];
+    assert.equal(activeStep.duration_ms, 1000);
+    for (const m of activeStep.motors) {
+      assert.equal(m.waveform, WAVEFORM.PULSE);
+      assert.equal(m.frequency_hz, 65);
+      assert.equal(m.amplitude_pct, 100);
+      assert.equal(m.ramp_ms, 50);
+    }
+    let state = app.store.getState();
+    assert.equal(state.sequence.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(state.sequence.loop_count, 0);
+    assert.equal(state.sequence.steps.length, 1);
+    assert.equal(state.status.seq_loop_mode, LOOP_MODE.ONCE);
+    assert.equal(state.error, null);
+    assert.match(state.sequenceUpload.message, /one-shot is running/);
+    assert.equal(elements.get('sequence-stop-button').disabled, false);
+    assert.equal(
+      elements.get('sequence-quick-pattern-restore-button').hidden,
+      false,
+    );
+
+    // Device reports natural ONCE end via status notification: banner/message update truthfully.
+    fake.notifyStatus(
+      status({
+        mode: MODE.IDLE,
+        seq_loop_mode: LOOP_MODE.ONCE,
+        seq_step_count: 1,
+        seq_current_step: 0xffff,
+      }),
+    );
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.IDLE &&
+        elements.get('sequence-playing-banner').hidden === true &&
+        app.store.getState().sequenceUpload.message.includes('one-shot ended'),
+      'max-amplitude one-shot auto-ended',
+    );
+    state = app.store.getState();
+    assert.equal(state.error, null);
+    assert.match(state.sequenceUpload.message, /device reports Idle/);
+    assert.match(state.sequenceUpload.message, /does not loop/);
+    assert.equal(state.sequence.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(elements.get('sequence-stop-button').disabled, true);
+
+    // Restore previous editor steps works (device active sequence unchanged).
+    elements.get('sequence-quick-pattern-restore-button').dispatch('click');
+    assert.equal(app.store.getState().sequence.steps.length, 0);
+    assert.match(
+      elements.get('sequence-quick-pattern-result-text').textContent,
+      /device active sequence is unchanged/,
+    );
+
+    // Run again and stop early with Stop sequence.
+    maxButton.dispatch('click');
+    elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.SEQUENCE &&
+        app.store.getState().sequenceUpload.message.includes('one-shot is running') &&
+        elements.get('sequence-playing-banner').hidden === false,
+      'max-amplitude one-shot restarted for Stop',
+    );
+    const stopIndex = fake.commands.length;
+    elements.get('sequence-stop-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.IDLE &&
+        elements.get('sequence-playing-banner').hidden === true &&
+        app.store.getState().sequenceUpload.message.includes('one-shot ended'),
+      'max-amplitude one-shot stopped early',
+    );
+    assert.deepEqual(opcodes().slice(stopIndex), [
+      OPCODE.SEQ_STOP,
+      OPCODE.GET_STATUS,
+    ]);
+    state = app.store.getState();
+    assert.equal(state.error, null);
+    assert.equal(state.status.mode, MODE.IDLE);
     assert.equal(elements.get('sequence-stop-button').disabled, true);
   } finally {
     await cleanupApp(app);
@@ -1222,8 +1977,8 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
     elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
     await waitUntil(
       () =>
-        fake.state.active.steps.length === 20 &&
-        app.store.getState().status.seq_step_count === 20 &&
+        fake.state.active.steps.length === 16 &&
+        app.store.getState().status.seq_step_count === 16 &&
         app.store.getState().sequenceUpload.message.includes(
           'Quick pattern “Two-tone beat” is running',
         ) &&
@@ -1237,7 +1992,6 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
       OPCODE.SEQ_CLEAR,
       OPCODE.SEQ_APPEND,
       OPCODE.SEQ_APPEND,
-      OPCODE.SEQ_APPEND,
       OPCODE.SEQ_COMMIT,
       OPCODE.SEQ_START,
       OPCODE.GET_STATUS,
@@ -1246,7 +2000,7 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
     assert.equal(fake.state.active.loop_count, 0);
     assert.deepEqual(
       fake.state.active.steps.map((step) => step.motors[0].frequency_hz),
-      Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? 60 : 70)),
+      Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 50 : 80)),
     );
     assert.equal(app.store.getState().error, null);
     assert.match(
@@ -1255,7 +2009,7 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
     );
     assert.equal(app.store.getState().sequence.loop_mode, LOOP_MODE.FOREVER);
     assert.equal(app.store.getState().sequence.loop_count, 0);
-    assert.equal(app.store.getState().sequence.steps.length, 20);
+    assert.equal(app.store.getState().sequence.steps.length, 16);
     assert.deepEqual(
       app.store.getState().sequence.steps,
       fake.state.active.steps,
@@ -1264,7 +2018,7 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
     // Restoring previous editor steps does not claim the device changed.
     elements.get('sequence-quick-pattern-restore-button').dispatch('click');
     assert.deepEqual(app.store.getState().sequence, sequenceBefore);
-    assert.equal(fake.state.active.steps.length, 20);
+    assert.equal(fake.state.active.steps.length, 16);
     assert.match(
       elements.get('sequence-quick-pattern-result-text').textContent,
       /device active sequence is unchanged/,
@@ -1417,6 +2171,168 @@ test('initApp quick loop surfaces pre-commit, commit and SEQ_START failures trut
       assert.equal(state.error, null);
       assert.equal(state.status.mode, MODE.SEQUENCE);
       assert.equal(elements.get('sequence-playing-banner').hidden, false);
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+});
+
+test('initApp max-amplitude one-shot SEQ_START failure reports one-shot truthfully and stays retryable', async () => {
+  const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+  try {
+    fake.state.failNextStart = true;
+    const startIndex = fake.commands.length;
+    elements
+      .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+      .dispatch('click');
+    assert.equal(
+      elements.get('sequence-quick-pattern-confirm-dialog').open,
+      true,
+    );
+    elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().error &&
+        app.store.getState().error.code === p.ERR_INVALID_STATE &&
+        !app.store.getState().sequenceUpload.active,
+      'max-amplitude SEQ_START failure surfaced',
+    );
+    const state = app.store.getState();
+    assert.match(
+      state.sequenceUpload.message,
+      /uploaded and committed, but SEQ_START failed — the one-shot is not confirmed running/,
+    );
+    assert.doesNotMatch(state.sequenceUpload.message, /is running:/);
+    assert.equal(state.status.mode, MODE.IDLE);
+    assert.equal(elements.get('sequence-playing-banner').hidden, true);
+    assert.equal(fake.state.active.loop_mode, LOOP_MODE.ONCE);
+    assert.equal(fake.state.active.steps[0].motors[0].amplitude_pct, 100);
+    const issued = opcodes().slice(startIndex);
+    assert.deepEqual(issued.slice(-2), [OPCODE.SEQ_START, OPCODE.GET_STATUS]);
+    assert.equal(
+      elements.get('sequence-quick-pattern-restore-button').hidden,
+      false,
+    );
+
+    // Retry: confirm the burst again, then commit+start succeeds as ONCE.
+    elements
+      .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+      .dispatch('click');
+    assert.equal(elements.get('sequence-quick-pattern-confirm-dialog').open, true);
+    elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.SEQUENCE &&
+        app.store.getState().sequenceUpload.message.includes('one-shot is running'),
+      'retry after max-amplitude start failure running',
+    );
+    assert.equal(app.store.getState().error, null);
+    assert.equal(fake.state.active.loop_mode, LOOP_MODE.ONCE);
+  } finally {
+    await cleanupApp(app);
+  }
+});
+
+test('initApp max-amplitude one-shot reports pre-commit failure, cancel and disconnect as one-shot wording', async () => {
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.failNextAppend = true;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().error &&
+          app.store.getState().error.code === p.ERR_OUT_OF_RANGE &&
+          !app.store.getState().sequenceUpload.active,
+        'max-amplitude append failure surfaced',
+      );
+      const state = app.store.getState();
+      assert.match(
+        state.sequenceUpload.message,
+        /upload failed before commit.*new one-shot is not running/i,
+      );
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.status.mode, MODE.IDLE);
+      assert.equal(elements.get('sequence-playing-banner').hidden, true);
+      assert.equal(
+        elements.get('sequence-quick-pattern-restore-button').hidden,
+        false,
+      );
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.delayNextAppendMs = 40;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () => app.store.getState().sequenceUpload.phase === 'append',
+        'max-amplitude upload append in flight',
+      );
+      elements.get('sequence-upload-cancel').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().sequenceUpload.message.includes('cancelled') &&
+          !app.store.getState().sequenceUpload.active,
+        'max-amplitude upload cancelled',
+      );
+      const state = app.store.getState();
+      assert.match(
+        state.sequenceUpload.message,
+        /upload cancelled before commit.*new one-shot is not running/i,
+      );
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.error, null);
+      assert.equal(state.status.mode, MODE.IDLE);
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.delayNextAppendMs = 60;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () => app.store.getState().sequenceUpload.phase === 'append',
+        'max-amplitude upload append in flight before disconnect',
+      );
+      elements.get('disconnect-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().connection === 'disconnected' &&
+          app.store.getState().error &&
+          app.store.getState().error.kind === 'disconnected' &&
+          !app.store.getState().sequenceUpload.active,
+        'disconnect interrupted max-amplitude upload',
+      );
+      const state = app.store.getState();
+      assert.match(state.sequenceUpload.message, /new one-shot is not running/i);
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.status, null);
+      assert.equal(elements.get('sequence-playing-banner').hidden, true);
     } finally {
       await cleanupApp(app);
     }
