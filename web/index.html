@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <title>BlueWave controller</title>
+    <link rel="icon" href="data:,">
     <link rel="stylesheet" href="./css/style.css">
     <script type="module" src="./js/app.js"></script>
   </head>
@@ -17,8 +18,8 @@
     </header>
 
     <main class="layout">
-      <section class="card" aria-labelledby="connection-heading">
-        <h2 id="connection-heading">Connection</h2>
+      <section class="card wide connection-card" aria-labelledby="connection-heading">
+        <h2 id="connection-heading">Connection &amp; status</h2>
         <p id="environment-notice" class="notice" role="status" aria-live="polite">
           Checking browser support…
         </p>
@@ -46,6 +47,11 @@
           hidden
         ></p>
         <p id="error-message" class="error" role="alert" hidden></p>
+        <p class="notice subtle disconnect-policy">
+          Live output is leased to this Bluetooth link: if the page disconnects
+          or stops answering, the device ramps all motors to silence. Only a
+          sequence you explicitly started keeps playing on the device.
+        </p>
         <noscript>
           <p class="notice">
             BlueWave needs JavaScript and a browser with Web Bluetooth (Chrome or
@@ -104,6 +110,10 @@
             <dd id="device-mode">—</dd>
           </div>
           <div>
+            <dt>Run latch</dt>
+            <dd id="run-latch">—</dd>
+          </div>
+          <div>
             <dt>Lease remaining</dt>
             <dd id="lease-remaining">—</dd>
           </div>
@@ -114,21 +124,204 @@
         </dl>
       </section>
 
+      <section class="card wide motor-card" aria-labelledby="motor-control-heading">
+        <h2 id="motor-control-heading">Motor 1 live control</h2>
+        <p class="hint intro">
+          Values are clamped to the reported device limits before sending. Live
+          parameter changes are coalesced per motor, latest-wins, at up to 20
+          updates per second with at most one update in flight. The device
+          always enforces its own safety limits.
+        </p>
+        <div id="motor-panels" class="motor-panels"></div>
+        <template id="motor-panel-template">
+          <article class="motor-panel" data-role="motor-panel" aria-labelledby="motor-panel-title">
+            <header class="panel-header">
+              <div>
+                <h3 data-role="title" id="motor-panel-title">Motor 1</h3>
+                <p class="panel-slot" data-role="slot">Motor 1 · TDM slot 0</p>
+              </div>
+              <p class="panel-state" data-role="state" role="status" aria-live="polite">
+                Disconnected — controls locked; last values kept.
+              </p>
+            </header>
+            <fieldset data-role="fieldset" class="motor-fieldset">
+              <legend class="sr-only">Motor 1 controls</legend>
+
+              <div class="control-row">
+                <label class="checkbox-label">
+                  <input type="checkbox" data-control="enabled">
+                  <span data-role="enabled-label">Enable / run motor 1</span>
+                </label>
+                <p class="hint">
+                  Checking keeps the chosen waveform on and asks the device run
+                  latch to run; unchecking sets the waveform to Off while
+                  keeping the stored values.
+                </p>
+              </div>
+
+              <div class="control-row">
+                <label data-label="waveform" for="motor-1-waveform">Waveform</label>
+                <select data-control="waveform" id="motor-1-waveform">
+                  <option value="0">Off</option>
+                  <option value="1">Sine</option>
+                  <option value="2">Triangle</option>
+                  <option value="3">Pulse (50 % square)</option>
+                </select>
+                <p class="hint">
+                  Off silences this motor while keeping its stored frequency,
+                  amplitude, phase and ramp.
+                </p>
+              </div>
+
+              <div class="control-row">
+                <label data-label="frequency_hz" for="motor-1-frequency_hz">Frequency</label>
+                <div class="control-pair">
+                  <input
+                    type="range"
+                    data-field="frequency_hz"
+                    data-kind="slider"
+                    min="20"
+                    max="1000"
+                    step="1"
+                    value="200"
+                    aria-label="Frequency slider (Hz)"
+                  >
+                  <input
+                    type="number"
+                    data-field="frequency_hz"
+                    data-kind="number"
+                    id="motor-1-frequency_hz"
+                    min="20"
+                    max="1000"
+                    step="1"
+                    value="200"
+                    inputmode="numeric"
+                  >
+                  <span class="unit" aria-hidden="true">Hz</span>
+                </div>
+                <p class="hint" data-hint="frequency_hz">20–1000 Hz (protocol defaults).</p>
+              </div>
+
+              <div class="control-row">
+                <label data-label="amplitude_pct" for="motor-1-amplitude_pct">Amplitude</label>
+                <div class="control-pair">
+                  <input
+                    type="range"
+                    data-field="amplitude_pct"
+                    data-kind="slider"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="0"
+                    aria-label="Amplitude slider (percent)"
+                  >
+                  <input
+                    type="number"
+                    data-field="amplitude_pct"
+                    data-kind="number"
+                    id="motor-1-amplitude_pct"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="0"
+                    inputmode="numeric"
+                  >
+                  <span class="unit" aria-hidden="true">%</span>
+                </div>
+                <p class="hint" data-hint="amplitude_pct">
+                  0–100 % requested; firmware caps effective output at its
+                  reported ceiling.
+                </p>
+              </div>
+
+              <div class="control-row">
+                <label data-label="phase_deg" for="motor-1-phase_deg">Phase</label>
+                <div class="control-pair">
+                  <input
+                    type="range"
+                    data-field="phase_deg"
+                    data-kind="slider"
+                    min="0"
+                    max="360"
+                    step="1"
+                    value="0"
+                    aria-label="Phase slider (degrees)"
+                  >
+                  <input
+                    type="number"
+                    data-field="phase_deg"
+                    data-kind="number"
+                    id="motor-1-phase_deg"
+                    min="0"
+                    max="360"
+                    step="1"
+                    value="0"
+                    inputmode="numeric"
+                  >
+                  <span class="unit" aria-hidden="true">°</span>
+                </div>
+                <p class="hint" data-hint="phase_deg">
+                  0–360° (360° is normalised to 0° on the device).
+                </p>
+              </div>
+
+              <div class="control-row">
+                <label data-label="ramp_ms" for="motor-1-ramp_ms">Ramp / glide</label>
+                <div class="control-pair">
+                  <input
+                    type="range"
+                    data-field="ramp_ms"
+                    data-kind="slider"
+                    min="20"
+                    max="5000"
+                    step="1"
+                    value="50"
+                    aria-label="Ramp time slider (milliseconds)"
+                  >
+                  <input
+                    type="number"
+                    data-field="ramp_ms"
+                    data-kind="number"
+                    id="motor-1-ramp_ms"
+                    min="20"
+                    max="5000"
+                    step="1"
+                    value="50"
+                    inputmode="numeric"
+                  >
+                  <span class="unit" aria-hidden="true">ms</span>
+                </div>
+                <p class="hint" data-hint="ramp_ms">
+                  20–5000 ms glide/soft-start (protocol defaults).
+                </p>
+              </div>
+            </fieldset>
+          </article>
+        </template>
+      </section>
+
+      <section class="card" aria-labelledby="sequence-heading">
+        <h2 id="sequence-heading">Sequence &amp; playback</h2>
+        <p class="placeholder">
+          Sequence editing and playback controls are not implemented in this
+          page yet. The header above reports only the mode the device actually
+          sends; this page does not start or claim a playing sequence. A
+          sequence started elsewhere on the device keeps playing if this page
+          disconnects.
+        </p>
+      </section>
+
       <section class="card" aria-labelledby="safety-heading">
         <h2 id="safety-heading">Notes</h2>
         <p>
-          Live output is leased to this Bluetooth link: if the page disconnects or
-          stops answering, the device ramps all motors to silence. Only a sequence
-          you explicitly started keeps running without the page.
+          No DC or sub-20 Hz drive: the frequency floor is 20 Hz and Off means
+          silence. Software ramps are mandatory; every change glides over the
+          selected <code>ramp_ms</code> (minimum 20 ms).
         </p>
         <p>
-          The device enforces its own frequency, ramp and amplitude ceilings and
-          reports them above. This page never assumes it can raise them. No
-          pairing or encryption is requested in protocol v1.
-        </p>
-        <p>
-          Control panels are coming in the next issue; this scaffold currently
-          verifies the connection, reads device info/status and shows notifications.
+          The device enforces its own frequency, ramp and amplitude ceilings
+          and reports them above. This page never assumes it can raise them.
+          No pairing or encryption is requested in protocol v1.
         </p>
       </section>
     </main>

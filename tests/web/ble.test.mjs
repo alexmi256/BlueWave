@@ -15,6 +15,10 @@ import {
   DISCONNECT_NOTE,
   INITIAL_APP_STATE,
 } from '../../web/js/app.js';
+import {
+  createFakeContainer,
+  createFakeTemplate,
+} from './fake-dom.mjs';
 
 const {
   OPCODE,
@@ -1018,7 +1022,11 @@ test('page state store holds connection/device-info state and notifies subscribe
   assert.throws(() => plain.subscribe('nope'), TypeError);
 });
 
-function makeFakeAppDocument({ isSecureContext = true, navigatorObj = {} } = {}) {
+function makeFakeAppDocument({
+  isSecureContext = true,
+  navigatorObj = {},
+  withPanel = false,
+} = {}) {
   const ids = [
     'environment-notice',
     'connect-button',
@@ -1040,7 +1048,18 @@ function makeFakeAppDocument({ isSecureContext = true, navigatorObj = {} } = {})
     'device-error-code',
   ];
   const elements = new Map();
+  if (withPanel) {
+    ids.push('motor-panels', 'motor-panel-template');
+  }
   for (const id of ids) {
+    if (withPanel && id === 'motor-panels') {
+      elements.set(id, createFakeContainer());
+      continue;
+    }
+    if (withPanel && id === 'motor-panel-template') {
+      elements.set(id, createFakeTemplate());
+      continue;
+    }
     const listeners = new Map();
     elements.set(id, {
       id,
@@ -1181,6 +1200,13 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
   assert.equal(state.connection, 'connected');
   assert.deepEqual(state.deviceInfo, INFO_FIXTURE);
   assert.deepEqual(state.status, STATUS_AFTER_F4);
+  // The store keeps the 3-motor model and renders defaults from GET_STATUS.
+  assert.equal(state.motors.length, 3);
+  assert.equal(state.motors[0].waveform, WAVEFORM.SINE);
+  assert.equal(state.motors[0].frequency_hz, 200);
+  assert.equal(state.motors[0].amplitude_pct, 20);
+  assert.equal(state.motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(state.motors[2].waveform, WAVEFORM.OFF);
   assert.equal(elements.get('device-name').textContent, 'BlueWave');
   assert.equal(elements.get('firmware-version').textContent, '0.1.0');
   assert.equal(elements.get('device-mode').textContent, 'Live');
@@ -1210,6 +1236,14 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
   await flush();
   assert.equal(fake.calls.gattDisconnect, 1);
   assert.equal(app.store.getState().connection, 'disconnected');
+  // Disconnect clears device/status but preserves the last motor values.
+  assert.equal(app.store.getState().deviceInfo, null);
+  assert.equal(app.store.getState().status, null);
+  assert.equal(app.store.getState().motors.length, 3);
+  assert.equal(app.store.getState().motors[0].waveform, WAVEFORM.SINE);
+  assert.equal(app.store.getState().motors[0].frequency_hz, 200);
+  assert.equal(app.store.getState().error, null);
+  assert.equal(elements.get('error-message').hidden, true);
   assert.equal(elements.get('connection-status').textContent, 'Disconnected');
   assert.equal(elements.get('connection-notice').textContent, DISCONNECT_NOTE);
   assert.equal(elements.get('device-name').textContent, 'Not connected');
@@ -1241,4 +1275,179 @@ test('initApp keeps heartbeat running if INFO fails on a connected link', async 
   await flush();
   assert.equal(app.getSession(), null);
   assert.equal(app.store.getState().connection, 'disconnected');
+});
+
+
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function wireLiveResponder(fake, { shouldFailSetMotor = () => false } = {}) {
+  const commands = [];
+  wireAutoResponder(fake, (command) => {
+    commands.push(command);
+    switch (command.opcode) {
+      case OPCODE.INFO:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          ERR_OK,
+          INFO_FIXTURE,
+        );
+      case OPCODE.GET_STATUS:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          ERR_OK,
+          STATUS_AFTER_F4,
+        );
+      case OPCODE.PING:
+        return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
+          uptime_ms: 1000,
+        });
+      case OPCODE.SET_MOTOR:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          shouldFailSetMotor(command) ? p.ERR_OUT_OF_RANGE : ERR_OK,
+        );
+      case OPCODE.SET_RUN:
+        return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK);
+      default:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          p.ERR_NOT_READY,
+        );
+    }
+  });
+  return commands;
+}
+
+test('initApp mounts motor panel and wires waveform/slider events to SET_MOTOR and SET_RUN', async () => {
+  const fake = makeFakeWebBluetooth();
+  const commands = wireLiveResponder(fake);
+  const { doc, elements } = makeFakeAppDocument({
+    isSecureContext: true,
+    navigatorObj: { bluetooth: fake.bluetooth },
+    withPanel: true,
+  });
+  const app = initApp(doc);
+  try {
+    assert.ok(app.panel);
+    assert.equal(app.panel.root.dataset.motorIndex, '0');
+    elements.get('connect-button').dispatch('click');
+    await flush();
+    assert.equal(app.store.getState().connection, 'connected');
+    assert.equal(
+      app.panel.root.querySelector('[data-role="fieldset"]').disabled,
+      false,
+    );
+    assert.deepEqual(
+      commands.slice(0, 2).map((command) => command.opcode),
+      [OPCODE.INFO, OPCODE.GET_STATUS],
+    );
+
+    const root = app.panel.root;
+    const waveform = root.querySelector('[data-control="waveform"]');
+    waveform.value = String(WAVEFORM.TRIANGLE);
+    waveform.dispatch('change');
+    await flush();
+    const afterWaveform = commands.slice(2).map((command) => command.opcode);
+    assert.deepEqual(afterWaveform, [OPCODE.SET_MOTOR, OPCODE.SET_RUN]);
+    const setMotor = commands.at(-2);
+    assert.equal(setMotor.args.motor_index, 1);
+    assert.equal(setMotor.args.params.waveform, WAVEFORM.TRIANGLE);
+    const setRun = commands.at(-1);
+    assert.equal(setRun.args.run, 1);
+    assert.equal(setRun.args.ramp_ms, 50);
+
+    const frequencyNumber = root.querySelector(
+      '[data-field="frequency_hz"][data-kind="number"]',
+    );
+    const beforeSlider = commands.length;
+    frequencyNumber.value = '1500';
+    frequencyNumber.dispatch('change');
+    assert.equal(app.store.getState().motors[0].frequency_hz, 1000);
+    assert.equal(frequencyNumber.value, '1000');
+    await waitMs(70);
+    await flush();
+    assert.equal(commands.length, beforeSlider + 1);
+    assert.equal(commands.at(-1).opcode, OPCODE.SET_MOTOR);
+    assert.equal(commands.at(-1).args.params.frequency_hz, 1000);
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
+  assert.equal(app.panel.root.querySelector('[data-role="fieldset"]').disabled, true);
+  assert.equal(app.store.getState().error, null);
+});
+
+test('failed live update rolls back the panel motor and reports the device error', async () => {
+  const fake = makeFakeWebBluetooth();
+  let rejectNext = true;
+  const commands = wireLiveResponder(fake, {
+    shouldFailSetMotor: () => {
+      const fail = rejectNext;
+      rejectNext = false;
+      return fail;
+    },
+  });
+  const { doc, elements } = makeFakeAppDocument({
+    isSecureContext: true,
+    navigatorObj: { bluetooth: fake.bluetooth },
+    withPanel: true,
+  });
+  const app = initApp(doc);
+  try {
+    elements.get('connect-button').dispatch('click');
+    await flush();
+    assert.equal(app.store.getState().motors[0].frequency_hz, 200);
+    const root = app.panel.root;
+    const frequencyNumber = root.querySelector(
+      '[data-field="frequency_hz"][data-kind="number"]',
+    );
+
+    // Rejected SET_MOTOR: optimistic 900 is rolled back to confirmed 200.
+    frequencyNumber.value = '900';
+    frequencyNumber.dispatch('input');
+    await flush();
+    assert.equal(app.store.getState().motors[0].frequency_hz, 200);
+    assert.equal(frequencyNumber.value, '200');
+    assert.equal(app.store.getState().error.code, p.ERR_OUT_OF_RANGE);
+    assert.equal(app.store.getState().error.codeName, 'ERR_OUT_OF_RANGE');
+    assert.equal(elements.get('error-message').hidden, false);
+    assert.match(
+      elements.get('error-message').textContent,
+      /ERR_OUT_OF_RANGE/,
+    );
+
+    // Accepted SET_MOTOR clears the error and advances confirmed state.
+    frequencyNumber.value = '700';
+    frequencyNumber.dispatch('change');
+    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
+    await waitMs(70);
+    await flush();
+    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
+    assert.equal(frequencyNumber.value, '700');
+    assert.equal(app.store.getState().error, null);
+    assert.equal(elements.get('error-message').hidden, true);
+
+    // A later failure rolls back to the newly confirmed 700, not the initial 200.
+    rejectNext = true;
+    frequencyNumber.value = '800';
+    frequencyNumber.dispatch('change');
+    await waitMs(70);
+    await flush();
+    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
+    assert.equal(frequencyNumber.value, '700');
+    assert.equal(app.store.getState().error.code, p.ERR_OUT_OF_RANGE);
+    assert.ok(commands.some((command) => command.opcode === OPCODE.SET_MOTOR));
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
 });

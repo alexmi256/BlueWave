@@ -1,15 +1,19 @@
 /**
- * BlueWave page bootstrap (issue W2).
+ * BlueWave page bootstrap (issues W2 and W4).
  *
- * Wires the environment notice, Connect/Disconnect buttons and a small
- * connection/device-info state object to the BLE transport. UI control panels
- * arrive in W4; this module only establishes the connection and shows device
- * truth (name, firmware, active mask, limits, mode, lease).
+ * Wires the environment notice, Connect/Disconnect buttons, the
+ * connection/status header, device info/state and the reusable motor panel
+ * bound to motor 1 (index 0) to the BLE transport. The state store always
+ * holds the 3-motor model; only panel 0 is rendered in this issue.
  */
 
 import {
+  DEFAULT_MOTOR_PARAMS,
+  MOTOR_COUNT,
   MODE,
   OPCODE,
+  STATUS_FLAG,
+  WAVEFORM,
   errorCodeName,
 } from './protocol.js';
 import {
@@ -23,9 +27,22 @@ import {
   formatErrorForDisplay,
 } from './errors.js';
 import { createStore } from './store.js';
+import {
+  buildSetMotorCommand,
+  buildSetRunCommand,
+  controlLimitsFromInfo,
+  createInitialMotors,
+  createLiveUpdateCoalescer,
+  motorsFromStatus,
+  normalizePanelMotor,
+} from './motor-controls.js';
+import { mountMotorPanel } from './motor-panel.js';
 
 export const DISCONNECT_NOTE =
   'Disconnected. Live output stops on the device; a started sequence keeps playing. Click Connect to reconnect.';
+
+export const CONNECTED_NOTE =
+  'Connected. Live output stops if the link drops; a started sequence keeps playing on the device.';
 
 export const INITIAL_APP_STATE = Object.freeze({
   connection: 'disconnected',
@@ -36,10 +53,14 @@ export const INITIAL_APP_STATE = Object.freeze({
   deviceInfo: null,
   status: null,
   error: null,
+  motors: Object.freeze(createInitialMotors()),
 });
 
 export function createAppStore(initial = {}) {
-  return createStore({ ...INITIAL_APP_STATE, ...initial });
+  const motors = Array.isArray(initial.motors)
+    ? initial.motors.map((motor) => ({ ...motor }))
+    : createInitialMotors();
+  return createStore({ ...INITIAL_APP_STATE, ...initial, motors });
 }
 
 function modeName(mode) {
@@ -52,7 +73,7 @@ function modeName(mode) {
 
 function fittedMotorsText(mask) {
   const motors = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < MOTOR_COUNT; i += 1) {
     if (mask & (1 << i)) motors.push(String(i + 1));
   }
   const list = motors.length > 0 ? `Motors ${motors.join(', ')}` : 'No motors fitted';
@@ -72,7 +93,7 @@ function setText(doc, id, text) {
   if (el) el.textContent = text;
 }
 
-function render(doc, state) {
+function render(doc, state, panel = null) {
   const envOk = state.environment && state.environment.ok === true;
 
   const environmentNotice = doc.getElementById('environment-notice');
@@ -164,16 +185,38 @@ function render(doc, state) {
     setText(doc, 'device-mode', modeName(status.mode));
     setText(doc, 'lease-remaining', `${status.lease_remaining_ms} ms`);
     setText(doc, 'device-error-code', protocolErrorText(status.error_code));
+    setText(
+      doc,
+      'run-latch',
+      (status.flags & STATUS_FLAG.RUN_LATCH) !== 0 ? 'On' : 'Off (stopped)',
+    );
   } else {
     setText(doc, 'device-mode', '—');
     setText(doc, 'lease-remaining', '—');
     setText(doc, 'device-error-code', '—');
+    setText(doc, 'run-latch', '—');
   }
+
+  if (panel) panel.render(state);
+}
+
+function mergeStatusMotors(currentMotors, status, limits, isMotorIdle) {
+  const synced = motorsFromStatus(status, limits);
+  return synced.map((fromDevice, index) => {
+    if (isMotorIdle(index)) return fromDevice;
+    const current = Array.isArray(currentMotors)
+      ? currentMotors[index]
+      : null;
+    return normalizePanelMotor(
+      current ?? DEFAULT_MOTOR_PARAMS,
+      limits,
+    );
+  });
 }
 
 /**
  * Wire a document/window pair (defaults to the page's document) to the app
- * state and Web Bluetooth transport.
+ * state, the Web Bluetooth transport and the motor-1 panel.
  */
 export function initApp(doc = document) {
   const view = doc.defaultView ?? globalThis;
@@ -182,9 +225,98 @@ export function initApp(doc = document) {
 
   let session = null;
   let connecting = false;
+  let panel = null;
+  let confirmedMotors = createInitialMotors();
 
-  store.subscribe((state) => render(doc, state));
-  render(doc, store.getState());
+  const coalescer = createLiveUpdateCoalescer({
+    send: async (motorIndex, update) => {
+      const current = session;
+      if (!current || !current.connected) {
+        throw new BleTransportError(
+          'disconnected',
+          'The Bluetooth link is disconnected.',
+        );
+      }
+      const state = store.getState();
+      const limits = controlLimitsFromInfo(state.deviceInfo);
+      const motorCommand = buildSetMotorCommand(
+        motorIndex,
+        update.motor,
+        limits,
+      );
+      await current.transport.sendCommand(
+        motorCommand.opcode,
+        motorCommand.args,
+      );
+      // SET_MOTOR is now acknowledged by the device; this snapshot is the
+      // fallback to show if a subsequent command (e.g. SET_RUN) fails.
+      confirmedMotors = confirmedMotors.map((motor, index) =>
+        index === motorIndex
+          ? normalizePanelMotor(update.motor, limits)
+          : motor,
+      );
+      if (update.ensureRun && update.motor.waveform !== WAVEFORM.OFF) {
+        const runCommand = buildSetRunCommand(
+          1,
+          update.motor.ramp_ms,
+          limits,
+        );
+        await current.transport.sendCommand(
+          runCommand.opcode,
+          runCommand.args,
+        );
+      }
+      if (store.getState().error) store.setState({ error: null });
+    },
+    onError: (error, motorIndex) => {
+      const patch = { error: describeError(error) };
+      // If no newer value is pending for this motor, roll the panel back to
+      // the last device-confirmed target instead of showing a rejected value.
+      if (
+        !coalescer.hasPending(motorIndex) &&
+        store.getState().connection === 'connected' &&
+        store.getState().deviceInfo &&
+        store.getState().status
+      ) {
+        const state = store.getState();
+        const limits = controlLimitsFromInfo(state.deviceInfo);
+        const current = Array.isArray(state.motors)
+          ? state.motors
+          : createInitialMotors();
+        patch.motors = current.map((motor, index) =>
+          index === motorIndex
+            ? normalizePanelMotor(
+                confirmedMotors[motorIndex] ?? DEFAULT_MOTOR_PARAMS,
+                limits,
+              )
+            : motor,
+        );
+      }
+      store.setState(patch);
+    },
+  });
+
+  // Mount the reusable panel for motor 1 only (index 0). The fake documents
+  // used by the bootstrap tests have no template, so this is optional there.
+  if (typeof doc.getElementById === 'function') {
+    const container = doc.getElementById('motor-panels');
+    const template = doc.getElementById('motor-panel-template');
+    if (container && template && template.content) {
+      panel = mountMotorPanel({
+        doc,
+        container,
+        template,
+        index: 0,
+        store,
+        onUpdate: (motorIndex, update) => {
+          coalescer.queue(motorIndex, update);
+        },
+      });
+    }
+  }
+
+  store.subscribe((state) => render(doc, state, panel));
+  render(doc, store.getState(), panel);
 
   async function connectFromGesture() {
     if (!environment.ok || connecting || session) return;
@@ -201,13 +333,29 @@ export function initApp(doc = document) {
         navigatorObj: view ? view.navigator : undefined,
         isSecureContext: environment.secureContext,
         onStatus: (status) => {
-          store.setState({ status });
+          const state = store.getState();
+          const patch = { status };
+          if (state.deviceInfo) {
+            const limits = controlLimitsFromInfo(state.deviceInfo);
+            const synced = motorsFromStatus(status, limits);
+            confirmedMotors = synced.map((motor, index) =>
+              coalescer.isIdle(index) ? motor : confirmedMotors[index] ?? motor,
+            );
+            patch.motors = mergeStatusMotors(
+              state.motors,
+              status,
+              limits,
+              (index) => coalescer.isIdle(index),
+            );
+          }
+          store.setState(patch);
         },
         onError: (error) => {
           store.setState({ error: describeError(error) });
         },
         onDisconnected: () => {
           session = null;
+          coalescer.cancelAll();
           store.setState({
             connection: 'disconnected',
             connectionText: 'Disconnected',
@@ -215,6 +363,7 @@ export function initApp(doc = document) {
             deviceInfo: null,
             status: null,
             notice: DISCONNECT_NOTE,
+            error: null,
           });
         },
       });
@@ -234,7 +383,8 @@ export function initApp(doc = document) {
       store.setState({
         connection: 'connected',
         connectionText: 'Connected',
-        deviceName: opened.device && opened.device.name ? opened.device.name : 'BlueWave',
+        deviceName:
+          opened.device && opened.device.name ? opened.device.name : 'BlueWave',
         notice: 'Reading device info…',
         error: null,
       });
@@ -256,10 +406,14 @@ export function initApp(doc = document) {
         OPCODE.GET_STATUS,
       );
       if (session !== opened || !opened.connected) return;
+      const status = statusResponse.value;
+      const limits = controlLimitsFromInfo(info);
+      const statusMotors = motorsFromStatus(status, limits);
+      confirmedMotors = statusMotors.map((motor) => ({ ...motor }));
       store.setState({
-        status: statusResponse.value,
-        notice:
-          'Connected. Live output stops if the link drops; a started sequence keeps playing on the device.',
+        status,
+        motors: statusMotors,
+        notice: CONNECTED_NOTE,
       });
     } catch (error) {
       const described = describeError(error);
@@ -268,6 +422,7 @@ export function initApp(doc = document) {
         store.setState({ error: described });
       } else {
         session = null;
+        coalescer.cancelAll();
         store.setState({
           connection: 'disconnected',
           connectionText: 'Disconnected',
@@ -280,7 +435,7 @@ export function initApp(doc = document) {
       }
     } finally {
       connecting = false;
-      render(doc, store.getState());
+      render(doc, store.getState(), panel);
     }
   }
 
@@ -307,7 +462,9 @@ export function initApp(doc = document) {
   return {
     store,
     environment,
-    render: () => render(doc, store.getState()),
+    coalescer,
+    panel,
+    render: () => render(doc, store.getState(), panel),
     getSession: () => session,
   };
 }
