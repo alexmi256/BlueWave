@@ -19,6 +19,7 @@ import {
 import {
   clampLoopCountValue,
   clampStepDurationValue,
+  cloneSequence,
   formatDurationMs,
   parseSequenceJson,
   sequenceLimitsFromInfo,
@@ -50,6 +51,12 @@ import {
   insertPatternSteps,
   removePatternSteps,
 } from './pattern-generator.js';
+import {
+  QUICK_PATTERN_INFO,
+  QuickPatternError,
+  generateQuickPattern,
+  getQuickPatternInfo,
+} from './quick-patterns.js';
 
 const MOTOR_NUMBER_FIELDS = [
   'frequency_hz',
@@ -108,6 +115,41 @@ function limitsKey(state) {
   ].join('|');
 }
 
+/** DOM id for a quick-pattern card's Try loop button. */
+export function quickPatternButtonId(id) {
+  return `sequence-quick-pattern-${String(id).replace(/_/g, '-')}-button`;
+}
+
+/** Populate quick-pattern cards when the container is present but empty. */
+function populateQuickPatternCards(doc, container) {
+  if (!container || typeof doc.createElement !== 'function') return;
+  const existing = container.children;
+  if (existing && typeof existing.length === 'number' && existing.length > 0) {
+    return;
+  }
+  for (const info of QUICK_PATTERN_INFO) {
+    const card = doc.createElement('article');
+    card.setAttribute('class', 'quick-pattern-card');
+    card.setAttribute('data-quick-pattern-card', info.id);
+    const title = doc.createElement('h4');
+    title.textContent = info.name;
+    const description = doc.createElement('p');
+    description.setAttribute('class', 'hint');
+    description.textContent = info.description;
+    const action = doc.createElement('button');
+    action.type = 'button';
+    action.id = quickPatternButtonId(info.id);
+    action.setAttribute('class', 'secondary');
+    action.setAttribute('data-quick-pattern-action', info.id);
+    action.setAttribute('aria-label', `Try looping quick pattern: ${info.name}`);
+    action.textContent = info.actionLabel;
+    card.appendChild(title);
+    card.appendChild(description);
+    card.appendChild(action);
+    container.appendChild(card);
+  }
+}
+
 /** Browser download helper (Blob + temporary anchor, no server involved). */
 export function downloadSequenceJson(doc, filename, text) {
   if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
@@ -161,6 +203,7 @@ export function mountSequenceEditor({
   onCancelUpload = null,
   onPlay = null,
   onStop = null,
+  onQuickPattern = null,
   download = null,
 }) {
   const container = byId(doc, 'sequence-steps');
@@ -269,7 +312,32 @@ export function mountSequenceEditor({
     patternPreviewList: byId(doc, 'sequence-pattern-preview-list'),
     patternMessage: byId(doc, 'sequence-pattern-message'),
     patternAmplitudeHint: byId(doc, 'sequence-pattern-amplitude-hint'),
+    quickContainer: byId(doc, 'sequence-quick-patterns'),
+    quickHint: byId(doc, 'sequence-quick-pattern-hint'),
+    quickResult: byId(doc, 'sequence-quick-pattern-result'),
+    quickResultText: byId(doc, 'sequence-quick-pattern-result-text'),
+    quickRestore: byId(doc, 'sequence-quick-pattern-restore-button'),
+    quickConfirmDialog: byId(doc, 'sequence-quick-pattern-confirm-dialog'),
+    quickConfirmTitle: byId(doc, 'sequence-quick-pattern-confirm-title'),
+    quickConfirmText: byId(doc, 'sequence-quick-pattern-confirm-text'),
+    quickConfirmOk: byId(doc, 'sequence-quick-pattern-confirm-button'),
+    quickConfirmCancel: byId(doc, 'sequence-quick-pattern-confirm-cancel-button'),
   };
+  populateQuickPatternCards(doc, els.quickContainer);
+  const quickButtons = new Map();
+  for (const info of QUICK_PATTERN_INFO) {
+    let button = byId(doc, quickPatternButtonId(info.id));
+    if (
+      !button &&
+      els.quickContainer &&
+      typeof els.quickContainer.querySelector === 'function'
+    ) {
+      button = els.quickContainer.querySelector(
+        `[data-quick-pattern-action="${info.id}"]`,
+      );
+    }
+    if (button) quickButtons.set(info.id, button);
+  }
 
   let stepNodes = [];
   let lastRenderedSequence = null;
@@ -288,6 +356,10 @@ export function mountSequenceEditor({
   let lastPatternPreviewSequence = null;
   let lastPatternPreviewLimitsKey = null;
   let lastPatternUploadActive = null;
+  let lastQuickPatternUndo = null;
+  let quickResultVisible = false;
+  let quickResultText = '';
+  let pendingQuickPatternId = null;
 
   function currentLimits() {
     return sequenceLimitsFromInfo(store.getState().deviceInfo);
@@ -1138,6 +1210,221 @@ export function mountSequenceEditor({
     return restored;
   }
 
+  function applyQuickResultDom(view) {
+    if (els.quickResultText) els.quickResultText.textContent = quickResultText;
+    if (els.quickResult) els.quickResult.hidden = !quickResultVisible;
+    if (els.quickRestore) {
+      const hasUndo = Boolean(lastQuickPatternUndo);
+      els.quickRestore.hidden = !hasUndo;
+      els.quickRestore.disabled = !hasUndo || !view.canEditSteps;
+      els.quickRestore.title = !hasUndo
+        ? ''
+        : !view.canEditSteps
+          ? 'Wait for the current upload to finish.'
+          : 'Restore the editor steps saved before the last quick pattern replacement.';
+      els.quickRestore.setAttribute(
+        'aria-label',
+        hasUndo
+          ? `Restore previous editor steps saved before quick pattern ${lastQuickPatternUndo.name}`
+          : 'Restore previous editor steps',
+      );
+    }
+  }
+
+  function showQuickPatternResult(text) {
+    quickResultText = text;
+    quickResultVisible = true;
+    applyQuickResultDom(buildSequenceViewModel(store.getState()));
+  }
+
+  function closeQuickConfirmDialog() {
+    if (!els.quickConfirmDialog) return;
+    if (
+      typeof els.quickConfirmDialog.close === 'function' &&
+      els.quickConfirmDialog.open
+    ) {
+      els.quickConfirmDialog.close();
+    }
+    els.quickConfirmDialog.open = false;
+    els.quickConfirmDialog.hidden = true;
+  }
+
+  function quickConfirmMessage(info, view) {
+    const reasons = [];
+    if (view.steps.length > 0) {
+      reasons.push(`the editor already contains ${view.steps.length} step(s)`);
+    }
+    if (view.playing) {
+      reasons.push('the device is currently playing a sequence');
+    }
+    const because = reasons.length > 0 ? ` because ${reasons.join(' and ')}` : '';
+    const stopNote = view.playing
+      ? ' The currently playing sequence will be stopped before the new upload.'
+      : '';
+    return `Try loop will replace the editor steps with “${info.name}”, upload it to the device and start it as a FOREVER loop${because}?${stopNote} Cancel leaves everything untouched.`;
+  }
+
+  function openQuickConfirmDialog(id, info, view) {
+    const message = quickConfirmMessage(info, view);
+    if (!els.quickConfirmDialog) {
+      const confirmFn =
+        doc.defaultView && typeof doc.defaultView.confirm === 'function'
+          ? doc.defaultView.confirm.bind(doc.defaultView)
+          : null;
+      if (!confirmFn) return 'missing';
+      return confirmFn(message) ? 'confirmed' : 'cancelled';
+    }
+    pendingQuickPatternId = id;
+    setText(els.quickConfirmTitle, `Replace sequence and start “${info.name}”?`);
+    setText(els.quickConfirmText, message);
+    els.quickConfirmDialog.hidden = false;
+    if (typeof els.quickConfirmDialog.showModal === 'function') {
+      try {
+        if (!els.quickConfirmDialog.open) els.quickConfirmDialog.showModal();
+      } catch {
+        els.quickConfirmDialog.open = true;
+      }
+    } else {
+      els.quickConfirmDialog.open = true;
+    }
+    if (els.quickConfirmOk && typeof els.quickConfirmOk.focus === 'function') {
+      els.quickConfirmOk.focus();
+    }
+    return 'opened';
+  }
+
+  function executeQuickPattern(id) {
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canRunQuickPattern) {
+      return { ok: false, reason: view.quickPatternDisabledReason };
+    }
+    const info = getQuickPatternInfo(id);
+    if (!info) {
+      const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
+        field: 'pattern',
+        patternId: id,
+      });
+      store.setState({ error: describeError(error) });
+      return { ok: false, error };
+    }
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    let generated;
+    try {
+      generated = generateQuickPattern(id, limits);
+    } catch (err) {
+      store.setState({ error: describeError(err) });
+      return { ok: false, error: err };
+    }
+    const previous = cloneSequence(state.sequence);
+    const next = generated.sequence;
+    lastQuickPatternUndo = {
+      id,
+      name: info.name,
+      snapshot: previous,
+      hadSteps: previous.steps.length > 0,
+    };
+    applyStructuralSequence(
+      next,
+      {
+        sequenceUpload: createIdleUploadState({
+          message: `Prepared quick pattern “${info.name}” (${generated.stepCount} step(s), FOREVER); uploading and starting…`,
+        }),
+        error: null,
+      },
+      {},
+    );
+    showQuickPatternResult(
+      `Replaced editor steps with quick pattern “${info.name}” (${generated.stepCount} step(s), FOREVER). Use Restore previous steps to bring back the ${previous.steps.length} step(s) that were in the editor before this replacement.`,
+    );
+
+    let callbackResult = null;
+    if (typeof onQuickPattern === 'function') {
+      try {
+        callbackResult = onQuickPattern({
+          id,
+          name: info.name,
+          sequence: cloneSequence(next),
+        });
+        if (callbackResult && typeof callbackResult.then === 'function') {
+          return callbackResult
+            .then((resolved) => ({
+              ok: resolved ? resolved.ok !== false : true,
+              result: generated,
+              sequence: next,
+              appResult: resolved ?? null,
+            }))
+            .catch((err) => {
+              store.setState({ error: describeError(err) });
+              return { ok: false, error: err, result: generated, sequence: next };
+            });
+        }
+      } catch (err) {
+        store.setState({ error: describeError(err) });
+        return { ok: false, error: err, result: generated, sequence: next };
+      }
+    }
+    return {
+      ok: callbackResult ? callbackResult.ok !== false : true,
+      result: generated,
+      sequence: next,
+      appResult: callbackResult ?? null,
+    };
+  }
+
+  async function tryQuickPattern(id) {
+    if (disposed) return { ok: false, reason: 'disposed' };
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canRunQuickPattern) {
+      return { ok: false, reason: view.quickPatternDisabledReason };
+    }
+    const info = getQuickPatternInfo(id);
+    if (!info) {
+      const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
+        field: 'pattern',
+        patternId: id,
+      });
+      store.setState({ error: describeError(error) });
+      return { ok: false, error };
+    }
+    if (view.playing || view.steps.length > 0) {
+      const decision = openQuickConfirmDialog(id, info, view);
+      if (decision === 'opened') return { pending: true, id };
+      if (decision !== 'confirmed') return { cancelled: true, id };
+    }
+    return executeQuickPattern(id);
+  }
+
+  function confirmQuickPattern() {
+    const id = pendingQuickPatternId;
+    pendingQuickPatternId = null;
+    closeQuickConfirmDialog();
+    if (!id) return null;
+    return executeQuickPattern(id);
+  }
+
+  function cancelQuickPattern() {
+    pendingQuickPatternId = null;
+    closeQuickConfirmDialog();
+    return null;
+  }
+
+  function restoreQuickPatternUndo() {
+    if (!lastQuickPatternUndo) return null;
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canEditSteps) return null;
+    const restored = cloneSequence(lastQuickPatternUndo.snapshot);
+    const name = lastQuickPatternUndo.name;
+    lastQuickPatternUndo = null;
+    quickResultText = `Restored the ${restored.steps.length} editor step(s) from before quick pattern “${name}”; the device active sequence is unchanged (upload manually if needed).`;
+    quickResultVisible = true;
+    applyStructuralSequence(restored, {}, {});
+    applyQuickResultDom(buildSequenceViewModel(store.getState()));
+    return { sequence: restored };
+  }
+
   function setInputValue(input, value) {
     if (input) input.value = String(value);
   }
@@ -1554,7 +1841,9 @@ export function mountSequenceEditor({
       els.cancel.title =
         view.upload.phase === 'commit'
           ? 'SEQ_COMMIT is atomic and cannot be cancelled once sent.'
-          : '';
+          : view.upload.phase === 'start'
+            ? 'SEQ_COMMIT already succeeded; wait for SEQ_START/status to finish.'
+            : '';
     }
     const showProgress = view.uploading || Boolean(view.uploadMessage);
     setHidden(els.progressWrap, !showProgress);
@@ -1576,6 +1865,30 @@ export function mountSequenceEditor({
     if (els.stop) {
       els.stop.title = view.canStop ? '' : 'No sequence is playing on the device.';
     }
+    for (const [id, button] of quickButtons) {
+      setDisabled(button, !view.canRunQuickPattern);
+      const info = getQuickPatternInfo(id);
+      if (info) {
+        button.setAttribute(
+          'aria-label',
+          `Try looping quick pattern: ${info.name}`,
+        );
+      }
+      button.title = view.canRunQuickPattern
+        ? `Upload and start “${info ? info.name : id}” as a FOREVER loop${
+            view.playing || view.steps.length > 0
+              ? ' (asks to confirm replacing the current sequence)'
+              : ''
+          }.`
+        : view.quickPatternDisabledReason;
+    }
+    setText(
+      els.quickHint,
+      view.canRunQuickPattern
+        ? 'Try loop replaces the editor steps, uploads them as a FOREVER loop and starts it on the device (asks first when steps exist or the device is playing). Restore previous steps is offered after replacing.'
+        : view.quickPatternDisabledReason,
+    );
+    applyQuickResultDom(view);
     updateStepControls(view);
   }
 
@@ -1882,6 +2195,45 @@ export function mountSequenceEditor({
     });
   }
 
+  for (const [id, button] of quickButtons) {
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
+      const outcome = tryQuickPattern(id);
+      if (outcome && typeof outcome.catch === 'function') {
+        outcome.catch((err) => {
+          store.setState({ error: describeError(err) });
+        });
+      }
+    });
+  }
+  if (els.quickRestore) {
+    els.quickRestore.addEventListener('click', () => {
+      if (els.quickRestore.disabled) return;
+      restoreQuickPatternUndo();
+    });
+  }
+  if (els.quickConfirmOk) {
+    els.quickConfirmOk.addEventListener('click', () => {
+      if (els.quickConfirmOk.disabled) return;
+      confirmQuickPattern();
+    });
+  }
+  if (els.quickConfirmCancel) {
+    els.quickConfirmCancel.addEventListener('click', () => {
+      cancelQuickPattern();
+    });
+  }
+  if (els.quickConfirmDialog) {
+    els.quickConfirmDialog.addEventListener('close', () => {
+      els.quickConfirmDialog.hidden = true;
+      pendingQuickPatternId = null;
+    });
+    els.quickConfirmDialog.addEventListener('cancel', () => {
+      pendingQuickPatternId = null;
+      els.quickConfirmDialog.hidden = true;
+    });
+  }
+
   clearSweepResult();
   clearPatternResult();
   render(store.getState());
@@ -1905,6 +2257,12 @@ export function mountSequenceEditor({
     removeInsertedPattern,
     undoPatternEdit,
     getPatternPreview: () => currentPatternPreview,
+    tryQuickPattern,
+    confirmQuickPattern,
+    cancelQuickPattern,
+    restoreQuickPatternUndo,
+    getQuickPatternUndo: () => lastQuickPatternUndo,
+    quickButtons,
     getStepNodes: () => stepNodes,
     dispose() {
       disposed = true;

@@ -21,8 +21,9 @@ as committed.
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/pattern-generator.js` | Pure pattern-template generators (no DOM): two-tone beat (alternating A/B frequencies, Δf beat difference and switch rate), ping/tap and pulse-train/throb (shared on/off gate with explicit Off steps), and swell (amplitude ramp-up/down envelope with optional frequency glide). Clamps frequencies to the 20–250 Hz UI band and device limits, validates every generated step through `protocol.js`, envelopes/cadence are previewed, and insertion/removal is all-or-nothing within the 128-step cap. |
-| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
-| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/quick-patterns.js` | Pure one-click looping quick-pattern presets (Pulse buzz, Two-tone beat, Ping / tap, Pulse train / throb, Swell) built from the existing pattern generators: all FOREVER / loop_count 0, Pulse, 10 % requested amplitude (swell 2→10→2 %), 20–250 Hz and 50 ms ramps, validated through `validateSequence`/the protocol codec before upload. |
+| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states including quick-pattern disconnected/uploading/preset-busy reasons). |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, visible Quick patterns cards with confirmation/restore, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
 | `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
 | `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
 | `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
@@ -222,6 +223,35 @@ columns on medium widths and a single stacked column on mobile.
   No new protocol opcodes or firmware commands are needed. Headless Chromium render checks of the
   two-tone and swell dialogs are saved under `docs/media/68/` (`pattern-templates.png` and
   `pattern-templates-swell.png`); no hardware run is claimed.
+- **Quick patterns (one-click looping presets)** are shown as visible cards at the top of the
+  Sequence editor & playback section (no dialog needed to discover): **Pulse buzz** (65 Hz Pulse,
+  500 ms single step), **Two-tone beat** (60/70 Hz alternating every 100 ms, 20 steps),
+  **Ping / tap** (65 Hz Pulse 80 ms on / 220 ms off, 8 cycles = 16 steps), **Pulse train / throb**
+  (65 Hz Pulse 80 ms on / 40 ms off, 20 cycles = 40 steps) and **Swell** (65 Hz Pulse 2→10→2 %,
+  8 up + 8 down steps of 100 ms, staying inside the 10 % production ceiling). All five are Loop
+  mode FOREVER / loop_count 0, Pulse waveform, 10 % requested amplitude (Swell 2–10 %), 20–250 Hz
+  and 50 ms ramps; they are generated through the existing pure pattern generators, validated
+  through `validateSequence`/the protocol codec and never exceed 128 steps (device limits clamp
+  them if lower). Each card has the pattern name, one-line description and a **Try loop** button
+  with accessible labels/titles and a visible status hint; buttons are disabled with the specific
+  reason while disconnected, waiting for device info/status, uploading, or another preset operation
+  is busy.
+  Clicking **Try loop** when steps already exist or the device is playing opens an accessible
+  confirmation dialog naming the pattern and explaining that the editor steps will be replaced,
+  uploaded and started FOREVER (and that a playing sequence will be stopped first because
+  `SEQ_COMMIT` is rejected in SEQUENCE mode). Cancel/Escape leaves the editor, device state and
+  commands untouched. On confirm the editor is immediately replaced with the validated preset
+  steps, Loop mode FOREVER and loop count 0, and the existing staged upload flow runs
+  (`SEQ_CLEAR` → acknowledged `SEQ_APPEND` batches → atomic `SEQ_COMMIT`); only after the commit
+  ACK resolves does the app send `SEQ_START`, then re-reads `GET_STATUS`. The playing banner and
+  status stay device-derived; cancel, validation failure, pre-commit failure, commit failure,
+  `SEQ_START` failure or a disconnect mid-flow stop the remaining commands, surface the error in
+  plain language (with the protocol code/code-name when present) and never claim the loop is
+  running. After a replacement, a **Restore previous steps** button in the quick-pattern result bar
+  restores the exact prior editor sequence (steps and loop mode/count, even after later manual
+  edits) as a local edit only — the device's active sequence is not changed; retry is available
+  once the device is connected/idle again. Existing Generate sweep/Generate pattern/JSON/preset and
+  global controls continue to work unchanged.
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or
@@ -386,4 +416,15 @@ warnings, protocol codec/JSON round-trips, atomic 128-step/max_steps insertion a
 bounds, and mounted dialog DOM interactions (defaults, template switching, preview summaries and
 lists, custom per-motor insertion, visible >250 Hz clamping, full/near-full overflow prevention,
 cancel/close, remove/undo and stale-undo clearing, invalid input and upload locking).
+`tests/web/quick-patterns.test.mjs` covers all five pure preset configs (step counts/durations/
+frequencies/waveforms/amplitudes/ramps/FOREVER/loop_count 0), protocol-codec encode/decode and
+`validateSequence` validation, device-limit clamping and unknown-id errors; mounted Quick pattern
+card rendering/descriptions/accessible labels and disconnected/uploading/preset-busy disabled
+hints; confirmation dialogs when replacing steps or a playing sequence with cancel/Escape no-ops;
+immediate no-dialog start for an empty idle editor; replace upload→commit→`SEQ_START`→status
+ordering and device-derived banner; Restore/Undo recovering previous steps and loop metadata;
+and `initApp` end-to-end over a fake GATT responder for quick-loop start/Stop, replacing a playing
+sequence (stop → status → upload → commit → start → status), pre-commit/commit/`SEQ_START`
+failures with truthful errors and retry, cancel mid-upload, and disconnect mid-upload leaving no
+commit/start and allowing reconnect+retry.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

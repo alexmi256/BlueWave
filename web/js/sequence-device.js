@@ -216,6 +216,12 @@ export function uploadProgressText(progress) {
       return `Uploading steps with per-command acknowledgement: ${appended}/${steps} step(s) appended (${completed}/${total} commands).`;
     case 'commit':
       return `Committing ${steps} step(s) atomically on the device…`;
+    case 'stop':
+      return 'Stopping the currently playing sequence before replacing it…';
+    case 'start':
+      return 'Upload committed; sending SEQ_START for the quick pattern loop…';
+    case 'committed':
+      return `Upload complete: ${steps} step(s) committed. Reading device status…`;
     case 'done':
       return `Upload complete: ${steps} step(s) committed.`;
     default:
@@ -346,7 +352,27 @@ export function buildSequenceViewModel(state) {
   const canUpload = uploadDisabledReason === '';
 
   const canEditSteps = !uploading;
-  const canCancel = uploading && upload.phase !== 'commit' && !upload.cancelRequested;
+  const canCancel =
+    uploading &&
+    upload.phase !== 'commit' &&
+    upload.phase !== 'start' &&
+    !upload.cancelRequested;
+  const presetBusy = Boolean(
+    safe.presetLibrary && (safe.presetLibrary.busy || safe.presetLibrary.loading),
+  );
+  let quickPatternDisabledReason = '';
+  if (!connected) {
+    quickPatternDisabledReason =
+      'Connect to the device to try a quick pattern loop.';
+  } else if (!info || !status) {
+    quickPatternDisabledReason = 'Waiting for device info and status.';
+  } else if (uploading) {
+    quickPatternDisabledReason = 'Wait for the current upload to finish.';
+  } else if (presetBusy) {
+    quickPatternDisabledReason =
+      'Wait for the current preset operation to finish.';
+  }
+  const canRunQuickPattern = quickPatternDisabledReason === '';
   const canPlay =
     connected &&
     Boolean(status) &&
@@ -404,6 +430,8 @@ export function buildSequenceViewModel(state) {
     canUpload,
     uploadDisabledReason,
     canCancel,
+    canRunQuickPattern,
+    quickPatternDisabledReason,
     uploadProgressPercent,
     uploadProgressText: uploadProgressText(upload),
     uploadMessage: upload.message ?? '',

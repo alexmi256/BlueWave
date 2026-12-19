@@ -466,6 +466,55 @@
           the sequence autonomously — safe to close this page; use FOREVER loop
           mode for continuous beating, throb, ping or swell patterns.
         </p>
+        <section class="quick-patterns-section" aria-labelledby="quick-patterns-heading">
+          <h3 id="quick-patterns-heading">Quick patterns</h3>
+          <p class="hint">
+            One-click looping presets built from the existing pattern generator: all use
+            FOREVER loop mode, Pulse waveform, 10 % requested amplitude and 20–250 Hz
+            frequencies. <strong>Try loop</strong> replaces the editor steps, uploads
+            through the normal chunked/committed flow and starts the loop on the device;
+            it asks first when steps exist or the device is playing. Restore previous
+            steps is offered after replacing.
+          </p>
+          <p id="sequence-quick-pattern-hint" class="hint quick-pattern-hint" role="status" aria-live="polite"></p>
+          <div id="sequence-quick-patterns" class="quick-patterns" role="group" aria-label="One-click looping quick patterns">
+            <article class="quick-pattern-card" data-quick-pattern-card="pulse_buzz">
+              <div>
+                <h4>Pulse buzz</h4>
+                <p class="hint">65 Hz Pulse at 10 % for 500 ms, looping continuously until stopped.</p>
+              </div>
+              <button id="sequence-quick-pattern-pulse-buzz-button" type="button" data-quick-pattern-action="pulse_buzz" aria-label="Try looping quick pattern: Pulse buzz">Try loop</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="two_tone_beat">
+              <div>
+                <h4>Two-tone beat</h4>
+                <p class="hint">60/70 Hz Pulse alternating every 100 ms (20 steps) for a ~10 Hz beat.</p>
+              </div>
+              <button id="sequence-quick-pattern-two-tone-beat-button" type="button" data-quick-pattern-action="two_tone_beat" aria-label="Try looping quick pattern: Two-tone beat">Try loop</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="ping_tap">
+              <div>
+                <h4>Ping / tap</h4>
+                <p class="hint">65 Hz Pulse 80 ms on / 220 ms off for 8 cycles — a distinct tap.</p>
+              </div>
+              <button id="sequence-quick-pattern-ping-tap-button" type="button" data-quick-pattern-action="ping_tap" aria-label="Try looping quick pattern: Ping / tap">Try loop</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="pulse_train_throb">
+              <div>
+                <h4>Pulse train / throb</h4>
+                <p class="hint">65 Hz Pulse 80 ms on / 40 ms off for 20 cycles — a dense throb.</p>
+              </div>
+              <button id="sequence-quick-pattern-pulse-train-throb-button" type="button" data-quick-pattern-action="pulse_train_throb" aria-label="Try looping quick pattern: Pulse train / throb">Try loop</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="swell">
+              <div>
+                <h4>Swell</h4>
+                <p class="hint">65 Hz Pulse swelling 2 %→10 %→2 % over 800 ms up / 800 ms down (16 steps).</p>
+              </div>
+              <button id="sequence-quick-pattern-swell-button" type="button" data-quick-pattern-action="swell" aria-label="Try looping quick pattern: Swell">Try loop</button>
+            </article>
+          </div>
+        </section>
         <div class="actions sequence-transfer-actions" role="group" aria-label="Sequence JSON transfer">
           <button id="sequence-import-button" type="button">Import JSON…</button>
           <input id="sequence-import-file" type="file" accept="application/json,.json" hidden>
@@ -534,6 +583,12 @@
           <div id="sequence-pattern-result-actions" class="actions" role="group" aria-label="Pattern edit actions">
             <button id="sequence-pattern-remove-button" type="button">Remove inserted pattern steps</button>
             <button id="sequence-pattern-undo-button" type="button">Undo</button>
+          </div>
+        </div>
+        <div id="sequence-quick-pattern-result" class="sweep-result quick-pattern-result" hidden>
+          <p id="sequence-quick-pattern-result-text" class="sweep-result-text" role="status" aria-live="polite"></p>
+          <div class="actions" role="group" aria-label="Quick pattern restore actions">
+            <button id="sequence-quick-pattern-restore-button" type="button" hidden>Restore previous steps</button>
           </div>
         </div>
 
@@ -734,6 +789,21 @@
             <div class="actions">
               <button id="sequence-sweep-insert-button" type="button" class="primary">Insert sweep</button>
               <button id="sequence-sweep-cancel-button" type="button">Cancel</button>
+            </div>
+          </div>
+        </dialog>
+        <dialog
+          id="sequence-quick-pattern-confirm-dialog"
+          class="sweep-dialog quick-pattern-dialog"
+          aria-labelledby="sequence-quick-pattern-confirm-title"
+          hidden
+        >
+          <div class="sweep-dialog-body">
+            <h3 id="sequence-quick-pattern-confirm-title">Replace sequence and start quick pattern?</h3>
+            <p id="sequence-quick-pattern-confirm-text"></p>
+            <div class="actions">
+              <button id="sequence-quick-pattern-confirm-button" type="button" class="primary">Replace and start loop</button>
+              <button id="sequence-quick-pattern-confirm-cancel-button" type="button">Cancel</button>
             </div>
           </div>
         </dialog>
