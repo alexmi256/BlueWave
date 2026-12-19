@@ -232,6 +232,11 @@ Used in `SET_MOTOR`, each step of a sequence, `DeviceInfo`/`Status` motor arrays
 All five fields are validated before any state changes; an invalid field rejects the whole
 command/step atomically.
 
+Per-motor run/stop is encoded in `waveform` (`0` = off/silent, retaining the other fields) and
+`frequency_hz=0` is normalised to `waveform=0`; there is no separate redundant per-motor `enabled`
+byte. The global run/stop latch is `SET_RUN` (§7.2.2). Both correspond to the `enabled` and
+run/stop concepts in `docs/02-architecture.md` §3.2 without adding extra wire state.
+
 ### 5.2 Global parameters and defaults
 
 | Parameter | Type | Range | Default | Notes |
@@ -316,6 +321,9 @@ zero. `mode` 4..255 and flag bits4–7 are reserved.
 - **Lease expiry while mode `SEQUENCE`:** sequence playback is exempt and continues; the timer
   still expires (`lease_active=0`, `lease_remaining_ms=0`) but no silence ramp is applied. A later
   live preemption command refreshes the lease normally.
+- **Lease expiry while mode `IDLE` or `STOPPED`:** only clears `lease_active=0` and
+  `lease_remaining_ms=0`; mode and output stay unchanged (already silent). The next valid command
+  restarts the timer and sets `lease_active=1`.
 - **Disconnect in `STOPPED`:** no change; still silent/latched until an explicit command after
   reconnect.
 
@@ -605,8 +613,8 @@ normalised.
 ### 7.4 Preset commands
 
 Presets are named snapshots of the committed **active** sequence (steps + loop metadata) stored in
-NVS with an internal magic/version/length/CRC envelope (serialization owned by F7; not sent on the
-wire). Up to 16 named presets. Names are 1..24 bytes of printable ASCII `0x20..0x7E`,
+NVS with the internal magic/version/length/CRC envelope fixed in §7.4.6 (not sent on the wire).
+Up to 16 named presets. Names are 1..24 bytes of printable ASCII `0x20..0x7E`,
 case-sensitive, no NUL; invalid length/character → `ERR_BAD_ARGUMENT`. `SAVE_PRESET` overwrites an
 existing equal name; otherwise a new name when 16 exist returns `ERR_STORAGE_FULL`. A successful
 mutating preset command (`SAVE/LOAD/DELETE/SET_AUTOPLAY`) clears the latched
@@ -635,7 +643,8 @@ by raw ASCII bytes.
 - Request payload (`2 + name_len` B): `[0x32, name_len, name bytes…]`.
 - Not found → `ERR_PRESET_NOT_FOUND`. On success removes the stored preset; if it was the autoplay
   preset, autoplay is disabled/name cleared automatically. Playback of a currently playing sequence
-  is unaffected. Response data none.
+  is unaffected. An NVS failure leaves the preset and autoplay setting unchanged and returns
+  `ERR_STORAGE_IO`. Response data none.
 
 #### 7.4.4 `LIST_PRESETS` (`0x33`)
 
@@ -665,6 +674,32 @@ by raw ASCII bytes.
   ramps, `mode=SEQUENCE`, `run_latch=1`, no BLE required. Missing/corrupt/wrong-version/invalid →
   all motors remain silent, `mode=IDLE`, `flags.autoplay_enabled` still reflects the stored flag,
   `error_code` reports `ERR_PRESET_NOT_FOUND` or `ERR_PRESET_INVALID`; never partially applied.
+
+#### 7.4.6 Preset NVS blob envelope
+
+Each stored preset blob (name + active sequence snapshot) has this exact layout; F7 implements the
+serialization and NVS adapter, and host tests assert round-trip/CRC/version/capacity:
+
+| Offset | Size | Field | Type | Notes |
+|---|---|---|---|---|
+| 0 | 4 | `magic` | bytes | ASCII `BWP1` = `42 57 50 31` |
+| 4 | 1 | `blob_version` | u8 | `0x01` for v1; any other value → `ERR_PRESET_INVALID` |
+| 5 | 1 | `loop_mode` | u8 | 0 ONCE, 1 REPEAT, 2 FOREVER; other → `ERR_PRESET_INVALID` |
+| 6 | 2 | `loop_count` | u16 LE | REPEAT 1..65535; 0 for ONCE/FOREVER (same rules as `SEQ_COMMIT`) |
+| 8 | 2 | `step_count` | u16 LE | 1..128 |
+| 10 | 24 | `name` | char[24] | 1..24 printable ASCII `0x20..0x7E` followed by NUL padding to 24 bytes; same validation as wire names |
+| 34 | 26·`step_count` | `steps[]` | bytes | Step records §7.3.1, already validated/normalised |
+| 34+26·`step_count` | 2 | `crc16` | u16 LE | CRC-16/CCITT-FALSE over bytes `0 .. 33+26·step_count` (everything before the CRC) |
+
+- Total blob length is `36 + 26·step_count` bytes (60 bytes for 1 step, max 3364 bytes for 128
+  steps). Stored length must match exactly; truncation/extra bytes/CRC mismatch/magic or version
+  mismatch/any invalid field → `ERR_PRESET_INVALID`, never partially applied.
+- Capacity: 16 presets × 3364 bytes ≈ 53.8 KB plus NVS entry overhead; F7 must size/document the
+  NVS partition/namespace for at least this budget. `SAVE_PRESET` overwrite replaces the blob
+  atomically (NVS `set_blob` + commit before replying `OK`); a failed write returns
+  `ERR_STORAGE_IO` and leaves the previous blob/name state intact.
+- Example blob for fixture F9/F10 (`name="demo"`, loop FOREVER, one 1000 ms step, 62 bytes):
+  `42 57 50 31 01 02 00 00 01 00 64 65 6d 6f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e8 03 01 c8 00 14 00 00 32 00 00 00 00 00 00 00 32 00 00 00 00 00 00 00 32 00 d3 6d`
 
 ### 7.5 Notifications (`0x70 STATUS`)
 

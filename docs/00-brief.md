@@ -15,8 +15,8 @@ so a pattern keeps running after the page is closed.
 
 ## Status
 
-**Planning.** The repository contains documents and an issue graph. `docs/protocol.md` is fixed
-by W1; `firmware/` and `web/` have not been written yet and are created by the first issues that
+**Planning.** The repository contains documents and an issue graph. Firmware and web code have not
+been written yet; `firmware/`, `web/` and `docs/protocol.md` are created by the first issues that
 need them. GitHub Actions and GitHub Pages are enabled at the repository level; the first deploy is
 issue D2.
 
