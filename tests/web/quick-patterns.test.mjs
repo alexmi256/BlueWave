@@ -386,6 +386,8 @@ test('quick patterns clamp to device limits, reject unknown ids and disable max 
   assert.equal(reportedMaxAmplitudePct({ ...INFO, max_amplitude_pct: 0 }), null);
   for (const bad of [
     [null, {}],
+    [LIMITS, {}],
+    [sequenceLimitsFromInfo(null), {}],
     [LIMITS, { deviceInfo: null }],
     [LIMITS, { deviceInfo: { ...INFO, max_amplitude_pct: undefined } }],
   ]) {
@@ -1173,7 +1175,11 @@ test('max amplitude one-shot always confirms with current ceiling, runs ONCE and
     );
     assert.match(
       h.elements.get('sequence-quick-pattern-confirm-text').textContent,
-      /Burst at bench ceiling 50% — one-shot/,
+      /Burst at device ceiling 50% — one-shot/,
+    );
+    assert.doesNotMatch(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /bench ceiling 50%/,
     );
     h.elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
     assert.equal(h.store.getState().sequence.loop_mode, LOOP_MODE.ONCE);
@@ -2224,6 +2230,112 @@ test('initApp max-amplitude one-shot SEQ_START failure reports one-shot truthful
     assert.equal(fake.state.active.loop_mode, LOOP_MODE.ONCE);
   } finally {
     await cleanupApp(app);
+  }
+});
+
+test('initApp max-amplitude one-shot reports pre-commit failure, cancel and disconnect as one-shot wording', async () => {
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.failNextAppend = true;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().error &&
+          app.store.getState().error.code === p.ERR_OUT_OF_RANGE &&
+          !app.store.getState().sequenceUpload.active,
+        'max-amplitude append failure surfaced',
+      );
+      const state = app.store.getState();
+      assert.match(
+        state.sequenceUpload.message,
+        /upload failed before commit.*new one-shot is not running/i,
+      );
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.status.mode, MODE.IDLE);
+      assert.equal(elements.get('sequence-playing-banner').hidden, true);
+      assert.equal(
+        elements.get('sequence-quick-pattern-restore-button').hidden,
+        false,
+      );
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.delayNextAppendMs = 40;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () => app.store.getState().sequenceUpload.phase === 'append',
+        'max-amplitude upload append in flight',
+      );
+      elements.get('sequence-upload-cancel').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().sequenceUpload.message.includes('cancelled') &&
+          !app.store.getState().sequenceUpload.active,
+        'max-amplitude upload cancelled',
+      );
+      const state = app.store.getState();
+      assert.match(
+        state.sequenceUpload.message,
+        /upload cancelled before commit.*new one-shot is not running/i,
+      );
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.error, null);
+      assert.equal(state.status.mode, MODE.IDLE);
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+
+  {
+    const { fake, elements, app, opcodes } = await connectQuickApp(BENCH_INFO);
+    try {
+      fake.state.delayNextAppendMs = 60;
+      const startIndex = fake.commands.length;
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.MAX_AMP_TEST))
+        .dispatch('click');
+      elements.get('sequence-quick-pattern-confirm-button').dispatch('click');
+      await waitUntil(
+        () => app.store.getState().sequenceUpload.phase === 'append',
+        'max-amplitude upload append in flight before disconnect',
+      );
+      elements.get('disconnect-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().connection === 'disconnected' &&
+          app.store.getState().error &&
+          app.store.getState().error.kind === 'disconnected' &&
+          !app.store.getState().sequenceUpload.active,
+        'disconnect interrupted max-amplitude upload',
+      );
+      const state = app.store.getState();
+      assert.match(state.sequenceUpload.message, /new one-shot is not running/i);
+      const issued = opcodes().slice(startIndex);
+      assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+      assert.equal(issued.includes(OPCODE.SEQ_START), false);
+      assert.equal(state.status, null);
+      assert.equal(elements.get('sequence-playing-banner').hidden, true);
+    } finally {
+      await cleanupApp(app);
+    }
   }
 });
 

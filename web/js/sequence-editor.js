@@ -1486,10 +1486,12 @@ export function mountSequenceEditor({
       ? ' The currently playing sequence will be stopped before the new upload.'
       : '';
     if (info.oneShot) {
-      const ceiling = Number.isInteger(ceilingPct)
-        ? `${ceilingPct}%`
+      const ceilingText = Number.isInteger(ceilingPct) ? `${ceilingPct}%` : null;
+      const ceiling = ceilingText ?? 'the device ceiling';
+      const burstCeiling = ceilingText
+        ? `${ceilingPct === 100 ? 'bench' : 'device'} ceiling ${ceilingText}`
         : 'the device ceiling';
-      return `Run max amplitude test will replace the editor steps with a single 1 s Pulse 65 Hz step at the device ceiling ${ceiling} and start it ONCE as a one-shot${because}? Burst at bench ceiling ${ceiling} — one-shot; short test only, bench firmware/thermal supervision. It stops automatically when the step ends.${stopNote} Cancel leaves everything untouched.`;
+      return `Run max amplitude test will replace the editor steps with a single 1 s Pulse 65 Hz step at the device ceiling ${ceiling} and start it ONCE as a one-shot${because}? Burst at ${burstCeiling} — one-shot; short test only, bench firmware/thermal supervision. It stops automatically when the step ends.${stopNote} Cancel leaves everything untouched.`;
     }
     return `Try loop will replace the editor steps with “${info.name}”, upload it to the device and start it as a FOREVER loop${because}?${stopNote} Cancel leaves everything untouched.`;
   }

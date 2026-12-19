@@ -286,13 +286,8 @@ export function resolveQuickPatternConfig(id, options = {}) {
     });
   }
   if (id !== QUICK_PATTERN_IDS.MAX_AMP_TEST) return base;
-  let ceiling = resolveCeilingOption(options);
-  if (ceiling === undefined) {
-    const limits = options.limits;
-    const raw = limits && typeof limits === 'object' ? limits.amplitude_ceiling_pct : null;
-    ceiling = Number.isInteger(raw) && raw >= 1 && raw <= 100 ? raw : null;
-  }
-  if (ceiling === null) {
+  const ceiling = resolveCeilingOption(options);
+  if (ceiling === null || ceiling === undefined) {
     throw new QuickPatternError(
       'Max amplitude test is unavailable: device INFO.max_amplitude_pct / ceiling is not available. Connect and read device info before running the one-shot burst.',
       { field: 'amplitude_pct', patternId: id, unavailable: true },
@@ -346,8 +341,7 @@ export function generateQuickPattern(id, limits, options = {}) {
     );
   }
   const resolved = resolvePatternLimits(limits);
-  const configOptions = { ...options, limits };
-  const config = resolveQuickPatternConfig(id, configOptions);
+  const config = resolveQuickPatternConfig(id, options);
   let pattern;
   try {
     pattern = generatePresetPattern(config, limits);

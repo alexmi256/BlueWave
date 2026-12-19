@@ -256,7 +256,9 @@ columns on medium widths and a single stacked column on mobile.
     labelled one-shot, and disabled with a clear hint when INFO/`max_amplitude_pct` is unavailable
     (its Customize… prefill is disabled in that state too). No 100 % looping shortcut exists.
     It always asks for confirmation naming the current ceiling before replacing anything:
-    “Burst at bench ceiling N% — one-shot; short test only, bench firmware/thermal supervision.”
+    “Burst at bench ceiling 100% — one-shot; short test only, bench firmware/thermal
+    supervision.” (For non-100 reported ceilings the warning says “device ceiling N%” so a
+    production ceiling is not mislabelled as a bench ceiling.)
     Cancel/Escape leaves everything untouched. On confirm it uses the same staged upload flow
     (`SEQ_CLEAR` → acknowledged `SEQ_APPEND` → atomic `SEQ_COMMIT`), sends `SEQ_START` only after
     the commit ACK, re-reads `GET_STATUS`, shows the device-derived SEQUENCE banner while playing,
