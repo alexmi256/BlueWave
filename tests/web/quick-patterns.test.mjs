@@ -110,8 +110,8 @@ function makeSequence(stepCount) {
 // Pure preset generation and validation
 // ---------------------------------------------------------------------------
 
-test('quick pattern presets cover seven looping presets plus a separate max-amplitude one-shot', () => {
-  assert.equal(QUICK_PATTERN_INFO.length, 8);
+test('quick pattern presets cover nine looping presets plus a separate max-amplitude one-shot', () => {
+  assert.equal(QUICK_PATTERN_INFO.length, 10);
   assert.deepEqual(
     QUICK_PATTERN_INFO.map((entry) => entry.id),
     [
@@ -120,8 +120,10 @@ test('quick pattern presets cover seven looping presets plus a separate max-ampl
       QUICK_PATTERN_IDS.PING_TAP,
       QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
       QUICK_PATTERN_IDS.SLOW_THROB,
-      QUICK_PATTERN_IDS.HEARTBEAT,
       QUICK_PATTERN_IDS.SWELL,
+      QUICK_PATTERN_IDS.HEARTBEAT,
+      QUICK_PATTERN_IDS.RUMBLE,
+      QUICK_PATTERN_IDS.STUTTER,
       QUICK_PATTERN_IDS.MAX_AMP_TEST,
     ],
   );
@@ -131,10 +133,12 @@ test('quick pattern presets cover seven looping presets plus a separate max-ampl
       'Pulse buzz',
       'Two-tone beat',
       'Ping / tap',
-      'Pulse train / throb',
+      'Chug',
       'Slow throb',
-      'Heartbeat',
       'Swell',
+      'Heartbeat',
+      'Rumble',
+      'Stutter',
       'Max amplitude test',
     ],
   );
@@ -174,7 +178,12 @@ test('quick pattern presets cover seven looping presets plus a separate max-ampl
           assert.equal(m.frequency_hz, 0);
           assert.equal(m.amplitude_pct, 0);
         } else {
-          assert.equal(m.waveform, WAVEFORM.PULSE);
+          const expectedWave =
+            info.id === QUICK_PATTERN_IDS.SLOW_THROB ||
+            info.id === QUICK_PATTERN_IDS.RUMBLE
+              ? WAVEFORM.TRIANGLE
+              : WAVEFORM.PULSE;
+          assert.equal(m.waveform, expectedWave, info.id);
           assert.ok(m.frequency_hz >= 20 && m.frequency_hz <= 250);
           assert.ok(m.amplitude_pct >= 1 && m.amplitude_pct <= 10);
         }
@@ -239,10 +248,10 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   const twoTone = generateQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT, LIMITS);
   assert.equal(twoTone.stepCount, 16);
   assert.equal(twoTone.totalDurationMs, 2400);
-  assert.equal(twoTone.pattern.beatDifferenceHz, 30);
+  assert.equal(twoTone.pattern.beatDifferenceHz, 6);
   assert.deepEqual(
     twoTone.steps.map((step) => step.motors[0].frequency_hz),
-    Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 50 : 80)),
+    Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 48 : 54)),
   );
   for (const step of twoTone.steps) {
     assert.equal(step.duration_ms, 150);
@@ -252,24 +261,24 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
       assert.equal(m.ramp_ms, 50);
     }
   }
-  assert.match(twoTone.description, /50\/80 Hz/);
+  assert.match(twoTone.description, /48\/54 Hz/);
   assert.match(twoTone.description, /150 ms/);
-  assert.match(twoTone.description, /Δ30 Hz/);
+  assert.match(twoTone.description, /Δ6 Hz/);
 
   const ping = generateQuickPattern(QUICK_PATTERN_IDS.PING_TAP, LIMITS);
   assert.equal(ping.stepCount, 16);
-  assert.equal(ping.totalDurationMs, 2400);
+  assert.equal(ping.totalDurationMs, 3200);
   for (let index = 0; index < ping.steps.length; index += 1) {
     const step = ping.steps[index];
     if (index % 2 === 0) {
-      assert.equal(step.duration_ms, 80);
+      assert.equal(step.duration_ms, 25);
       for (const m of step.motors) {
         assert.equal(m.waveform, WAVEFORM.PULSE);
-        assert.equal(m.frequency_hz, 65);
+        assert.equal(m.frequency_hz, 70);
         assert.equal(m.amplitude_pct, 10);
       }
     } else {
-      assert.equal(step.duration_ms, 220);
+      assert.equal(step.duration_ms, 375);
       for (const m of step.motors) {
         assert.equal(m.waveform, WAVEFORM.OFF);
         assert.equal(m.frequency_hz, 0);
@@ -277,42 +286,48 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
       }
     }
   }
+  assert.match(ping.description, /70 Hz Pulse 25 ms on \/ 375 ms off/);
+  assert.match(ping.description, /400 ms period/);
 
-  const throb = generateQuickPattern(QUICK_PATTERN_IDS.PULSE_TRAIN_THROB, LIMITS);
-  assert.equal(throb.stepCount, 40);
-  assert.equal(throb.totalDurationMs, 2400);
-  for (let index = 0; index < throb.steps.length; index += 1) {
-    const step = throb.steps[index];
-    assert.equal(step.duration_ms, index % 2 === 0 ? 80 : 40);
+  const chug = generateQuickPattern(QUICK_PATTERN_IDS.PULSE_TRAIN_THROB, LIMITS);
+  assert.equal(chug.name, 'Chug');
+  assert.equal(chug.stepCount, 16);
+  assert.equal(chug.totalDurationMs, 2000);
+  for (let index = 0; index < chug.steps.length; index += 1) {
+    const step = chug.steps[index];
+    assert.equal(step.duration_ms, 125);
     const on = index % 2 === 0;
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
-      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.frequency_hz, on ? 40 : 0);
       assert.equal(m.amplitude_pct, on ? 10 : 0);
     }
   }
+  assert.match(chug.description, /40 Hz Pulse 125 ms on \/ 125 ms off/);
+  assert.match(chug.description, /50 % duty/);
 
   const slowThrob = generateQuickPattern(QUICK_PATTERN_IDS.SLOW_THROB, LIMITS);
   assert.equal(slowThrob.stepCount, 16);
-  assert.equal(slowThrob.totalDurationMs, 3600);
+  assert.equal(slowThrob.totalDurationMs, 5336);
   for (let index = 0; index < slowThrob.steps.length; index += 1) {
     const step = slowThrob.steps[index];
     const on = index % 2 === 0;
-    assert.equal(step.duration_ms, on ? 200 : 250);
+    assert.equal(step.duration_ms, on ? 233 : 434);
     for (const m of step.motors) {
-      assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
-      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.waveform, on ? WAVEFORM.TRIANGLE : WAVEFORM.OFF);
+      assert.equal(m.frequency_hz, on ? 55 : 0);
       assert.equal(m.amplitude_pct, on ? 10 : 0);
       assert.equal(m.ramp_ms, 50);
     }
   }
-  assert.match(slowThrob.description, /200 ms on \/ 250 ms off/);
+  assert.match(slowThrob.description, /55 Hz Triangle 233 ms on \/ 434 ms off/);
+  assert.match(slowThrob.description, /35 % duty/);
   assert.match(slowThrob.description, /8 cycles/);
 
   const heartbeat = generateQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT, LIMITS);
   assert.equal(heartbeat.stepCount, 24);
-  assert.equal(heartbeat.totalDurationMs, 3300);
-  const heartbeatDurations = [60, 80, 60, 350];
+  assert.equal(heartbeat.totalDurationMs, 4500);
+  const heartbeatDurations = [85, 290, 85, 290];
   for (let index = 0; index < heartbeat.steps.length; index += 1) {
     const step = heartbeat.steps[index];
     const slot = index % 4;
@@ -320,30 +335,33 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     assert.equal(step.duration_ms, heartbeatDurations[slot]);
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
-      assert.equal(m.frequency_hz, on ? 65 : 0);
+      assert.equal(m.frequency_hz, on ? 45 : 0);
       assert.equal(m.amplitude_pct, on ? 10 : 0);
       assert.equal(m.ramp_ms, 50);
       assert.equal(m.phase_deg, 0);
     }
   }
-  assert.match(heartbeat.description, /60 ms on \/ 80 ms off \/ 60 ms on \/ 350 ms off/);
-  assert.match(heartbeat.description, /6 cycles/);
+  assert.match(heartbeat.description, /45 Hz Pulse double tap 85 ms on \/ 290 ms gap/);
+  assert.match(heartbeat.description, /750 ms period/);
 
   const swell = generateQuickPattern(QUICK_PATTERN_IDS.SWELL, LIMITS);
   assert.equal(swell.stepCount, 16);
-  assert.equal(swell.totalDurationMs, 1600);
+  assert.equal(swell.totalDurationMs, 833);
   const amplitudes = swell.steps.map((step) => step.motors[0].amplitude_pct);
-  assert.equal(amplitudes[0], 2);
-  assert.equal(amplitudes[amplitudes.length - 1], 2);
+  assert.equal(amplitudes[0], 1);
+  assert.equal(amplitudes[amplitudes.length - 1], 1);
   assert.equal(Math.max(...amplitudes), 10);
-  assert.equal(Math.min(...amplitudes), 2);
-  assert.ok(amplitudes.every((amp) => amp >= 2 && amp <= 10));
+  assert.equal(Math.min(...amplitudes), 1);
+  assert.ok(amplitudes.every((amp) => amp >= 1 && amp <= 10));
   assert.deepEqual(
     swell.pattern.directions,
     Array.from({ length: 16 }, (_, i) => (i < 8 ? 'up' : 'down')),
   );
+  assert.equal(
+    swell.steps.reduce((sum, step) => sum + step.duration_ms, 0),
+    833,
+  );
   for (const step of swell.steps) {
-    assert.equal(step.duration_ms, 100);
     for (const m of step.motors) {
       assert.equal(m.waveform, WAVEFORM.PULSE);
       assert.equal(m.frequency_hz, 65);
@@ -351,8 +369,210 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     }
   }
 
+  const rumble = generateQuickPattern(QUICK_PATTERN_IDS.RUMBLE, LIMITS);
+  assert.equal(rumble.stepCount, 1);
+  assert.equal(rumble.totalDurationMs, 1000);
+  for (const m of rumble.steps[0].motors) {
+    assert.equal(m.waveform, WAVEFORM.TRIANGLE);
+    assert.equal(m.frequency_hz, 28);
+    assert.equal(m.amplitude_pct, 10);
+    assert.equal(m.ramp_ms, 50);
+  }
+  assert.match(rumble.description, /28 Hz Triangle continuous/);
+
+  const stutter = generateQuickPattern(QUICK_PATTERN_IDS.STUTTER, LIMITS);
+  assert.equal(stutter.stepCount, 20);
+  assert.equal(stutter.totalDurationMs, 1000);
+  for (let index = 0; index < stutter.steps.length; index += 1) {
+    const step = stutter.steps[index];
+    const on = index % 2 === 0;
+    assert.equal(step.duration_ms, on ? 20 : 80);
+    for (const m of step.motors) {
+      assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
+      assert.equal(m.frequency_hz, on ? 90 : 0);
+      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.ramp_ms, 50);
+    }
+  }
+  assert.match(stutter.description, /90 Hz Pulse gated 20 ms on \/ 80 ms off/);
+  assert.match(stutter.description, /20 % duty/);
+  assert.match(stutter.description, /100 ms period/);
+
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.PULSE_BUZZ].off_ms, 0);
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.MAX_AMP_TEST].amplitude_pct, null);
+});
+
+test('quick pattern card descriptions include retuned firmware parameters and saved overrides drive the sequence fallback', () => {
+  const descriptionChecks = {
+    [QUICK_PATTERN_IDS.PULSE_BUZZ]: [/65 Hz/, /SWELL depth 0/, /2000 mHz/],
+    [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: [/48\/54 Hz/, /Δ6 Hz/],
+    [QUICK_PATTERN_IDS.PING_TAP]: [/70 Hz/, /2500 mHz/, /attack 2 \/ sustain 20 \/ decay 3 ms/],
+    [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: [/40 Hz/, /4000 mHz/, /50 % duty/, /edge 4 ms/],
+    [QUICK_PATTERN_IDS.SLOW_THROB]: [/55 Hz Triangle/, /1500 mHz/, /35 % duty/, /edge 8 ms/],
+    [QUICK_PATTERN_IDS.SWELL]: [/65 Hz/, /1200 mHz/, /triangle/, /depth 90 %/],
+    [QUICK_PATTERN_IDS.HEARTBEAT]: [/45 Hz/, /1333 mHz/, /attack 5 \/ sustain 70 \/ decay 10 ms/, /375 ms half-period/],
+    [QUICK_PATTERN_IDS.RUMBLE]: [/28 Hz Triangle/, /SWELL depth 0/, /1000 mHz/],
+    [QUICK_PATTERN_IDS.STUTTER]: [/90 Hz/, /10000 mHz/, /20 % duty/, /edge 2 ms/],
+  };
+  for (const [id, patterns] of Object.entries(descriptionChecks)) {
+    const info = QUICK_PATTERN_INFO.find((entry) => entry.id === id);
+    assert.ok(info, id);
+    for (const pattern of patterns) {
+      assert.match(info.description, pattern, `${id} description`);
+    }
+  }
+
+  // A saved firmware override (as stored in state.quickPatternConfigs) maps
+  // back into a valid sequence fallback on unsupported/older firmware.
+  const pingOverride = {
+    kind: p.PATTERN_KIND.PING,
+    motor_mask: 0x05,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 75,
+    frequency_b_hz: 0,
+    rate_mhz: 2000,
+    envelope_shape: 0,
+    duty_pct: 0,
+    depth_pct: 0,
+    amplitude_pct: 8,
+    attack_ms: 2,
+    sustain_ms: 20,
+    decay_ms: 3,
+    ramp_ms: 30,
+  };
+  const ping = generateQuickPattern(QUICK_PATTERN_IDS.PING_TAP, LIMITS, {
+    deviceInfo: INFO,
+    override: pingOverride,
+  });
+  assert.equal(validateSequence(ping.sequence, LIMITS).valid, true);
+  assert.equal(ping.sequence.loop_mode, LOOP_MODE.FOREVER);
+  assert.equal(ping.sequence.loop_count, 0);
+  assert.equal(ping.stepCount, 16);
+  assert.equal(ping.steps[0].duration_ms, 25);
+  assert.equal(ping.steps[1].duration_ms, 475);
+  assert.equal(ping.steps[0].motors[0].frequency_hz, 75);
+  assert.equal(ping.steps[0].motors[0].amplitude_pct, 8);
+  assert.equal(ping.steps[0].motors[0].ramp_ms, 30);
+  assert.equal(ping.steps[0].motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(ping.steps[0].motors[2].frequency_hz, 75);
+
+  const swellOverride = {
+    ...pingOverride,
+    kind: p.PATTERN_KIND.SWELL,
+    motor_mask: 0x07,
+    frequency_a_hz: 60,
+    rate_mhz: 1200,
+    envelope_shape: 1,
+    depth_pct: 90,
+    amplitude_pct: 10,
+    attack_ms: 0,
+    sustain_ms: 0,
+    decay_ms: 0,
+    ramp_ms: 50,
+  };
+  const swell = generateQuickPattern(QUICK_PATTERN_IDS.SWELL, LIMITS, {
+    deviceInfo: INFO,
+    override: swellOverride,
+  });
+  assert.equal(validateSequence(swell.sequence, LIMITS).valid, true);
+  assert.equal(swell.steps[0].motors[0].frequency_hz, 60);
+  assert.equal(Math.min(...swell.steps.map((step) => step.motors[0].amplitude_pct)), 1);
+  assert.equal(Math.max(...swell.steps.map((step) => step.motors[0].amplitude_pct)), 10);
+});
+
+test('saved overrides map GATE/HEARTBEAT/BEAT to fallback sequences and intersect the fitted mask', () => {
+  const baseOverride = {
+    kind: p.PATTERN_KIND.GATE,
+    motor_mask: 0x06,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 45,
+    frequency_b_hz: 0,
+    rate_mhz: 4000,
+    envelope_shape: 0,
+    duty_pct: 50,
+    depth_pct: 0,
+    amplitude_pct: 10,
+    attack_ms: 4,
+    sustain_ms: 0,
+    decay_ms: 0,
+    ramp_ms: 50,
+  };
+  const gateInfo = { ...INFO, active_mask: 0x06 };
+  const gate = generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+    deviceInfo: gateInfo,
+    override: baseOverride,
+  });
+  assert.equal(validateSequence(gate.sequence, LIMITS).valid, true);
+  assert.equal(gate.steps[0].duration_ms, 125);
+  assert.equal(gate.steps[1].duration_ms, 125);
+  assert.equal(gate.steps[0].motors[0].waveform, WAVEFORM.OFF);
+  assert.equal(gate.steps[0].motors[1].frequency_hz, 45);
+  assert.equal(gate.steps[0].motors[2].frequency_hz, 45);
+
+  // A hardware-profile change re-intersects the saved mask with active_mask.
+  const narrowed = generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+    deviceInfo: { ...INFO, active_mask: 0x04 },
+    override: baseOverride,
+  });
+  assert.equal(narrowed.steps[0].motors[0].waveform, WAVEFORM.OFF);
+  assert.equal(narrowed.steps[0].motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(narrowed.steps[0].motors[2].frequency_hz, 45);
+  assert.throws(
+    () =>
+      generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+        deviceInfo: { ...INFO, active_mask: 0x01 },
+        override: baseOverride,
+      }),
+    (err) => err instanceof QuickPatternError && /no fitted motors/i.test(err.message),
+  );
+
+  const heartbeatOverride = {
+    ...baseOverride,
+    kind: p.PATTERN_KIND.PING,
+    motor_mask: 0x07,
+    flags: p.PATTERN_FLAG.DOUBLE_TAP,
+    frequency_a_hz: 50,
+    rate_mhz: 1333,
+    duty_pct: 0,
+    attack_ms: 5,
+    sustain_ms: 70,
+    decay_ms: 10,
+  };
+  const heartbeat = generateQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT, LIMITS, {
+    deviceInfo: INFO,
+    override: heartbeatOverride,
+  });
+  assert.equal(validateSequence(heartbeat.sequence, LIMITS).valid, true);
+  assert.equal(heartbeat.steps.length, 24);
+  assert.equal(heartbeat.steps[0].duration_ms, 85);
+  assert.equal(heartbeat.steps[1].duration_ms, 290);
+  assert.equal(heartbeat.steps[0].motors[0].frequency_hz, 50);
+
+  const beatOverride = {
+    ...baseOverride,
+    kind: p.PATTERN_KIND.BEAT,
+    motor_mask: 0x07,
+    frequency_a_hz: 44,
+    frequency_b_hz: 52,
+    rate_mhz: 0,
+    duty_pct: 0,
+    attack_ms: 0,
+  };
+  const beat = generateQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT, LIMITS, {
+    deviceInfo: INFO,
+    override: beatOverride,
+  });
+  assert.equal(validateSequence(beat.sequence, LIMITS).valid, true);
+  assert.equal(beat.steps.length, 16);
+  assert.equal(beat.steps[0].duration_ms, 150);
+  assert.equal(beat.steps[0].motors[0].frequency_hz, 44);
+  assert.equal(beat.steps[1].motors[0].frequency_hz, 52);
 });
 
 test('quick patterns clamp to device limits, reject unknown ids and disable max amp without INFO ceiling', () => {
@@ -422,8 +642,8 @@ test('customize prefill round-trips each quick preset through the pure pattern g
     deviceInfo: INFO,
   });
   assert.equal(twoTone.template, PATTERN_KIND.TWO_TONE);
-  assert.equal(twoTone.config.tone_a_hz, 50);
-  assert.equal(twoTone.config.tone_b_hz, 80);
+  assert.equal(twoTone.config.tone_a_hz, 48);
+  assert.equal(twoTone.config.tone_b_hz, 54);
   assert.equal(twoTone.config.switch_ms, 150);
   assert.equal(twoTone.config.steps, 16);
 
@@ -431,9 +651,9 @@ test('customize prefill round-trips each quick preset through the pure pattern g
     deviceInfo: INFO,
   });
   assert.equal(heartbeat.template, PATTERN_KIND.HEARTBEAT);
-  assert.equal(heartbeat.config.on_ms, 60);
-  assert.equal(heartbeat.config.gap_ms, 80);
-  assert.equal(heartbeat.config.rest_ms, 350);
+  assert.equal(heartbeat.config.on_ms, 85);
+  assert.equal(heartbeat.config.gap_ms, 290);
+  assert.equal(heartbeat.config.rest_ms, 290);
   assert.equal(heartbeat.config.cycles, 6);
 
   const bench = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.MAX_AMP_TEST, {
@@ -948,8 +1168,8 @@ test('quick pattern replace uploads and starts, then Restore recovers the previo
     assert.equal(after.loop_count, 0);
     assert.equal(after.steps.length, 16);
     assert.equal(after.steps[0].duration_ms, 150);
-    assert.equal(after.steps[0].motors[0].frequency_hz, 50);
-    assert.equal(after.steps[1].motors[0].frequency_hz, 80);
+    assert.equal(after.steps[0].motors[0].frequency_hz, 48);
+    assert.equal(after.steps[1].motors[0].frequency_hz, 54);
     assert.equal(validateSequence(after, LIMITS).valid, true);
     assert.equal(h.requests.length, 1);
     assert.equal(h.requests[0].id, QUICK_PATTERN_IDS.TWO_TONE_BEAT);
@@ -1210,14 +1430,14 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     const dialog = h.elements.get('sequence-pattern-dialog');
     assert.equal(dialog.hidden, true);
 
-    // Two-tone beat prefill matches the retuned quick preset (50/80 Hz, 150 ms, 16 steps).
+    // Two-tone beat prefill matches the retuned quick preset (48/54 Hz, 150 ms, 16 steps).
     h.editor.quickCustomizeButtons
       .get(QUICK_PATTERN_IDS.TWO_TONE_BEAT)
       .dispatch('click');
     assert.equal(dialog.hidden, false);
     assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.TWO_TONE);
-    assert.equal(h.elements.get('sequence-pattern-tone-a-hz').value, '50');
-    assert.equal(h.elements.get('sequence-pattern-tone-b-hz').value, '80');
+    assert.equal(h.elements.get('sequence-pattern-tone-a-hz').value, '48');
+    assert.equal(h.elements.get('sequence-pattern-tone-b-hz').value, '54');
     assert.equal(h.elements.get('sequence-pattern-switch-ms').value, '150');
     assert.equal(h.elements.get('sequence-pattern-two-tone-steps').value, '16');
     assert.equal(h.elements.get('sequence-pattern-amplitude').value, '10');
@@ -1226,10 +1446,10 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     let preview = h.editor.getPatternPreview();
     assert.equal(preview.kind, PATTERN_KIND.TWO_TONE);
     assert.equal(preview.stepCount, 16);
-    assert.equal(preview.beatDifferenceHz, 30);
+    assert.equal(preview.beatDifferenceHz, 6);
     assert.match(
       h.elements.get('sequence-pattern-summary').textContent,
-      /50\/80 Hz alternating every 150 ms/,
+      /48\/54 Hz alternating every 150 ms/,
     );
     h.elements.get('sequence-pattern-insert-button').dispatch('click');
     assert.deepEqual(
@@ -1248,37 +1468,37 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.HEARTBEAT);
     assert.equal(h.elements.get('sequence-pattern-fields-heartbeat').hidden, false);
     assert.equal(h.elements.get('sequence-pattern-fields-two-tone').hidden, true);
-    assert.equal(h.elements.get('sequence-pattern-heartbeat-frequency-hz').value, '65');
-    assert.equal(h.elements.get('sequence-pattern-heartbeat-on-ms').value, '60');
-    assert.equal(h.elements.get('sequence-pattern-heartbeat-gap-ms').value, '80');
-    assert.equal(h.elements.get('sequence-pattern-heartbeat-rest-ms').value, '350');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-frequency-hz').value, '45');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-on-ms').value, '85');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-gap-ms').value, '290');
+    assert.equal(h.elements.get('sequence-pattern-heartbeat-rest-ms').value, '290');
     assert.equal(h.elements.get('sequence-pattern-heartbeat-cycles').value, '6');
     preview = h.editor.getPatternPreview();
     assert.equal(preview.kind, PATTERN_KIND.HEARTBEAT);
     assert.equal(preview.stepCount, 24);
-    assert.equal(preview.totalDurationMs, 3300);
+    assert.equal(preview.totalDurationMs, 4500);
     assert.match(
       h.elements.get('sequence-pattern-summary').textContent,
       /Heartbeat: 6 double-tap cycle\(s\)/,
     );
     const previewList = h.elements.get('sequence-pattern-preview-list');
     assert.equal(previewList.children.length, 24);
-    assert.equal(previewList.children[0].textContent, 'Step 1 (on) — 65 Hz — 60 ms');
-    assert.equal(previewList.children[1].textContent, 'Step 2 (off) — off — 80 ms');
-    assert.equal(previewList.children[2].textContent, 'Step 3 (on) — 65 Hz — 60 ms');
-    assert.equal(previewList.children[3].textContent, 'Step 4 (off) — off — 350 ms');
+    assert.equal(previewList.children[0].textContent, 'Step 1 (on) — 45 Hz — 85 ms');
+    assert.equal(previewList.children[1].textContent, 'Step 2 (off) — off — 290 ms');
+    assert.equal(previewList.children[2].textContent, 'Step 3 (on) — 45 Hz — 85 ms');
+    assert.equal(previewList.children[3].textContent, 'Step 4 (off) — off — 290 ms');
 
-    // Swell prefill keeps the 2→10 % quick envelope inside the pattern dialog.
+    // Swell prefill keeps the 1→10 % deep quick envelope inside the pattern dialog.
     h.editor.quickCustomizeButtons.get(QUICK_PATTERN_IDS.SWELL).dispatch('click');
     assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.SWELL);
-    assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '2');
+    assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '1');
     assert.equal(h.elements.get('sequence-pattern-swell-amp-max').value, '10');
-    assert.equal(h.elements.get('sequence-pattern-swell-up-ms').value, '800');
-    assert.equal(h.elements.get('sequence-pattern-swell-down-ms').value, '800');
+    assert.equal(h.elements.get('sequence-pattern-swell-up-ms').value, '416');
+    assert.equal(h.elements.get('sequence-pattern-swell-down-ms').value, '417');
     preview = h.editor.getPatternPreview();
-    assert.equal(preview.amplitudeMinPct, 2);
+    assert.equal(preview.amplitudeMinPct, 1);
     assert.equal(preview.amplitudeMaxPct, 10);
-    assert.match(h.elements.get('sequence-pattern-summary').textContent, /amplitude 2→10→2%/);
+    assert.match(h.elements.get('sequence-pattern-summary').textContent, /amplitude 1→10→1%/);
 
     // Max amplitude prefill uses the reported 100 % ceiling, not a hardcoded value.
     h.editor.quickCustomizeButtons
@@ -2000,7 +2220,7 @@ test('initApp confirms replacing a playing sequence, cancel is a no-op, confirm 
     assert.equal(fake.state.active.loop_count, 0);
     assert.deepEqual(
       fake.state.active.steps.map((step) => step.motors[0].frequency_hz),
-      Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 50 : 80)),
+      Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 48 : 54)),
     );
     assert.equal(app.store.getState().error, null);
     assert.match(

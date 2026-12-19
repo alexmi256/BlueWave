@@ -478,52 +478,67 @@
             chunked/committed sequence upload and starts a FOREVER loop.
             <strong>Customize…</strong> edits the firmware PatternParams on supported
             firmware (or opens Generate pattern prefilled with the preset on the older
-            fallback). Max amplitude test remains a separate ONCE one-shot sequence.
+            fallback). In the firmware editor, <strong>Apply &amp; run</strong> saves the
+            edited parameters to the card and starts one SET_PATTERN immediately, while
+            <strong>Save</strong> only stores the card configuration locally.
+            Max amplitude test remains a separate ONCE one-shot sequence.
           </p>
           <p id="sequence-quick-pattern-hint" class="hint quick-pattern-hint" role="status" aria-live="polite"></p>
           <p id="sequence-firmware-pattern-status" class="hint firmware-pattern-status" role="status" aria-live="polite"></p>
           <div id="sequence-quick-patterns" class="quick-patterns" role="group" aria-label="One-click looping quick patterns">
             <article class="quick-pattern-card" data-quick-pattern-card="pulse_buzz" data-quick-pattern-kind="loop">
               <h4>Pulse buzz</h4>
-              <p id="sequence-quick-pattern-pulse-buzz-description" class="hint" data-quick-pattern-description="pulse_buzz">65 Hz Pulse at 10 % for 500 ms, looping continuously until stopped.</p>
+              <p id="sequence-quick-pattern-pulse-buzz-description" class="hint" data-quick-pattern-description="pulse_buzz">65 Hz Pulse continuous carrier (SWELL depth 0 %, 2000 mHz) for 500 ms at 10 %, looping continuously until stopped.</p>
               <button id="sequence-quick-pattern-pulse-buzz-button" type="button" data-quick-pattern-action="pulse_buzz" aria-label="Try looping quick pattern: Pulse buzz">Try loop</button>
               <button id="sequence-quick-pattern-pulse-buzz-customize-button" type="button" data-quick-pattern-customize="pulse_buzz" aria-label="Customize quick pattern: Pulse buzz">Customize…</button>
             </article>
             <article class="quick-pattern-card" data-quick-pattern-card="two_tone_beat" data-quick-pattern-kind="loop">
               <h4>Two-tone beat</h4>
-              <p id="sequence-quick-pattern-two-tone-beat-description" class="hint" data-quick-pattern-description="two_tone_beat">50/80 Hz Pulse alternating every 150 ms (16 steps, Δ30 Hz) at 10 %, looping until stopped.</p>
+              <p id="sequence-quick-pattern-two-tone-beat-description" class="hint" data-quick-pattern-description="two_tone_beat">48/54 Hz Pulse alternating every 150 ms (16 steps, Δ6 Hz; firmware simultaneous true beat) at 10 %, looping until stopped.</p>
               <button id="sequence-quick-pattern-two-tone-beat-button" type="button" data-quick-pattern-action="two_tone_beat" aria-label="Try looping quick pattern: Two-tone beat">Try loop</button>
               <button id="sequence-quick-pattern-two-tone-beat-customize-button" type="button" data-quick-pattern-customize="two_tone_beat" aria-label="Customize quick pattern: Two-tone beat">Customize…</button>
             </article>
             <article class="quick-pattern-card" data-quick-pattern-card="ping_tap" data-quick-pattern-kind="loop">
               <h4>Ping / tap</h4>
-              <p id="sequence-quick-pattern-ping-tap-description" class="hint" data-quick-pattern-description="ping_tap">65 Hz Pulse 80 ms on / 220 ms off for 8 cycles (16 steps) at 10 % — a distinct tap.</p>
+              <p id="sequence-quick-pattern-ping-tap-description" class="hint" data-quick-pattern-description="ping_tap">70 Hz Pulse 25 ms on / 375 ms off (400 ms period) for 8 cycles (16 steps) at 10 % — a crisp tick (firmware PING 2500 mHz, attack 2 / sustain 20 / decay 3 ms).</p>
               <button id="sequence-quick-pattern-ping-tap-button" type="button" data-quick-pattern-action="ping_tap" aria-label="Try looping quick pattern: Ping / tap">Try loop</button>
               <button id="sequence-quick-pattern-ping-tap-customize-button" type="button" data-quick-pattern-customize="ping_tap" aria-label="Customize quick pattern: Ping / tap">Customize…</button>
             </article>
             <article class="quick-pattern-card" data-quick-pattern-card="pulse_train_throb" data-quick-pattern-kind="loop">
-              <h4>Pulse train / throb</h4>
-              <p id="sequence-quick-pattern-pulse-train-throb-description" class="hint" data-quick-pattern-description="pulse_train_throb">65 Hz Pulse 80 ms on / 40 ms off for 20 cycles (40 steps) at 10 % — a dense throb.</p>
-              <button id="sequence-quick-pattern-pulse-train-throb-button" type="button" data-quick-pattern-action="pulse_train_throb" aria-label="Try looping quick pattern: Pulse train / throb">Try loop</button>
-              <button id="sequence-quick-pattern-pulse-train-throb-customize-button" type="button" data-quick-pattern-customize="pulse_train_throb" aria-label="Customize quick pattern: Pulse train / throb">Customize…</button>
+              <h4>Chug</h4>
+              <p id="sequence-quick-pattern-pulse-train-throb-description" class="hint" data-quick-pattern-description="pulse_train_throb">40 Hz Pulse 125 ms on / 125 ms off (50 % duty, 250 ms period) for 8 cycles (16 steps) at 10 % — a deep slow chug (firmware GATE 4000 mHz, edge 4 ms).</p>
+              <button id="sequence-quick-pattern-pulse-train-throb-button" type="button" data-quick-pattern-action="pulse_train_throb" aria-label="Try looping quick pattern: Chug">Try loop</button>
+              <button id="sequence-quick-pattern-pulse-train-throb-customize-button" type="button" data-quick-pattern-customize="pulse_train_throb" aria-label="Customize quick pattern: Chug">Customize…</button>
             </article>
             <article class="quick-pattern-card" data-quick-pattern-card="slow_throb" data-quick-pattern-kind="loop">
               <h4>Slow throb</h4>
-              <p id="sequence-quick-pattern-slow-throb-description" class="hint" data-quick-pattern-description="slow_throb">65 Hz Pulse 200 ms on / 250 ms off for 8 cycles (16 steps) at 10 % — a slower, fuller gate.</p>
+              <p id="sequence-quick-pattern-slow-throb-description" class="hint" data-quick-pattern-description="slow_throb">55 Hz Triangle 233 ms on / 434 ms off (35 % duty, 667 ms period) for 8 cycles (16 steps) at 10 % — a softer lower throb (firmware GATE 1500 mHz, edge 8 ms).</p>
               <button id="sequence-quick-pattern-slow-throb-button" type="button" data-quick-pattern-action="slow_throb" aria-label="Try looping quick pattern: Slow throb">Try loop</button>
               <button id="sequence-quick-pattern-slow-throb-customize-button" type="button" data-quick-pattern-customize="slow_throb" aria-label="Customize quick pattern: Slow throb">Customize…</button>
             </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="swell" data-quick-pattern-kind="loop">
+              <h4>Swell</h4>
+              <p id="sequence-quick-pattern-swell-description" class="hint" data-quick-pattern-description="swell">65 Hz Pulse swelling 1 %→10 %→1 % over 416 ms up / 417 ms down (16 steps) — deeper breathing surge (firmware SWELL 1200 mHz, triangle, depth 90 %).</p>
+              <button id="sequence-quick-pattern-swell-button" type="button" data-quick-pattern-action="swell" aria-label="Try looping quick pattern: Swell">Try loop</button>
+              <button id="sequence-quick-pattern-swell-customize-button" type="button" data-quick-pattern-customize="swell" aria-label="Customize quick pattern: Swell">Customize…</button>
+            </article>
             <article class="quick-pattern-card" data-quick-pattern-card="heartbeat" data-quick-pattern-kind="loop">
               <h4>Heartbeat</h4>
-              <p id="sequence-quick-pattern-heartbeat-description" class="hint" data-quick-pattern-description="heartbeat">65 Hz Pulse double tap 60 ms on / 80 ms off / 60 ms on / 350 ms off for 6 cycles (24 steps) at 10 %.</p>
+              <p id="sequence-quick-pattern-heartbeat-description" class="hint" data-quick-pattern-description="heartbeat">45 Hz Pulse double tap 85 ms on / 290 ms gap / 85 ms on / 290 ms rest (750 ms period) for 6 cycles (24 steps) at 10 % — low-frequency lub-dub (firmware PING 1333 mHz, attack 5 / sustain 70 / decay 10 ms, 375 ms half-period).</p>
               <button id="sequence-quick-pattern-heartbeat-button" type="button" data-quick-pattern-action="heartbeat" aria-label="Try looping quick pattern: Heartbeat">Try loop</button>
               <button id="sequence-quick-pattern-heartbeat-customize-button" type="button" data-quick-pattern-customize="heartbeat" aria-label="Customize quick pattern: Heartbeat">Customize…</button>
             </article>
-            <article class="quick-pattern-card" data-quick-pattern-card="swell" data-quick-pattern-kind="loop">
-              <h4>Swell</h4>
-              <p id="sequence-quick-pattern-swell-description" class="hint" data-quick-pattern-description="swell">65 Hz Pulse swelling 2 %→10 %→2 % over 800 ms up / 800 ms down (16 steps).</p>
-              <button id="sequence-quick-pattern-swell-button" type="button" data-quick-pattern-action="swell" aria-label="Try looping quick pattern: Swell">Try loop</button>
-              <button id="sequence-quick-pattern-swell-customize-button" type="button" data-quick-pattern-customize="swell" aria-label="Customize quick pattern: Swell">Customize…</button>
+            <article class="quick-pattern-card" data-quick-pattern-card="rumble" data-quick-pattern-kind="loop">
+              <h4>Rumble</h4>
+              <p id="sequence-quick-pattern-rumble-description" class="hint" data-quick-pattern-description="rumble">28 Hz Triangle continuous low-frequency carrier (SWELL depth 0, 1000 mHz, 1000 ms fallback step) at 10 %, looping until stopped — tactile rumble.</p>
+              <button id="sequence-quick-pattern-rumble-button" type="button" data-quick-pattern-action="rumble" aria-label="Try looping quick pattern: Rumble">Try loop</button>
+              <button id="sequence-quick-pattern-rumble-customize-button" type="button" data-quick-pattern-customize="rumble" aria-label="Customize quick pattern: Rumble">Customize…</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="stutter" data-quick-pattern-kind="loop">
+              <h4>Stutter</h4>
+              <p id="sequence-quick-pattern-stutter-description" class="hint" data-quick-pattern-description="stutter">90 Hz Pulse gated 20 ms on / 80 ms off (20 % duty, 100 ms period) for 10 cycles (20 steps) at 10 % — rapid stutter bursts (firmware GATE 10000 mHz, edge 2 ms).</p>
+              <button id="sequence-quick-pattern-stutter-button" type="button" data-quick-pattern-action="stutter" aria-label="Try looping quick pattern: Stutter">Try loop</button>
+              <button id="sequence-quick-pattern-stutter-customize-button" type="button" data-quick-pattern-customize="stutter" aria-label="Customize quick pattern: Stutter">Customize…</button>
             </article>
           </div>
           <section class="one-shot-quick-pattern" aria-labelledby="quick-pattern-one-shot-heading">
@@ -850,9 +865,13 @@
               <button id="sequence-firmware-pattern-close-button" type="button" aria-label="Close firmware pattern dialog">Close</button>
             </header>
             <p class="hint">
-              Edits the firmware <code>PatternParams</code> for this quick pattern card. Apply stores the
-              edited parameters locally; <strong>Try loop</strong> then sends one <code>SET_PATTERN</code>
-              command. Values are validated against the protocol ranges and the reported hardware mask.
+              Edits the firmware <code>PatternParams</code> for this quick pattern card.
+              <strong>Apply &amp; run</strong> validates and saves the edited parameters to the card,
+              then immediately sends one <code>SET_PATTERN</code> (asking first if a sequence is
+              playing). <strong>Save</strong> validates and stores the card configuration locally
+              without sending any command; <strong>Try loop</strong> then sends the saved values.
+              Cancel/Escape discards edits. Values are validated against the protocol ranges and the
+              reported hardware mask.
             </p>
             <fieldset class="sweep-fieldset">
               <legend>Motors to drive (fitted mask)</legend>
@@ -953,7 +972,8 @@
             <p id="sequence-firmware-pattern-summary" class="sweep-preview-summary" role="status" aria-live="polite"></p>
             <p id="sequence-firmware-pattern-message" class="sweep-message" role="alert"></p>
             <div class="actions">
-              <button id="sequence-firmware-pattern-apply-button" type="button" class="primary">Apply</button>
+              <button id="sequence-firmware-pattern-apply-button" type="button" class="primary">Apply &amp; run</button>
+              <button id="sequence-firmware-pattern-save-button" type="button">Save</button>
               <button id="sequence-firmware-pattern-cancel-button" type="button">Cancel</button>
             </div>
           </div>

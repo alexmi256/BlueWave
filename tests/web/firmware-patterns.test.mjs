@@ -118,7 +118,7 @@ async function waitUntil(predicate, message = 'condition', timeoutMs = 3500) {
 // Pure mapping/defaults
 // ---------------------------------------------------------------------------
 
-test('all seven looping quick presets map to valid normalized firmware PatternParams', () => {
+test('all nine looping quick presets map to valid normalized firmware PatternParams', () => {
   assert.deepEqual(
     [...FIRMWARE_QUICK_PATTERN_IDS],
     [
@@ -127,15 +127,21 @@ test('all seven looping quick presets map to valid normalized firmware PatternPa
       QUICK_PATTERN_IDS.PING_TAP,
       QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
       QUICK_PATTERN_IDS.SLOW_THROB,
-      QUICK_PATTERN_IDS.HEARTBEAT,
       QUICK_PATTERN_IDS.SWELL,
+      QUICK_PATTERN_IDS.HEARTBEAT,
+      QUICK_PATTERN_IDS.RUMBLE,
+      QUICK_PATTERN_IDS.STUTTER,
     ],
   );
   assert.equal(isFirmwareQuickPatternId(QUICK_PATTERN_IDS.MAX_AMP_TEST), false);
   for (const id of FIRMWARE_QUICK_PATTERN_IDS) {
     const params = resolveQuickPatternFirmwareParams(id, { deviceInfo: INFO });
     assert.equal(params.motor_mask, 0x07);
-    assert.equal(params.waveform, WAVEFORM.PULSE);
+    const expectedWave =
+      id === QUICK_PATTERN_IDS.SLOW_THROB || id === QUICK_PATTERN_IDS.RUMBLE
+        ? WAVEFORM.TRIANGLE
+        : WAVEFORM.PULSE;
+    assert.equal(params.waveform, expectedWave, id);
     assert.equal(params.amplitude_pct, 10);
     assert.equal(params.ramp_ms, 50);
     assert.equal(params.phase_deg, 0);
@@ -165,61 +171,88 @@ test('all seven looping quick presets map to valid normalized firmware PatternPa
   assert.equal(buzz.frequency_a_hz, 65);
   assert.equal(buzz.rate_mhz, 2000);
   assert.equal(buzz.envelope_shape, PATTERN_ENV_SHAPE.SINE);
+  assert.equal(buzz.waveform, WAVEFORM.PULSE);
 
   const beat = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.TWO_TONE_BEAT, {
     deviceInfo: INFO,
   });
   assert.equal(beat.kind, PATTERN_KIND.BEAT);
-  assert.equal(beat.frequency_a_hz, 50);
-  assert.equal(beat.frequency_b_hz, 80);
+  assert.equal(beat.frequency_a_hz, 48);
+  assert.equal(beat.frequency_b_hz, 54);
   assert.equal(beat.rate_mhz, 0);
-  assert.match(describeFirmwarePatternParams(beat), /simultaneous true beat Δ30 Hz/);
+  assert.match(describeFirmwarePatternParams(beat), /simultaneous true beat Δ6 Hz/);
 
   const ping = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.PING_TAP, {
     deviceInfo: INFO,
   });
   assert.equal(ping.kind, PATTERN_KIND.PING);
   assert.equal(ping.flags, 0);
-  assert.equal(ping.rate_mhz, 3333);
-  assert.equal(ping.attack_ms, 5);
-  assert.equal(ping.sustain_ms, 70);
-  assert.equal(ping.decay_ms, 5);
+  assert.equal(ping.frequency_a_hz, 70);
+  assert.equal(ping.rate_mhz, 2500);
+  assert.equal(ping.attack_ms, 2);
+  assert.equal(ping.sustain_ms, 20);
+  assert.equal(ping.decay_ms, 3);
 
-  const throb = resolveQuickPatternFirmwareParams(
+  const chug = resolveQuickPatternFirmwareParams(
     QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
     { deviceInfo: INFO },
   );
-  assert.equal(throb.kind, PATTERN_KIND.GATE);
-  assert.equal(throb.rate_mhz, 8333);
-  assert.equal(throb.duty_pct, 67);
-  assert.equal(throb.attack_ms, 5);
+  assert.equal(chug.kind, PATTERN_KIND.GATE);
+  assert.equal(chug.frequency_a_hz, 40);
+  assert.equal(chug.rate_mhz, 4000);
+  assert.equal(chug.duty_pct, 50);
+  assert.equal(chug.attack_ms, 4);
+  assert.equal(chug.waveform, WAVEFORM.PULSE);
 
   const slow = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.SLOW_THROB, {
     deviceInfo: INFO,
   });
   assert.equal(slow.kind, PATTERN_KIND.GATE);
-  assert.equal(slow.rate_mhz, 2222);
-  assert.equal(slow.duty_pct, 44);
-  assert.equal(slow.attack_ms, 5);
+  assert.equal(slow.frequency_a_hz, 55);
+  assert.equal(slow.waveform, WAVEFORM.TRIANGLE);
+  assert.equal(slow.rate_mhz, 1500);
+  assert.equal(slow.duty_pct, 35);
+  assert.equal(slow.attack_ms, 8);
+
+  const swell = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.SWELL, {
+    deviceInfo: INFO,
+  });
+  assert.equal(swell.kind, PATTERN_KIND.SWELL);
+  assert.equal(swell.frequency_a_hz, 65);
+  assert.equal(swell.rate_mhz, 1200);
+  assert.equal(swell.envelope_shape, PATTERN_ENV_SHAPE.TRIANGLE);
+  assert.equal(swell.depth_pct, 90);
+  assert.equal(swell.amplitude_pct, 10);
 
   const heartbeat = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.HEARTBEAT, {
     deviceInfo: INFO,
   });
   assert.equal(heartbeat.kind, PATTERN_KIND.PING);
   assert.equal(heartbeat.flags, PATTERN_FLAG.DOUBLE_TAP);
-  assert.equal(heartbeat.rate_mhz, 1818);
+  assert.equal(heartbeat.frequency_a_hz, 45);
+  assert.equal(heartbeat.rate_mhz, 1333);
   assert.equal(heartbeat.attack_ms, 5);
-  assert.equal(heartbeat.sustain_ms, 50);
-  assert.equal(heartbeat.decay_ms, 5);
+  assert.equal(heartbeat.sustain_ms, 70);
+  assert.equal(heartbeat.decay_ms, 10);
 
-  const swell = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.SWELL, {
+  const rumble = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.RUMBLE, {
     deviceInfo: INFO,
   });
-  assert.equal(swell.kind, PATTERN_KIND.SWELL);
-  assert.equal(swell.rate_mhz, 625);
-  assert.equal(swell.envelope_shape, PATTERN_ENV_SHAPE.TRIANGLE);
-  assert.equal(swell.depth_pct, 80);
-  assert.equal(swell.amplitude_pct, 10);
+  assert.equal(rumble.kind, PATTERN_KIND.SWELL);
+  assert.equal(rumble.frequency_a_hz, 28);
+  assert.equal(rumble.waveform, WAVEFORM.TRIANGLE);
+  assert.equal(rumble.rate_mhz, 1000);
+  assert.equal(rumble.depth_pct, 0);
+  assert.equal(rumble.envelope_shape, PATTERN_ENV_SHAPE.SINE);
+
+  const stutter = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.STUTTER, {
+    deviceInfo: INFO,
+  });
+  assert.equal(stutter.kind, PATTERN_KIND.GATE);
+  assert.equal(stutter.frequency_a_hz, 90);
+  assert.equal(stutter.rate_mhz, 10000);
+  assert.equal(stutter.duty_pct, 20);
+  assert.equal(stutter.attack_ms, 2);
 });
 
 test('firmware mapping uses reported active_mask, rejects invalid/one-shot cases and enforces UI limits', () => {
@@ -244,7 +277,7 @@ test('firmware mapping uses reported active_mask, rejects invalid/one-shot cases
   assert.throws(
     () =>
       resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.TWO_TONE_BEAT, {
-        deviceInfo: { ...INFO, max_frequency_hz: 60 },
+        deviceInfo: { ...INFO, max_frequency_hz: 40 },
       }),
     /invalid/i,
   );
@@ -456,7 +489,8 @@ function createQuickAppDocument(navigatorObj, { firmwareDialog = true } = {}) {
     add('sequence-firmware-pattern-title', 'h3');
     add('sequence-firmware-pattern-close-button', 'button');
     add('sequence-firmware-pattern-cancel-button', 'button');
-    add('sequence-firmware-pattern-apply-button', 'button');
+    add('sequence-firmware-pattern-apply-button', 'button').textContent = 'Apply & run';
+    add('sequence-firmware-pattern-save-button', 'button').textContent = 'Save';
     add('sequence-firmware-pattern-message', 'p');
     add('sequence-firmware-pattern-summary', 'p');
     add('sequence-firmware-pattern-motor-1', 'input', { type: 'checkbox', checked: '' });
@@ -879,7 +913,7 @@ function opcodesSince(fake, startIndex) {
 // Editor DOM: firmware customize dialog, confirmation, stop callback
 // ---------------------------------------------------------------------------
 
-function makeEditorHarness(initial = {}) {
+function makeEditorHarness(initial = {}, options = {}) {
   const fake = makeFakePatternGatt();
   const { doc, elements } = createQuickAppDocument(fake.navigatorObj);
   const store = createStore({
@@ -905,7 +939,10 @@ function makeEditorHarness(initial = {}) {
     store,
     onQuickPattern: (request) => {
       requests.push(request);
-      return { ok: true, message: `confirmed ${request.name}` };
+      if (typeof options.onQuickPattern === 'function') {
+        return options.onQuickPattern(request, store);
+      }
+      return options.quickResult ?? { ok: true, message: `confirmed ${request.name}` };
     },
     onStopPattern: () => {
       stopRequests.push(true);
@@ -949,7 +986,7 @@ test('supported Try loop sends one firmware request with normalized params and l
     assert.match(
       h.elements.get(quickPatternDescriptionId(QUICK_PATTERN_IDS.TWO_TONE_BEAT))
         .textContent,
-      /true beat Δ30 Hz/,
+      /true beat Δ6 Hz/,
     );
     assert.match(
       h.elements.get('sequence-quick-pattern-result-text').textContent,
@@ -1043,18 +1080,18 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
       .dispatch('click');
     const dialog = h.elements.get('sequence-firmware-pattern-dialog');
     assert.equal(dialog.hidden, false);
-    assert.equal(h.elements.get('sequence-firmware-pattern-frequency-a').value, '65');
-    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '1818');
+    assert.equal(h.elements.get('sequence-firmware-pattern-frequency-a').value, '45');
+    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '1333');
     assert.equal(h.elements.get('sequence-firmware-pattern-attack').value, '5');
-    assert.equal(h.elements.get('sequence-firmware-pattern-sustain').value, '50');
-    assert.equal(h.elements.get('sequence-firmware-pattern-decay').value, '5');
+    assert.equal(h.elements.get('sequence-firmware-pattern-sustain').value, '70');
+    assert.equal(h.elements.get('sequence-firmware-pattern-decay').value, '10');
     assert.equal(h.elements.get('sequence-firmware-pattern-double-tap').checked, true);
     assert.equal(h.elements.get('sequence-firmware-pattern-field-sustain').hidden, false);
     assert.equal(h.elements.get('sequence-firmware-pattern-field-duty').hidden, true);
 
     // Invalid period/double-tap constraint disables Apply and shows a plain message.
     const rate = h.elements.get('sequence-firmware-pattern-rate');
-    rate.value = '20000'; // 50 ms period; double tap trigger is 25 ms, burst is 60 ms
+    rate.value = '20000'; // 50 ms period; double tap trigger is 25 ms, burst is 85 ms
     rate.dispatch('change');
     assert.equal(h.elements.get('sequence-firmware-pattern-apply-button').disabled, true);
     assert.match(
@@ -1064,16 +1101,16 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     assert.equal(h.editor.applyFirmwarePatternDialog(), null);
     assert.equal(h.store.getState().quickPatternConfigs.heartbeat, undefined);
 
-    // Valid edit applies and Try loop sends the edited params.
-    rate.value = '5000'; // 200 ms period
+    // Valid edit saves and Try loop sends the edited params.
+    rate.value = '5000'; // 200 ms period; half-period 100 ms fits the 85 ms burst
     rate.dispatch('change');
     assert.equal(h.editor.getFirmwarePatternPreview().valid, true);
-    const applied = h.editor.applyFirmwarePatternDialog();
-    assert.equal(applied.rate_mhz, 5000);
+    const saved = h.editor.saveFirmwarePatternDialog();
+    assert.equal(saved.rate_mhz, 5000);
     assert.equal(dialog.hidden, true);
     assert.deepEqual(
       h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.HEARTBEAT],
-      applied,
+      saved,
     );
     assert.match(
       h.elements.get(quickPatternDescriptionId(QUICK_PATTERN_IDS.HEARTBEAT))
@@ -1090,14 +1127,14 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
       .dispatch('click');
     assert.equal(h.elements.get('sequence-firmware-pattern-field-frequency-b').hidden, false);
     assert.equal(h.elements.get('sequence-firmware-pattern-field-rate').hidden, true);
-    assert.equal(h.elements.get('sequence-firmware-pattern-frequency-b').value, '80');
+    assert.equal(h.elements.get('sequence-firmware-pattern-frequency-b').value, '54');
     assert.match(
       h.elements.get('sequence-firmware-pattern-summary').textContent,
-      /Δ30 Hz/,
+      /Δ6 Hz/,
     );
     // Equal A/B frequencies are invalid.
     const freqA = h.elements.get('sequence-firmware-pattern-frequency-a');
-    freqA.value = '80';
+    freqA.value = '54';
     freqA.dispatch('change');
     assert.equal(h.elements.get('sequence-firmware-pattern-apply-button').disabled, true);
     assert.match(
@@ -1107,18 +1144,18 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     h.editor.closeFirmwarePatternDialog();
 
     h.editor.quickCustomizeButtons.get(QUICK_PATTERN_IDS.SWELL).dispatch('click');
-    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '625');
+    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '1200');
     assert.equal(h.elements.get('sequence-firmware-pattern-envelope-shape').value, '1');
-    assert.equal(h.elements.get('sequence-firmware-pattern-depth').value, '80');
+    assert.equal(h.elements.get('sequence-firmware-pattern-depth').value, '90');
     assert.equal(h.elements.get('sequence-firmware-pattern-field-depth').hidden, false);
     h.editor.closeFirmwarePatternDialog();
 
     h.editor.quickCustomizeButtons
       .get(QUICK_PATTERN_IDS.PULSE_TRAIN_THROB)
       .dispatch('click');
-    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '8333');
-    assert.equal(h.elements.get('sequence-firmware-pattern-duty').value, '67');
-    assert.equal(h.elements.get('sequence-firmware-pattern-attack').value, '5');
+    assert.equal(h.elements.get('sequence-firmware-pattern-rate').value, '4000');
+    assert.equal(h.elements.get('sequence-firmware-pattern-duty').value, '50');
+    assert.equal(h.elements.get('sequence-firmware-pattern-attack').value, '4');
     assert.equal(h.elements.get('sequence-firmware-pattern-field-duty').hidden, false);
     h.editor.closeFirmwarePatternDialog();
 
@@ -1134,6 +1171,421 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     );
     assert.equal(h.elements.get('sequence-pattern-pulse-on-ms').value, '1000');
     assert.equal(h.elements.get('sequence-pattern-amplitude').value, '10');
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('Save stores edited PatternParams with zero commands, keeps an active pattern untouched and Cancel discards', async () => {
+  const activeParams = resolveQuickPatternFirmwareParams(
+    QUICK_PATTERN_IDS.PULSE_BUZZ,
+    { deviceInfo: INFO },
+  );
+  const h = makeEditorHarness({
+    status: status({ mode: MODE.LIVE }),
+    patternStatus: { active: 1, mode: MODE.LIVE, params: activeParams },
+  });
+  try {
+    const stateBefore = h.store.getState();
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.HEARTBEAT)
+      .dispatch('click');
+    const dialog = h.elements.get('sequence-firmware-pattern-dialog');
+    const saveButton = h.elements.get('sequence-firmware-pattern-save-button');
+    assert.equal(saveButton.disabled, false);
+    assert.equal(saveButton.textContent, 'Save');
+    assert.equal(
+      h.elements.get('sequence-firmware-pattern-apply-button').textContent,
+      'Apply & run',
+    );
+    const rate = h.elements.get('sequence-firmware-pattern-rate');
+    rate.value = '2000'; // 500 ms period
+    rate.dispatch('change');
+
+    saveButton.dispatch('click');
+    assert.equal(dialog.hidden, true);
+    assert.equal(h.requests.length, 0);
+    const saved = h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.HEARTBEAT];
+    assert.equal(saved.rate_mhz, 2000);
+    assert.deepEqual(h.store.getState().patternStatus, stateBefore.patternStatus);
+    assert.equal(h.store.getState().patternStatus.active, 1);
+    assert.equal(h.store.getState().status.mode, MODE.LIVE);
+    assert.match(
+      h.elements.get(quickPatternDescriptionId(QUICK_PATTERN_IDS.HEARTBEAT))
+        .textContent,
+      /2000 mHz/,
+    );
+    assert.match(
+      h.elements.get('sequence-quick-pattern-result-text').textContent,
+      /no device command was sent/i,
+    );
+
+    // Try loop uses the saved config with one SET_PATTERN.
+    await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].firmwarePattern, true);
+    assert.equal(h.requests[0].params.rate_mhz, 2000);
+    // The simulated callback did not change the active pattern; saving alone did not either.
+    assert.equal(h.store.getState().patternStatus.params.rate_mhz, activeParams.rate_mhz);
+
+    // Cancel discards edits: no config change and no commands.
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.HEARTBEAT)
+      .dispatch('click');
+    rate.value = '4000';
+    rate.dispatch('change');
+    h.elements.get('sequence-firmware-pattern-cancel-button').dispatch('click');
+    assert.equal(dialog.hidden, true);
+    assert.equal(
+      h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.HEARTBEAT].rate_mhz,
+      2000,
+    );
+    assert.equal(h.requests.length, 1);
+
+    // Escape/cancel dialog event also discards edits without saving.
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.HEARTBEAT)
+      .dispatch('click');
+    rate.value = '4000';
+    rate.dispatch('change');
+    dialog.dispatch('cancel');
+    assert.equal(dialog.hidden, true);
+    assert.equal(
+      h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.HEARTBEAT].rate_mhz,
+      2000,
+    );
+    assert.equal(h.requests.length, 1);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('Save remains available while disconnected, unsupported or probe-pending; Apply & run is gated', async () => {
+  for (const variant of [
+    {
+      label: 'disconnected',
+      initial: { connection: 'disconnected', deviceInfo: null, status: null },
+    },
+    {
+      label: 'unsupported',
+      initial: { patternSupport: 'unsupported' },
+    },
+    {
+      label: 'probe-pending',
+      initial: { patternSupport: 'unknown' },
+    },
+    {
+      label: 'busy',
+      initial: { patternBusy: true },
+    },
+  ]) {
+    const h = makeEditorHarness(variant.initial);
+    try {
+      const params = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.STUTTER, {
+        deviceInfo: INFO,
+      });
+      h.editor.openFirmwarePatternDialog(
+        QUICK_PATTERN_IDS.STUTTER,
+        'Stutter',
+        params,
+      );
+      const apply = h.elements.get('sequence-firmware-pattern-apply-button');
+      const save = h.elements.get('sequence-firmware-pattern-save-button');
+      assert.equal(apply.disabled, true, variant.label);
+      assert.ok(apply.title.length > 0, variant.label);
+      assert.equal(save.disabled, false, variant.label);
+      assert.equal(h.editor.saveFirmwarePatternDialog().rate_mhz, 10000, variant.label);
+      assert.equal(h.requests.length, 0, variant.label);
+      assert.equal(
+        h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.STUTTER].rate_mhz,
+        10000,
+        variant.label,
+      );
+      assert.match(
+        h.elements.get(quickPatternDescriptionId(QUICK_PATTERN_IDS.STUTTER))
+          .textContent,
+        /10000 mHz/,
+        variant.label,
+      );
+    } finally {
+      h.unsubscribe();
+    }
+  }
+
+  // Invalid input disables both actions with a clear validation message.
+  const invalid = makeEditorHarness();
+  try {
+    invalid.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.TWO_TONE_BEAT)
+      .dispatch('click');
+    const freqA = invalid.elements.get('sequence-firmware-pattern-frequency-a');
+    freqA.value = '54';
+    freqA.dispatch('change');
+    assert.equal(
+      invalid.elements.get('sequence-firmware-pattern-apply-button').disabled,
+      true,
+    );
+    assert.equal(
+      invalid.elements.get('sequence-firmware-pattern-save-button').disabled,
+      true,
+    );
+    assert.match(
+      invalid.elements.get('sequence-firmware-pattern-message').textContent,
+      /differ/i,
+    );
+    assert.equal(invalid.editor.saveFirmwarePatternDialog(), null);
+  } finally {
+    invalid.unsubscribe();
+  }
+});
+
+test('Apply & run saves edited params, sends one SET_PATTERN, closes only after confirmation and reports failures truthfully', async () => {
+  const h = makeEditorHarness();
+  try {
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.PING_TAP)
+      .dispatch('click');
+    const dialog = h.elements.get('sequence-firmware-pattern-dialog');
+    const freq = h.elements.get('sequence-firmware-pattern-frequency-a');
+    const rate = h.elements.get('sequence-firmware-pattern-rate');
+    freq.value = '72';
+    freq.dispatch('change');
+    rate.value = '2000'; // 500 ms period
+    rate.dispatch('change');
+    assert.equal(
+      h.elements.get('sequence-firmware-pattern-apply-button').disabled,
+      false,
+    );
+    const outcome = await h.editor.applyFirmwarePatternDialog();
+    assert.equal(outcome.ok, true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].firmwarePattern, true);
+    assert.equal(h.requests[0].params.frequency_a_hz, 72);
+    assert.equal(h.requests[0].params.rate_mhz, 2000);
+    assert.deepEqual(
+      h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.PING_TAP],
+      h.requests[0].params,
+    );
+    assert.equal(h.requests[0].sequence, undefined);
+    assert.equal(dialog.hidden, true);
+    assert.equal(h.store.getState().sequence.steps.length, 0);
+  } finally {
+    h.unsubscribe();
+  }
+
+  // Async ACK flow: dialog stays open until the callback resolves.
+  let resolveCallback;
+  const pending = makeEditorHarness(
+    {},
+    {
+      onQuickPattern: () =>
+        new Promise((resolve) => {
+          resolveCallback = resolve;
+        }),
+    },
+  );
+  try {
+    pending.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.CHUG ?? QUICK_PATTERN_IDS.PULSE_TRAIN_THROB)
+      .dispatch('click');
+    const dialog = pending.elements.get('sequence-firmware-pattern-dialog');
+    const duty = pending.elements.get('sequence-firmware-pattern-duty');
+    duty.value = '60';
+    duty.dispatch('change');
+    const promise = pending.editor.applyFirmwarePatternDialog();
+    await Promise.resolve();
+    assert.equal(dialog.hidden, false, 'dialog stays open until activation is confirmed');
+    assert.equal(pending.requests.length, 1);
+    assert.equal(pending.requests[0].params.duty_pct, 60);
+    resolveCallback({ ok: true, message: 'confirmed active' });
+    await promise;
+    assert.equal(dialog.hidden, true);
+  } finally {
+    pending.unsubscribe();
+  }
+
+  // Transport/ACK failure: keep dialog and clear error, never claim active.
+  const failing = makeEditorHarness(
+    { status: status({ mode: MODE.IDLE }) },
+    {
+      quickResult: {
+        ok: false,
+        message: 'Firmware pattern “Chug” was rejected in SET_PATTERN (ERR_OUT_OF_RANGE): not confirmed running.',
+      },
+    },
+  );
+  try {
+    failing.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.PULSE_TRAIN_THROB)
+      .dispatch('click');
+    const dialog = failing.elements.get('sequence-firmware-pattern-dialog');
+    const outcome = await failing.editor.applyFirmwarePatternDialog();
+    assert.equal(outcome.ok, false);
+    assert.equal(dialog.hidden, false);
+    assert.match(
+      failing.elements.get('sequence-firmware-pattern-message').textContent,
+      /ERR_OUT_OF_RANGE/,
+    );
+    assert.equal(failing.store.getState().patternStatus.active, 0);
+    assert.equal(failing.store.getState().status.mode, MODE.IDLE);
+    assert.equal(
+      failing.elements.get('sequence-playing-banner').hidden,
+      true,
+    );
+    assert.match(failing.store.getState().error.message, /not confirmed running/i);
+  } finally {
+    failing.unsubscribe();
+  }
+});
+
+test('Apply & run asks to confirm preempting a playing sequence; cancel leaves dialog and no command', async () => {
+  const h = makeEditorHarness({
+    status: status({
+      mode: MODE.SEQUENCE,
+      seq_step_count: 1,
+      seq_current_step: 0,
+      seq_loop_mode: LOOP_MODE.FOREVER,
+    }),
+  });
+  try {
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.SWELL)
+      .dispatch('click');
+    const dialog = h.elements.get('sequence-firmware-pattern-dialog');
+    const depth = h.elements.get('sequence-firmware-pattern-depth');
+    depth.value = '75';
+    depth.dispatch('change');
+    const pending = await h.editor.applyFirmwarePatternDialog();
+    assert.equal(pending.pending, true);
+    assert.equal(h.requests.length, 0);
+    assert.equal(dialog.hidden, false);
+    assert.equal(
+      h.elements.get('sequence-quick-pattern-confirm-dialog').hidden,
+      false,
+    );
+    assert.match(
+      h.elements.get('sequence-quick-pattern-confirm-text').textContent,
+      /Apply & run.*SET_PATTERN.*preempt/is,
+    );
+    h.editor.cancelQuickPattern();
+    assert.equal(h.requests.length, 0);
+    assert.equal(dialog.hidden, false);
+    assert.equal(
+      h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.SWELL],
+      undefined,
+      'cancelled preemption leaves card config untouched',
+    );
+
+    const pending2 = await h.editor.applyFirmwarePatternDialog();
+    assert.equal(pending2.pending, true);
+    h.editor.confirmQuickPattern();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].params.depth_pct, 75);
+    assert.equal(
+      h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.SWELL].depth_pct,
+      75,
+    );
+    assert.equal(dialog.hidden, true);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('firmware quick preset signatures stay distinct across kinds, rates, waveforms and envelopes', () => {
+  const params = Object.fromEntries(
+    FIRMWARE_QUICK_PATTERN_IDS.map((id) => [
+      id,
+      resolveQuickPatternFirmwareParams(id, { deviceInfo: INFO }),
+    ]),
+  );
+  const signatures = new Set(
+    Object.values(params).map((p) =>
+      [
+        p.kind,
+        p.waveform,
+        p.frequency_a_hz,
+        p.frequency_b_hz,
+        p.rate_mhz,
+        p.duty_pct,
+        p.depth_pct,
+        p.envelope_shape,
+        p.flags,
+        p.attack_ms,
+        p.sustain_ms,
+        p.decay_ms,
+      ].join('|'),
+    ),
+  );
+  assert.equal(signatures.size, FIRMWARE_QUICK_PATTERN_IDS.length);
+  assert.notDeepEqual(params[QUICK_PATTERN_IDS.PULSE_BUZZ], params[QUICK_PATTERN_IDS.RUMBLE]);
+  assert.notDeepEqual(params[QUICK_PATTERN_IDS.PING_TAP], params[QUICK_PATTERN_IDS.STUTTER]);
+  assert.notDeepEqual(params[QUICK_PATTERN_IDS.PULSE_TRAIN_THROB], params[QUICK_PATTERN_IDS.SLOW_THROB]);
+  assert.equal(params[QUICK_PATTERN_IDS.TWO_TONE_BEAT].kind, PATTERN_KIND.BEAT);
+  assert.equal(params[QUICK_PATTERN_IDS.TWO_TONE_BEAT].frequency_a_hz, 48);
+  assert.equal(params[QUICK_PATTERN_IDS.TWO_TONE_BEAT].frequency_b_hz, 54);
+});
+
+test('unsupported firmware uses a saved firmware override for Customize prefill and Try loop (intersected with active_mask)', async () => {
+  const override = {
+    kind: PATTERN_KIND.PING,
+    motor_mask: 0x05,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 75,
+    frequency_b_hz: 0,
+    rate_mhz: 2000,
+    envelope_shape: 0,
+    duty_pct: 0,
+    depth_pct: 0,
+    amplitude_pct: 8,
+    attack_ms: 2,
+    sustain_ms: 20,
+    decay_ms: 3,
+    ramp_ms: 30,
+  };
+  const twoMotorFitted = { ...INFO, active_mask: 0x04 };
+  const h = makeEditorHarness({
+    patternSupport: 'unsupported',
+    deviceInfo: twoMotorFitted,
+    status: status({ active_mask: 0x04 }),
+    quickPatternConfigs: { [QUICK_PATTERN_IDS.PING_TAP]: override },
+  });
+  try {
+    h.elements
+      .get(quickPatternCustomizeButtonId(QUICK_PATTERN_IDS.PING_TAP))
+      .dispatch('click');
+    assert.equal(h.elements.get('sequence-pattern-dialog').hidden, false);
+    assert.equal(h.elements.get('sequence-pattern-template').value, GENERATOR_PATTERN_KIND.PING);
+    assert.equal(h.elements.get('sequence-pattern-ping-frequency-hz').value, '75');
+    assert.equal(h.elements.get('sequence-pattern-ping-on-ms').value, '25');
+    assert.equal(h.elements.get('sequence-pattern-ping-off-ms').value, '475');
+    assert.equal(h.elements.get('sequence-pattern-ping-cycles').value, '8');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '8');
+    assert.equal(h.elements.get('sequence-pattern-ramp').value, '30');
+    assert.equal(h.elements.get('sequence-pattern-motor-1').checked, false);
+    assert.equal(h.elements.get('sequence-pattern-motor-2').checked, false);
+    assert.equal(h.elements.get('sequence-pattern-motor-3').checked, true);
+    h.editor.closePatternDialog();
+
+    const outcome = await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.PING_TAP);
+    assert.equal(outcome.ok, true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].firmwarePattern, undefined);
+    const sequence = h.requests[0].sequence;
+    assert.equal(sequence.loop_mode, LOOP_MODE.FOREVER);
+    assert.equal(sequence.loop_count, 0);
+    assert.equal(sequence.steps.length, 16);
+    assert.equal(sequence.steps[0].duration_ms, 25);
+    assert.equal(sequence.steps[1].duration_ms, 475);
+    assert.equal(sequence.steps[0].motors[0].waveform, WAVEFORM.OFF);
+    assert.equal(sequence.steps[0].motors[1].waveform, WAVEFORM.OFF);
+    assert.equal(sequence.steps[0].motors[2].frequency_hz, 75);
+    assert.equal(sequence.steps[0].motors[2].amplitude_pct, 8);
+    assert.equal(sequence.steps[0].motors[2].ramp_ms, 30);
   } finally {
     h.unsubscribe();
   }
@@ -1246,6 +1698,8 @@ test('initApp each looping quick preset on supported firmware sends exactly one 
       [QUICK_PATTERN_IDS.SLOW_THROB]: PATTERN_KIND.GATE,
       [QUICK_PATTERN_IDS.HEARTBEAT]: PATTERN_KIND.PING,
       [QUICK_PATTERN_IDS.SWELL]: PATTERN_KIND.SWELL,
+      [QUICK_PATTERN_IDS.RUMBLE]: PATTERN_KIND.SWELL,
+      [QUICK_PATTERN_IDS.STUTTER]: PATTERN_KIND.GATE,
     };
 
     for (const id of FIRMWARE_QUICK_PATTERN_IDS) {
@@ -1390,6 +1844,111 @@ test('supported firmware confirms preemption while a sequence plays, then SET_PA
     );
   } finally {
     await cleanupApp(app);
+  }
+});
+
+test('initApp Customize Apply & run saves edited params, sends one SET_PATTERN and closes only after active confirmation; rejection keeps dialog truthful', async () => {
+  const fake = makeFakePatternGatt({ info: INFO });
+  const { app, elements } = await connectApp(fake);
+  try {
+    const originalSequence = app.store.getState().sequence;
+    elements
+      .get(quickPatternCustomizeButtonId(QUICK_PATTERN_IDS.PING_TAP))
+      .dispatch('click');
+    const dialog = elements.get('sequence-firmware-pattern-dialog');
+    assert.equal(dialog.hidden, false);
+    const freq = elements.get('sequence-firmware-pattern-frequency-a');
+    const rate = elements.get('sequence-firmware-pattern-rate');
+    freq.value = '72';
+    freq.dispatch('change');
+    rate.value = '2000';
+    rate.dispatch('change');
+    const start = fake.commands.length;
+    elements.get('sequence-firmware-pattern-apply-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().patternStatus.active === 1 &&
+        app.store.getState().status.mode === MODE.LIVE &&
+        app.store.getState().patternBusy === false &&
+        dialog.hidden === true,
+      'customized pattern active and dialog closed',
+    );
+    const issued = opcodesSince(fake, start);
+    assert.deepEqual(issued.slice(0, 3), [
+      OPCODE.SET_PATTERN,
+      OPCODE.GET_PATTERN,
+      OPCODE.GET_STATUS,
+    ]);
+    for (const forbidden of [
+      OPCODE.SEQ_CLEAR,
+      OPCODE.SEQ_APPEND,
+      OPCODE.SEQ_COMMIT,
+      OPCODE.SEQ_START,
+    ]) {
+      assert.equal(issued.includes(forbidden), false);
+    }
+    const setPattern = fake.commands
+      .slice(start)
+      .find((command) => command.opcode === OPCODE.SET_PATTERN);
+    assert.equal(setPattern.args.params.frequency_a_hz, 72);
+    assert.equal(setPattern.args.params.rate_mhz, 2000);
+    assert.equal(
+      app.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.PING_TAP]
+        .frequency_a_hz,
+      72,
+    );
+    assert.equal(
+      app.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.PING_TAP]
+        .rate_mhz,
+      2000,
+    );
+    assert.deepEqual(app.store.getState().sequence, originalSequence);
+    assert.equal(elements.get('sequence-playing-banner').hidden, false);
+    assert.doesNotMatch(
+      elements.get('sequence-playing-banner').textContent,
+      /safe to close this page/,
+    );
+  } finally {
+    await cleanupApp(app);
+  }
+
+  // Device rejection after Apply & run: dialog stays open, clear error, saved config not shown active.
+  const failingFake = makeFakePatternGatt({ info: INFO });
+  const failing = await connectApp(failingFake);
+  try {
+    failingFake.state.failNextsetPattern = p.ERR_OUT_OF_RANGE;
+    failing.elements
+      .get(quickPatternCustomizeButtonId(QUICK_PATTERN_IDS.STUTTER))
+      .dispatch('click');
+    const dialog = failing.elements.get('sequence-firmware-pattern-dialog');
+    const duty = failing.elements.get('sequence-firmware-pattern-duty');
+    duty.value = '25';
+    duty.dispatch('change');
+    failing.elements.get('sequence-firmware-pattern-apply-button').dispatch('click');
+    await waitUntil(
+      () =>
+        failing.app.store.getState().patternBusy === false &&
+        failing.app.store.getState().error !== null &&
+        failing.app.store.getState().patternStatus.active === 0,
+      'customized pattern rejection surfaced',
+    );
+    assert.equal(dialog.hidden, false);
+    assert.match(
+      failing.elements.get('sequence-firmware-pattern-message').textContent,
+      /ERR_OUT_OF_RANGE|rejected/i,
+    );
+    assert.equal(
+      failing.app.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.STUTTER]
+        .duty_pct,
+      25,
+    );
+    assert.equal(failing.app.store.getState().status.mode, MODE.IDLE);
+    assert.equal(
+      failing.elements.get('sequence-playing-banner').hidden,
+      true,
+    );
+  } finally {
+    await cleanupApp(failing.app);
   }
 });
 

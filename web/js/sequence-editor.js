@@ -409,6 +409,7 @@ export function mountSequenceEditor({
     firmwareClose: byId(doc, 'sequence-firmware-pattern-close-button'),
     firmwareCancel: byId(doc, 'sequence-firmware-pattern-cancel-button'),
     firmwareApply: byId(doc, 'sequence-firmware-pattern-apply-button'),
+    firmwareSave: byId(doc, 'sequence-firmware-pattern-save-button'),
     firmwareMessage: byId(doc, 'sequence-firmware-pattern-message'),
     firmwareSummary: byId(doc, 'sequence-firmware-pattern-summary'),
     firmwareMotor1: byId(doc, 'sequence-firmware-pattern-motor-1'),
@@ -501,8 +502,10 @@ export function mountSequenceEditor({
   let quickResultVisible = false;
   let quickResultText = '';
   let pendingQuickPatternId = null;
+  let pendingQuickConfirmFirmwareApply = null;
   let firmwarePatternContext = null;
   let currentFirmwarePatternPreview = null;
+  let firmwarePatternFeedback = '';
 
   function currentLimits() {
     return sequenceLimitsFromInfo(store.getState().deviceInfo);
@@ -1420,9 +1423,14 @@ export function mountSequenceEditor({
     }
     let prefill;
     try {
-      prefill = getQuickPatternCustomizePrefill(id, {
+      const prefillOptions = {
         deviceInfo: state.deviceInfo,
-      });
+        status: state.status,
+      };
+      if (!info.oneShot && isFirmwareQuickPatternId(id) && state.quickPatternConfigs?.[id]) {
+        prefillOptions.override = state.quickPatternConfigs[id];
+      }
+      prefill = getQuickPatternCustomizePrefill(id, prefillOptions);
     } catch (err) {
       store.setState({ error: describeError(err) });
       return null;
@@ -1642,6 +1650,22 @@ export function mountSequenceEditor({
     });
   }
 
+  function canApplyRunFirmwarePattern(state = store.getState()) {
+    const view = buildSequenceViewModel(state);
+    return view.firmwarePatternSupported && view.canRunQuickPattern;
+  }
+
+  function firmwareApplyRunDisabledReason(state = store.getState()) {
+    const view = buildSequenceViewModel(state);
+    if (!view.firmwarePatternSupported) {
+      return 'Firmware patterns are not supported by this device; Apply & run is unavailable. Save stores the configuration locally without sending a command.';
+    }
+    return (
+      view.quickPatternDisabledReason ||
+      'Apply & run is unavailable until the device is connected and ready.'
+    );
+  }
+
   function refreshFirmwarePatternPreview() {
     if (!firmwarePatternContext) {
       currentFirmwarePatternPreview = {
@@ -1661,9 +1685,20 @@ export function mountSequenceEditor({
         message: '',
       };
       setText(els.firmwareSummary, describeFirmwarePatternParams(params));
-      setText(els.firmwareMessage, '');
-      setDisabled(els.firmwareApply, false);
-      if (els.firmwareApply) els.firmwareApply.title = '';
+      setText(els.firmwareMessage, firmwarePatternFeedback);
+      const canRun = canApplyRunFirmwarePattern();
+      const disabledReason = canRun ? '' : firmwareApplyRunDisabledReason();
+      setDisabled(els.firmwareApply, !canRun);
+      if (els.firmwareApply) {
+        els.firmwareApply.title = canRun
+          ? 'Validate, save these parameters to this Quick pattern card and immediately start the pattern with one SET_PATTERN.'
+          : disabledReason;
+      }
+      setDisabled(els.firmwareSave, false);
+      if (els.firmwareSave) {
+        els.firmwareSave.title =
+          'Validate and save these parameters to this Quick pattern card locally without sending any command.';
+      }
       return currentFirmwarePatternPreview;
     } catch (err) {
       const message =
@@ -1677,6 +1712,8 @@ export function mountSequenceEditor({
       setText(els.firmwareMessage, message);
       setDisabled(els.firmwareApply, true);
       if (els.firmwareApply) els.firmwareApply.title = message;
+      setDisabled(els.firmwareSave, true);
+      if (els.firmwareSave) els.firmwareSave.title = message;
       return currentFirmwarePatternPreview;
     }
   }
@@ -1684,6 +1721,8 @@ export function mountSequenceEditor({
   function openFirmwarePatternDialog(id, name, params) {
     if (!els.firmwareDialog) return null;
     firmwarePatternContext = { id, name, kind: params.kind };
+    firmwarePatternFeedback = '';
+    pendingQuickConfirmFirmwareApply = null;
     setText(
       els.firmwareTitle,
       `Customize firmware pattern — ${name}`,
@@ -1712,6 +1751,8 @@ export function mountSequenceEditor({
   function closeFirmwarePatternDialog() {
     firmwarePatternContext = null;
     currentFirmwarePatternPreview = null;
+    firmwarePatternFeedback = '';
+    pendingQuickConfirmFirmwareApply = null;
     if (!els.firmwareDialog) return;
     if (
       typeof els.firmwareDialog.close === 'function' &&
@@ -1723,29 +1764,136 @@ export function mountSequenceEditor({
     els.firmwareDialog.hidden = true;
   }
 
-  function applyFirmwarePatternDialog() {
-    if (!firmwarePatternContext) return null;
-    const preview = refreshFirmwarePatternPreview();
-    if (!preview.valid || !preview.params) return null;
-    const id = firmwarePatternContext.id;
-    const name = firmwarePatternContext.name;
+  function persistFirmwarePatternOverride(id, params) {
     const state = store.getState();
     const nextConfigs = {
       ...(state.quickPatternConfigs &&
       typeof state.quickPatternConfigs === 'object'
         ? state.quickPatternConfigs
         : {}),
-      [id]: { ...preview.params },
+      [id]: { ...params },
     };
     store.setState({
       quickPatternConfigs: nextConfigs,
       error: null,
     });
+  }
+
+  function saveFirmwarePatternDialog() {
+    if (!firmwarePatternContext) return null;
+    const preview = refreshFirmwarePatternPreview();
+    if (!preview.valid || !preview.params) return null;
+    const id = firmwarePatternContext.id;
+    const name = firmwarePatternContext.name;
+    persistFirmwarePatternOverride(id, preview.params);
     showQuickPatternResult(
-      `Applied firmware pattern parameters for “${name}”; Try loop sends SET_PATTERN with the updated values (editor steps are unchanged).`,
+      `Saved firmware pattern parameters for “${name}” to this card; no device command was sent. Try loop or Apply & run sends SET_PATTERN with the saved values.`,
     );
     closeFirmwarePatternDialog();
     return preview.params;
+  }
+
+  function firmwareApplyFailureMessage(outcome, name) {
+    if (outcome) {
+      if (outcome.appResult && typeof outcome.appResult.message === 'string' && outcome.appResult.message) {
+        return outcome.appResult.message;
+      }
+      if (typeof outcome.message === 'string' && outcome.message) {
+        return outcome.message;
+      }
+      if (outcome.error && outcome.error.message) {
+        return `Firmware pattern “${name}” was not started: ${outcome.error.message}`;
+      }
+      if (outcome.reason) {
+        const refusal = firmwareQuickRefusalMessage(name, outcome.reason);
+        if (refusal) return refusal;
+      }
+    }
+    return `Firmware pattern “${name}” was not confirmed running; the saved config was not started.`;
+  }
+
+  function applyFirmwareApplyRunOutcome(outcome, source) {
+    if (!outcome) {
+      return outcome;
+    }
+    if (outcome.pending || outcome.cancelled) {
+      return outcome;
+    }
+    const ok =
+      outcome.ok !== false &&
+      !(outcome.appResult && outcome.appResult.ok === false);
+    if (ok) {
+      closeFirmwarePatternDialog();
+      return outcome;
+    }
+    const message = firmwareApplyFailureMessage(outcome, source.name);
+    firmwarePatternFeedback = message;
+    if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
+      refreshFirmwarePatternPreview();
+      setText(els.firmwareMessage, message);
+    }
+    if (!store.getState().error) {
+      store.setState({
+        error: describeError(new Error(message)),
+        patternNotice: message,
+      });
+    }
+    return outcome;
+  }
+
+  function finalizeFirmwareApplyRun(outcome, source) {
+    if (outcome && typeof outcome.then === 'function') {
+      return outcome.then(
+        (resolved) => {
+          applyFirmwareApplyRunOutcome(resolved ?? null, source);
+          return resolved;
+        },
+        (err) => {
+          const message = `Firmware pattern “${source.name}” failed: ${
+            err && err.message ? err.message : String(err)
+          }`;
+          firmwarePatternFeedback = message;
+          if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
+            setText(els.firmwareMessage, message);
+            refreshFirmwarePatternPreview();
+          }
+          store.setState({
+            error: describeError(err),
+            patternNotice: message,
+          });
+          throw err;
+        },
+      );
+    }
+    return applyFirmwareApplyRunOutcome(outcome ?? null, source);
+  }
+
+  function applyFirmwarePatternDialog() {
+    if (!firmwarePatternContext) return null;
+    const id = firmwarePatternContext.id;
+    const name = firmwarePatternContext.name;
+    const preview = refreshFirmwarePatternPreview();
+    if (!preview.valid || !preview.params) return null;
+    firmwarePatternFeedback = '';
+    if (!canApplyRunFirmwarePattern()) {
+      const message = firmwareApplyRunDisabledReason();
+      firmwarePatternFeedback = message;
+      store.setState({
+        patternNotice: message,
+        error: describeError(new Error(message)),
+      });
+      showQuickPatternResult(message);
+      refreshFirmwarePatternPreview();
+      return { ok: false, message, params: { ...preview.params } };
+    }
+    const outcome = tryQuickPattern(id, {
+      firmwareApplyRun: true,
+      params: preview.params,
+    });
+    if (outcome && (outcome.pending || outcome.cancelled)) {
+      return outcome;
+    }
+    return finalizeFirmwareApplyRun(outcome, { id, name });
   }
 
   function insertCurrentPattern() {
@@ -1875,6 +2023,7 @@ export function mountSequenceEditor({
   function quickConfirmMessage(info, view, ceilingPct, options = {}) {
     const firmwarePath = options.firmwarePath === true;
     if (firmwarePath) {
+      const actionLabel = options.firmwareApplyRun ? 'Apply & run' : 'Try loop';
       const reasons = [];
       if (view.playing) {
         reasons.push('the device is currently playing a sequence');
@@ -1884,7 +2033,7 @@ export function mountSequenceEditor({
       const preemptNote = view.playing
         ? ' The currently playing sequence will be preempted immediately (SET_PATTERN switches the device to LIVE); no sequence upload is sent.'
         : '';
-      return `Try loop will send one SET_PATTERN for the firmware pattern “${info.name}”${because}.${preemptNote} Sequence editor steps are left untouched. Cancel leaves everything untouched.`;
+      return `${actionLabel} will send one SET_PATTERN for the firmware pattern “${info.name}”${because}.${preemptNote} Sequence editor steps are left untouched. Cancel leaves everything untouched.`;
     }
     const reasons = [];
     if (view.steps.length > 0) {
@@ -1919,6 +2068,16 @@ export function mountSequenceEditor({
       return confirmFn(message) ? 'confirmed' : 'cancelled';
     }
     pendingQuickPatternId = id;
+    pendingQuickConfirmFirmwareApply = options.firmwareApplyRun
+      ? {
+          id,
+          name: info.name,
+          params:
+            options.params && typeof options.params === 'object'
+              ? { ...options.params }
+              : null,
+        }
+      : null;
     setText(
       els.quickConfirmTitle,
       info.oneShot
@@ -2151,9 +2310,14 @@ export function mountSequenceEditor({
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
     let generated;
     try {
-      generated = generateQuickPattern(id, limits, {
+      const quickOptions = {
         deviceInfo: state.deviceInfo,
-      });
+        status: state.status,
+      };
+      if (!info.oneShot && state.quickPatternConfigs?.[id]) {
+        quickOptions.override = state.quickPatternConfigs[id];
+      }
+      generated = generateQuickPattern(id, limits, quickOptions);
     } catch (err) {
       store.setState({ error: describeError(err) });
       return { ok: false, error: err };
@@ -2230,7 +2394,7 @@ export function mountSequenceEditor({
     };
   }
 
-  async function tryQuickPattern(id) {
+  async function tryQuickPattern(id, options = {}) {
     if (disposed) return { ok: false, reason: 'disposed' };
     const state = store.getState();
     const view = buildSequenceViewModel(state);
@@ -2263,24 +2427,47 @@ export function mountSequenceEditor({
         info,
         view,
         view.maxAmplitudeCeilingPct,
-        { firmwarePath },
+        {
+          firmwarePath,
+          firmwareApplyRun: options.firmwareApplyRun === true,
+          params: options.params,
+        },
       );
       if (decision === 'opened') return { pending: true, id };
       if (decision !== 'confirmed') return { cancelled: true, id };
+    }
+    if (
+      options.firmwareApplyRun === true &&
+      options.params &&
+      typeof options.params === 'object'
+    ) {
+      persistFirmwarePatternOverride(id, options.params);
+      firmwarePatternFeedback = '';
     }
     return executeQuickPattern(id);
   }
 
   function confirmQuickPattern() {
     const id = pendingQuickPatternId;
+    const firmwareApplySource = pendingQuickConfirmFirmwareApply;
     pendingQuickPatternId = null;
+    pendingQuickConfirmFirmwareApply = null;
     closeQuickConfirmDialog();
     if (!id) return null;
-    return executeQuickPattern(id);
+    if (firmwareApplySource && firmwareApplySource.params) {
+      persistFirmwarePatternOverride(id, firmwareApplySource.params);
+      firmwarePatternFeedback = '';
+    }
+    const outcome = executeQuickPattern(id);
+    if (firmwareApplySource && firmwareApplySource.id === id) {
+      return finalizeFirmwareApplyRun(outcome, firmwareApplySource);
+    }
+    return outcome;
   }
 
   function cancelQuickPattern() {
     pendingQuickPatternId = null;
+    pendingQuickConfirmFirmwareApply = null;
     closeQuickConfirmDialog();
     return null;
   }
@@ -2767,21 +2954,41 @@ export function mountSequenceEditor({
         : infoEntry;
       const description = quickDescriptions.get(infoEntry.id);
       let descriptionText = info ? info.description : '';
+      const savedOverride = currentState.quickPatternConfigs?.[infoEntry.id];
       if (
         !infoEntry.oneShot &&
-        view.firmwarePatternSupported
+        (view.firmwarePatternSupported || savedOverride)
       ) {
         try {
-          const params = resolveQuickPatternFirmwareParams(infoEntry.id, {
-            deviceInfo: currentState.deviceInfo,
-            status: currentState.status,
-            override: currentState.quickPatternConfigs?.[infoEntry.id],
-          });
+          const params = view.firmwarePatternSupported
+            ? resolveQuickPatternFirmwareParams(infoEntry.id, {
+                deviceInfo: currentState.deviceInfo,
+                status: currentState.status,
+                override: savedOverride,
+              })
+            : normalizeFirmwarePatternEdit(savedOverride, {
+                deviceInfo: currentState.deviceInfo,
+              });
           descriptionText = describeFirmwarePatternParams(params);
         } catch (err) {
-          descriptionText = `Firmware pattern unavailable: ${
-            err && err.message ? err.message : String(err)
-          }`;
+          if (view.firmwarePatternSupported && savedOverride) {
+            try {
+              const normalized = normalizeFirmwarePatternEdit(savedOverride, {
+                deviceInfo: currentState.deviceInfo,
+              });
+              descriptionText = describeFirmwarePatternParams(normalized);
+            } catch {
+              descriptionText = `Firmware pattern unavailable: ${
+                err && err.message ? err.message : String(err)
+              }`;
+            }
+          } else if (view.firmwarePatternSupported) {
+            descriptionText = `Firmware pattern unavailable: ${
+              err && err.message ? err.message : String(err)
+            }`;
+          } else {
+            descriptionText = info ? info.description : '';
+          }
         }
       } else if (!infoEntry.oneShot && infoEntry.id) {
         // Unsupported/unknown firmware keeps the sequence-upload description.
@@ -2923,6 +3130,13 @@ export function mountSequenceEditor({
         Boolean(view.uploading) !== lastPatternUploadActive)
     ) {
       refreshPatternPreview();
+    }
+    if (
+      firmwarePatternContext &&
+      els.firmwareDialog &&
+      els.firmwareDialog.hidden === false
+    ) {
+      refreshFirmwarePatternPreview();
     }
     return view;
   }
@@ -3223,7 +3437,18 @@ export function mountSequenceEditor({
   if (els.firmwareApply) {
     els.firmwareApply.addEventListener('click', () => {
       if (els.firmwareApply.disabled) return;
-      applyFirmwarePatternDialog();
+      const outcome = applyFirmwarePatternDialog();
+      if (outcome && typeof outcome.catch === 'function') {
+        outcome.catch((err) => {
+          store.setState({ error: describeError(err) });
+        });
+      }
+    });
+  }
+  if (els.firmwareSave) {
+    els.firmwareSave.addEventListener('click', () => {
+      if (els.firmwareSave.disabled) return;
+      saveFirmwarePatternDialog();
     });
   }
   for (const control of [
@@ -3247,20 +3472,23 @@ export function mountSequenceEditor({
     els.firmwareDoubleTap,
   ]) {
     if (!control) continue;
-    control.addEventListener('input', () => refreshFirmwarePatternPreview());
-    control.addEventListener('change', () => refreshFirmwarePatternPreview());
+    const onEdit = () => {
+      firmwarePatternFeedback = '';
+      refreshFirmwarePatternPreview();
+    };
+    control.addEventListener('input', onEdit);
+    control.addEventListener('change', onEdit);
   }
   if (els.firmwareDialog) {
-    els.firmwareDialog.addEventListener('close', () => {
+    const onDialogDismiss = () => {
       firmwarePatternContext = null;
       currentFirmwarePatternPreview = null;
+      firmwarePatternFeedback = '';
+      pendingQuickConfirmFirmwareApply = null;
       els.firmwareDialog.hidden = true;
-    });
-    els.firmwareDialog.addEventListener('cancel', () => {
-      firmwarePatternContext = null;
-      currentFirmwarePatternPreview = null;
-      els.firmwareDialog.hidden = true;
-    });
+    };
+    els.firmwareDialog.addEventListener('close', onDialogDismiss);
+    els.firmwareDialog.addEventListener('cancel', onDialogDismiss);
   }
 
   for (const [id, button] of quickButtons) {
@@ -3304,6 +3532,7 @@ export function mountSequenceEditor({
     });
     els.quickConfirmDialog.addEventListener('cancel', () => {
       pendingQuickPatternId = null;
+      pendingQuickConfirmFirmwareApply = null;
       els.quickConfirmDialog.hidden = true;
     });
   }
@@ -3332,6 +3561,7 @@ export function mountSequenceEditor({
     closeFirmwarePatternDialog,
     refreshFirmwarePatternPreview,
     applyFirmwarePatternDialog,
+    saveFirmwarePatternDialog,
     getFirmwarePatternPreview: () => currentFirmwarePatternPreview,
     insertCurrentPattern,
     removeInsertedPattern,
