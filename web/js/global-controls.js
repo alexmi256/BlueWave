@@ -612,7 +612,7 @@ export function buildGlobalControlsViewModel(state) {
 
   const amplitudeHint = `0–${limits.amplitude_max_pct} % requested; multiplicative on top of each motor’s stored amplitude without changing it. Effective output is capped at ${limits.amplitude_ceiling_pct} % by the device (${info ? 'from device info' : 'protocol defaults'}).`;
   const rampHint = `${limits.ramp_min_ms}–${limits.ramp_max_ms} ms glide for SET_GLOBAL and ALL_STOP (${info ? 'from device info' : 'protocol defaults'}).`;
-  const rotateHint = `0–359° dial: moving it rotates all ${fittedIndices.length} fitted motor${
+  const rotateHint = `0–355° dial in 5° steps (number entry keeps 1° precision; 360° is equivalent to 0°): moving it rotates all ${fittedIndices.length} fitted motor${
     fittedIndices.length === 1 ? '' : 's'
   } by the change since the previous dial value, keeping offsets.`;
 

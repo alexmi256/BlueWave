@@ -121,11 +121,14 @@ export function mountGlobalControls({
       els.notice.hidden = !safeStateValue(state.globalNotice);
     }
 
-    for (const control of [els.masterSlider, els.masterNumber]) {
+    for (const [control, isSlider] of [
+      [els.masterSlider, true],
+      [els.masterNumber, false],
+    ]) {
       if (!control) continue;
       control.min = '0';
       control.max = '100';
-      control.step = '1';
+      control.step = isSlider ? '5' : '1';
       control.value = String(view.masterAmplitudePct);
       control.disabled = view.disabled;
     }
@@ -140,11 +143,14 @@ export function mountGlobalControls({
         : 'Unmuted: master amplitude scales each motor multiplicatively.',
     );
 
-    for (const control of [els.rampSlider, els.rampNumber]) {
+    for (const [control, isSlider] of [
+      [els.rampSlider, true],
+      [els.rampNumber, false],
+    ]) {
       if (!control) continue;
       control.min = String(view.limits.ramp_min_ms);
       control.max = String(view.limits.ramp_max_ms);
-      control.step = '1';
+      control.step = isSlider ? '5' : '1';
       control.value = String(view.rampMs);
       control.disabled = view.disabled;
     }
@@ -183,11 +189,16 @@ export function mountGlobalControls({
       }
     }
 
-    for (const control of [els.rotateSlider, els.rotateNumber]) {
+    for (const [control, isSlider] of [
+      [els.rotateSlider, true],
+      [els.rotateNumber, false],
+    ]) {
       if (!control) continue;
       control.min = '0';
-      control.max = '359';
-      control.step = '1';
+      // 0–355° keeps the range dial on a clean 5° grid (360° ≡ 0° on the
+      // device); the paired number input keeps 1° precision in the same range.
+      control.max = '355';
+      control.step = isSlider ? '5' : '1';
       control.value = String(lastDialValue);
       control.disabled = view.rotateDisabled;
     }
@@ -271,13 +282,13 @@ export function mountGlobalControls({
       render(state);
       return;
     }
-    const parsed = readIntInRange(rawValue, 0, 359);
+    const parsed = readIntInRange(rawValue, 0, 355);
     if (parsed === null) {
       if (clampOutOfRange) render(state);
       return;
     }
     if (parsed.outOfRange && !clampOutOfRange) return;
-    const nextDial = Math.min(359, Math.max(0, parsed.value));
+    const nextDial = Math.min(355, Math.max(0, parsed.value));
     const delta = nextDial - lastDialValue;
     lastDialValue = nextDial;
     if (delta !== 0) {

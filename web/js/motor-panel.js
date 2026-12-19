@@ -400,7 +400,9 @@ export function mountMotorPanel({
         if (!input) continue;
         input.min = String(min);
         input.max = String(max);
-        input.step = '1';
+        // Range sliders move in 5-unit increments; paired number inputs keep
+        // 1-unit precision for direct entry.
+        input.step = input === elements.slider ? '5' : '1';
         input.value = String(value);
         input.disabled = view.disabled;
       }
