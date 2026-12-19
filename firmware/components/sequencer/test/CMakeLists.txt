@@ -31,6 +31,9 @@ set(SEQUENCER_TESTS
     sequencer_loop_seam_continuity
     sequencer_start_stop_latency
     sequencer_status_snapshot
+    sequencer_preserves_live_targets
+    sequencer_preempt
+    sequencer_natural_end_fade
     sequencer_no_dynamic_allocation
 )
 

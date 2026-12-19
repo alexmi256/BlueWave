@@ -194,26 +194,38 @@ bw_seq_result_t bw_sequencer_commit(bw_sequencer_t *seq, uint8_t loop_mode,
     return record_result(seq, BW_SEQ_OK);
 }
 
+/*
+ * Apply a sequence step or fade target without changing the synth's stored
+ * live target (docs/protocol.md section 7.1.3: Status.motors[] always reports
+ * stored live targets, not sequence step values). F2's bw_synth_set_motor()
+ * stores params and starts the glide in one call; render uses the glide
+ * state, so restore the stored live target immediately after it. This keeps
+ * the live target in the synth intact without editing the synth component.
+ */
+static void apply_playback_target(bw_synth_t *synth, uint8_t voice,
+                                  const bw_motor_params_t *target)
+{
+    bw_motor_params_t live = synth->voices[voice].params;
+    (void)bw_synth_set_motor(synth, voice, target);
+    synth->voices[voice].params = live;
+}
+
 static void apply_step_to_synth(bw_synth_t *synth,
                                 const bw_sequencer_step_t *step)
 {
     for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
-        (void)bw_synth_set_motor(synth, voice, &step->motor[voice]);
+        apply_playback_target(synth, voice, &step->motor[voice]);
     }
 }
 
-static void begin_silence_fade(bw_synth_t *synth)
+static void begin_silence_fade(bw_synth_t *synth,
+                               const bw_motor_params_t motors[BW_SYNTH_VOICES])
 {
     for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
-        const bw_motor_params_t *current =
-            bw_synth_motor_params(synth, voice);
-        if (current == NULL) {
-            continue;
-        }
-        bw_motor_params_t target = *current;
+        bw_motor_params_t target = motors[voice];
         target.waveform = (uint8_t)BW_WAVEFORM_OFF;
         target.ramp_ms = (uint16_t)BW_SILENCE_RAMP_MS;
-        (void)bw_synth_set_motor(synth, voice, &target);
+        apply_playback_target(synth, voice, &target);
     }
 }
 
@@ -232,9 +244,11 @@ bw_seq_result_t bw_sequencer_start(bw_sequencer_t *seq, bw_synth_t *synth)
     const bw_sequencer_step_t *first = &seq->active.steps[0];
     const bw_global_params_t *global = bw_synth_global_params(synth);
     if (global != NULL && global->run_latch == 0u) {
-        uint16_t gate_ramp = 0u;
-        for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
-            if (first->motor[voice].ramp_ms > gate_ramp) {
+        /* Open the shared gate over the shortest step-0 motor ramp so no
+         * motor's own step-0 ramp is stretched by the gate. */
+        uint16_t gate_ramp = first->motor[0].ramp_ms;
+        for (uint8_t voice = 1u; voice < BW_SYNTH_VOICES; voice++) {
+            if (first->motor[voice].ramp_ms < gate_ramp) {
                 gate_ramp = first->motor[voice].ramp_ms;
             }
         }
@@ -258,10 +272,14 @@ bw_seq_result_t bw_sequencer_stop(bw_sequencer_t *seq, bw_synth_t *synth)
         return record_result(seq, BW_SEQ_ERR_BAD_ARGUMENT);
     }
     if (seq->state == (uint8_t)BW_SEQ_STATE_PLAYING) {
+        uint16_t last_step = seq->current_step;
         seq->state = (uint8_t)BW_SEQ_STATE_STOPPED;
         seq->current_step = 0xFFFFu;
         seq->step_sample_pos = 0u;
-        begin_silence_fade(synth);
+        if (last_step < seq->active.step_count) {
+            begin_silence_fade(synth,
+                               seq->active.steps[last_step].motor);
+        }
     }
     return record_result(seq, BW_SEQ_OK);
 }
@@ -330,10 +348,13 @@ static void advance_step(bw_sequencer_t *seq, bw_synth_t *synth)
     }
 
     /* Natural end (ONCE or final REPEAT pass): fade out over 300 ms. */
+    uint16_t last_step = seq->current_step;
     seq->state = (uint8_t)BW_SEQ_STATE_IDLE;
     seq->current_step = 0xFFFFu;
     seq->step_sample_pos = 0u;
-    begin_silence_fade(synth);
+    if (last_step < seq->active.step_count) {
+        begin_silence_fade(synth, seq->active.steps[last_step].motor);
+    }
 }
 
 static void render_chunk(bw_synth_t *synth,
@@ -365,7 +386,9 @@ void bw_sequencer_render(bw_sequencer_t *seq, bw_synth_t *synth,
             seq->state = (uint8_t)BW_SEQ_STATE_IDLE;
             seq->current_step = 0xFFFFu;
             seq->step_sample_pos = 0u;
-            begin_silence_fade(synth);
+            if (seq->active.step_count > 0u) {
+                begin_silence_fade(synth, seq->active.steps[0].motor);
+            }
             continue;
         }
 

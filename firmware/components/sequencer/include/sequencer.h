@@ -12,10 +12,13 @@
  * clear/append/commit/start/stop API and reports bw_sequencer_status() as
  * SequenceStatus. The render task calls bw_sequencer_render() once per block.
  *
- * The sequencer writes step targets into the shared bw_synth_t. On a live
- * preemption (#17), call bw_sequencer_preempt() before applying the live
- * targets/stop ramp so the sequencer stops scheduling further steps without
- * touching the synth output itself.
+ * Step and fade targets glide the shared bw_synth_t through an override path
+ * that leaves every voice's stored live target (`bw_synth_motor_params()`)
+ * unchanged, per docs/protocol.md section 7.1.3. On a live preemption (#17),
+ * call bw_sequencer_preempt() and then retarget the synth voices to the
+ * stored live targets (or stop ramp), because the voices' glide targets are
+ * still the last sequence step. After SEQ_STOP/natural end in IDLE, #17 must
+ * similarly apply the stored live targets over the SET_RUN command ramp.
  */
 
 #include <stdbool.h>
@@ -152,16 +155,17 @@ bw_seq_result_t bw_sequencer_commit(bw_sequencer_t *seq, uint8_t loop_mode,
  * glide from their instantaneous output to step 0 targets over step 0's
  * per-motor ramp_ms. Overrides a stopped synth run latch (run_latch=0) with
  * a soft start; if the latch was 0, the shared output gate opens over the
- * longest step-0 motor ramp.
+ * shortest step-0 motor ramp so no motor's ramp is stretched.
  */
 bw_seq_result_t bw_sequencer_start(bw_sequencer_t *seq, bw_synth_t *synth);
 
 /*
  * SEQ_STOP: if PLAYING, stop scheduling steps immediately and ramp all three
  * motors to silence through the synth over BW_SILENCE_RAMP_MS; state becomes
- * STOPPED, current_step 0xFFFF, loops_completed preserved, active table
- * preserved. In IDLE/STOPPED this is an OK no-op. The synth fade continues
- * through subsequent bw_sequencer_render() calls while not playing.
+ * STOPPED, current_step 0xFFFF, loops_completed preserved, active table and
+ * stored live targets preserved. In IDLE/STOPPED this is an OK no-op. The
+ * synth fade continues through subsequent bw_sequencer_render() calls while
+ * not playing.
  */
 bw_seq_result_t bw_sequencer_stop(bw_sequencer_t *seq, bw_synth_t *synth);
 

@@ -115,6 +115,15 @@ static void render_buffer(bw_sequencer_t *seq, bw_synth_t *synth,
     bw_sequencer_render(seq, synth, out, frames);
 }
 
+static bool motor_eq(const bw_motor_params_t *a, const bw_motor_params_t *b)
+{
+    return a->waveform == b->waveform &&
+           a->frequency_hz == b->frequency_hz &&
+           a->amplitude_pct == b->amplitude_pct &&
+           a->phase_deg == b->phase_deg &&
+           a->ramp_ms == b->ramp_ms;
+}
+
 static int32_t i32_abs(int32_t value)
 {
     return value < 0 ? -value : value;
@@ -892,6 +901,28 @@ static void test_start_stop_latency(void)
     BW_TEST_ASSERT(st.loops_completed == 0u);
     BW_TEST_ASSERT(peak_abs(&g_raw[0][restart + 400u], TEST_BLOCK) > 1000);
 
+    /* Starting from a stopped latch uses the shortest step-0 motor ramp for
+     * the shared gate, so no motor's per-motor ramp is stretched. */
+    bw_sequencer_t ramp_seq;
+    bw_synth_t ramp_synth;
+    bw_synth_init(&ramp_synth);
+    bw_sequencer_step_t ramp_step = make_step(
+        50u,
+        motor_params(BW_WAVEFORM_SINE, 200u, 10u, 0u, 20u),
+        motor_params(BW_WAVEFORM_TRIANGLE, 300u, 8u, 0u, 80u),
+        motor_params(BW_WAVEFORM_SINE, 400u, 6u, 0u, 5000u));
+    build_sequence(&ramp_seq, &ramp_step, 1u, BW_SEQ_LOOP_FOREVER, 0u);
+    BW_TEST_ASSERT(bw_synth_set_run(&ramp_synth, 0u, 20u) == true);
+    static int16_t stop_block[BW_SYNTH_VOICES][400];
+    int16_t *stop_out[BW_SYNTH_VOICES] = {
+        stop_block[0], stop_block[1], stop_block[2]};
+    bw_synth_render(&ramp_synth, stop_out, 400u); /* gate now fully closed */
+    BW_TEST_ASSERT(bw_sequencer_start(&ramp_seq, &ramp_synth) == BW_SEQ_OK);
+    BW_TEST_ASSERT(ramp_synth.output_gate_q16.total == 20u * 16u);
+    BW_TEST_ASSERT(ramp_synth.voices[0].amp_q16.total == 20u * 16u);
+    BW_TEST_ASSERT(ramp_synth.voices[1].amp_q16.total == 80u * 16u);
+    BW_TEST_ASSERT(ramp_synth.voices[2].amp_q16.total == 5000u * 16u);
+
     BW_TEST_PASS("start/stop latency within one render block; smooth stop fade");
 }
 
@@ -965,6 +996,177 @@ static void test_status_snapshot(void)
     BW_TEST_PASS("status snapshot reports state, step, loops and error code");
 }
 
+static void test_preserves_live_targets(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_motor_params_t live[BW_SYNTH_VOICES] = {
+        motor_params(BW_WAVEFORM_SINE, 220u, 9u, 30u, 60u),
+        motor_params(BW_WAVEFORM_TRIANGLE, 330u, 7u, 90u, 80u),
+        motor_params(BW_WAVEFORM_SINE, 440u, 5u, 180u, 100u),
+    };
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(bw_synth_set_motor(&synth, v, &live[v]));
+    }
+
+    bw_sequencer_step_t steps[2] = {
+        make_step(20u,
+                  motor_params(BW_WAVEFORM_SINE, 150u, 7u, 0u, 20u),
+                  motor_params(BW_WAVEFORM_TRIANGLE, 250u, 6u, 45u, 20u),
+                  motor_params(BW_WAVEFORM_SINE, 350u, 6u, 90u, 20u)),
+        make_step(20u,
+                  motor_params(BW_WAVEFORM_TRIANGLE, 400u, 8u, 180u, 20u),
+                  motor_params(BW_WAVEFORM_SINE, 500u, 5u, 270u, 20u),
+                  motor_params(BW_WAVEFORM_TRIANGLE, 600u, 5u, 0u, 20u)),
+    };
+    bw_sequencer_t seq;
+    build_sequence(&seq, steps, 2u, BW_SEQ_LOOP_FOREVER, 0u);
+
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(motor_eq(bw_synth_motor_params(&synth, v), &live[v]));
+    }
+
+    BW_TEST_ASSERT(bw_sequencer_start(&seq, &synth) == BW_SEQ_OK);
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(motor_eq(bw_synth_motor_params(&synth, v), &live[v]));
+    }
+
+    render_global(&seq, &synth, 0u, 100u);
+    render_global(&seq, &synth, 100u, 300u); /* crosses into step 1 */
+    render_global(&seq, &synth, 400u, 1000u); /* wraps to step 0 */
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(motor_eq(bw_synth_motor_params(&synth, v), &live[v]));
+    }
+
+    BW_TEST_ASSERT(bw_sequencer_stop(&seq, &synth) == BW_SEQ_OK);
+    render_global(&seq, &synth, 1400u, 4800u);
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(motor_eq(bw_synth_motor_params(&synth, v), &live[v]));
+    }
+
+    /* Natural end fade also leaves stored live targets untouched. */
+    BW_TEST_ASSERT(bw_sequencer_clear_staging(&seq) == BW_SEQ_OK);
+    BW_TEST_ASSERT(bw_sequencer_append(&seq, 0u, 1u, steps) == BW_SEQ_OK);
+    BW_TEST_ASSERT(bw_sequencer_commit(&seq, BW_SEQ_LOOP_ONCE, 0u) ==
+                   BW_SEQ_OK);
+    BW_TEST_ASSERT(bw_sequencer_start(&seq, &synth) == BW_SEQ_OK);
+    render_global(&seq, &synth, 0u, 320u);
+    BW_TEST_ASSERT(bw_sequencer_stop(&seq, &synth) == BW_SEQ_OK);
+    render_global(&seq, &synth, 320u, 4800u);
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(motor_eq(bw_synth_motor_params(&synth, v), &live[v]));
+    }
+
+    BW_TEST_PASS("sequence playback preserves stored live targets");
+}
+
+static void test_preempt(void)
+{
+    bw_sequencer_step_t steps[2] = {
+        simple_step(20u, 200u, 10u, 20u),
+        simple_step(20u, 300u, 8u, 20u),
+    };
+    bw_sequencer_t seq;
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    build_sequence(&seq, steps, 2u, BW_SEQ_LOOP_FOREVER, 0u);
+    BW_TEST_ASSERT(bw_sequencer_start(&seq, &synth) == BW_SEQ_OK);
+
+    /* One full pass (640 samples) plus 160 samples into step 0 of pass 2. */
+    render_global(&seq, &synth, 0u, 800u);
+    bw_sequencer_status_t before;
+    bw_sequencer_status(&seq, &before);
+    BW_TEST_ASSERT(before.state == BW_SEQ_STATE_PLAYING);
+    BW_TEST_ASSERT(before.loops_completed == 1u);
+    BW_TEST_ASSERT(before.current_step == 0u);
+    BW_TEST_ASSERT(before.step_elapsed_ms == 10u);
+
+    bw_seq_table_t active_before = seq.active;
+    bw_synth_t synth_before = synth;
+    bw_sequencer_preempt(&seq);
+
+    bw_sequencer_status_t after;
+    bw_sequencer_status(&seq, &after);
+    BW_TEST_ASSERT(after.state == BW_SEQ_STATE_STOPPED);
+    BW_TEST_ASSERT(after.play_state == 0u);
+    BW_TEST_ASSERT(after.current_step == 0xFFFFu);
+    BW_TEST_ASSERT(after.step_elapsed_ms == 0u);
+    BW_TEST_ASSERT(after.loops_completed == before.loops_completed);
+    BW_TEST_ASSERT(after.active_step_count == before.active_step_count);
+    BW_TEST_ASSERT(after.loop_mode == before.loop_mode);
+    BW_TEST_ASSERT(after.loop_count == before.loop_count);
+    BW_TEST_ASSERT(after.staging_step_count == before.staging_step_count);
+    BW_TEST_ASSERT(after.error_code == BW_SEQ_OK);
+    BW_TEST_ASSERT(memcmp(&seq.active, &active_before,
+                          sizeof(seq.active)) == 0);
+    BW_TEST_ASSERT(memcmp(&synth, &synth_before, sizeof(synth)) == 0);
+
+    /* Synth output after preempt is untouched: rendering delegates straight
+     * to the synth with the same sample stream as an un-preempted copy. */
+    bw_synth_t control = synth_before;
+    static int16_t control_raw[BW_SYNTH_VOICES][100];
+    int16_t *control_out[BW_SYNTH_VOICES] = {
+        control_raw[0], control_raw[1], control_raw[2]};
+    render_global(&seq, &synth, 0u, 100u);
+    bw_synth_render(&control, control_out, 100u);
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(memcmp(g_raw[v], control_raw[v],
+                              100u * sizeof(int16_t)) == 0);
+    }
+    bw_sequencer_status(&seq, &after);
+    BW_TEST_ASSERT(after.state == BW_SEQ_STATE_STOPPED);
+    BW_TEST_ASSERT(after.current_step == 0xFFFFu);
+    BW_TEST_ASSERT(after.loops_completed == before.loops_completed);
+
+    /* Preempt while not playing is a harmless no-op. */
+    bw_synth_t stopped_before = synth;
+    bw_sequencer_preempt(&seq);
+    bw_sequencer_status(&seq, &after);
+    BW_TEST_ASSERT(after.state == BW_SEQ_STATE_STOPPED);
+    BW_TEST_ASSERT(after.loops_completed == before.loops_completed);
+    BW_TEST_ASSERT(memcmp(&seq.active, &active_before,
+                          sizeof(seq.active)) == 0);
+    BW_TEST_ASSERT(memcmp(&synth, &stopped_before, sizeof(synth)) == 0);
+
+    BW_TEST_PASS("preempt stops scheduling, preserves table/loops, no synth touch");
+}
+
+static void test_natural_end_fade(void)
+{
+    bw_sequencer_step_t step = simple_step(100u, 200u, 10u, 20u);
+    bw_sequencer_t seq;
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    build_sequence(&seq, &step, 1u, BW_SEQ_LOOP_ONCE, 0u);
+    BW_TEST_ASSERT(bw_sequencer_start(&seq, &synth) == BW_SEQ_OK);
+
+    /* 100 ms = 1600 samples; natural end starts the 300 ms silence fade. */
+    const size_t step_samples = 1600u;
+    const size_t fade_samples = BW_SILENCE_RAMP_MS * 16u; /* 4800 */
+    render_global(&seq, &synth, 0u, step_samples);
+    bw_sequencer_status_t st;
+    bw_sequencer_status(&seq, &st);
+    BW_TEST_ASSERT(st.state == BW_SEQ_STATE_IDLE);
+    BW_TEST_ASSERT(st.play_state == 0u);
+    BW_TEST_ASSERT(st.current_step == 0xFFFFu);
+    BW_TEST_ASSERT(st.step_elapsed_ms == 0u);
+    BW_TEST_ASSERT(st.loops_completed == 1u);
+
+    render_global(&seq, &synth, step_samples, fade_samples + 64u);
+    bw_sequencer_status(&seq, &st);
+    BW_TEST_ASSERT(st.state == BW_SEQ_STATE_IDLE);
+    BW_TEST_ASSERT(st.loops_completed == 1u);
+
+    BW_TEST_ASSERT(peak_abs(&g_raw[0][step_samples], 320u) > 1000);
+    for (uint8_t v = 0u; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(max_step_channel(g_raw[v],
+                                        step_samples + fade_samples) <= 600);
+        BW_TEST_ASSERT(all_zero(&g_raw[v][step_samples + fade_samples], 64u));
+    }
+
+    BW_TEST_PASS("natural end fades continuously to exact silence in 300 ms");
+}
+
 static void test_no_dynamic_allocation(void)
 {
     static int16_t block[BW_SYNTH_VOICES][TEST_BLOCK];
@@ -1023,6 +1225,9 @@ static const test_case_t tests[] = {
     {"sequencer_loop_seam_continuity", test_loop_seam_continuity},
     {"sequencer_start_stop_latency", test_start_stop_latency},
     {"sequencer_status_snapshot", test_status_snapshot},
+    {"sequencer_preserves_live_targets", test_preserves_live_targets},
+    {"sequencer_preempt", test_preempt},
+    {"sequencer_natural_end_fade", test_natural_end_fade},
     {"sequencer_no_dynamic_allocation", test_no_dynamic_allocation},
 };
 
