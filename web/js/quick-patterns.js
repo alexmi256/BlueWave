@@ -7,10 +7,11 @@
  * preset is validated through the protocol/sequence codec before it can reach
  * the editor or device.
  *
- * Looping presets use Pulse waveform, 10 % requested amplitude (within both
- * the production 10 % ceiling and bench firmware), 20–250 Hz UI frequencies,
- * 50 ms ramps and loop mode FOREVER / loop_count 0. Swell stays inside
- * 2–10 %. The separate Max amplitude test is a ONCE one-shot whose amplitude
+ * Looping presets use Pulse waveform, 50 % requested amplitude (the safe
+ * continuous production level; firmware still applies its >50 % / >75 %
+ * time limits when customized higher), 20–250 Hz UI frequencies, 50 ms ramps
+ * and loop mode FOREVER / loop_count 0. Swell stays inside 5–50 % (depth
+ * 90 %). The separate Max amplitude test is a ONCE one-shot whose amplitude
  * is read dynamically from the connected device's reported
  * `INFO.max_amplitude_pct`; it is never a looping preset and never hardcodes
  * 100 %.
@@ -73,7 +74,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 500,
     off_ms: 0,
     cycles: 1,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
     rate_mhz: 2000,
     envelope_shape: PATTERN_ENV_SHAPE.SINE,
@@ -85,7 +86,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     tone_b_hz: 54,
     switch_ms: 150,
     steps: 16,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.BEAT,
   }),
   [QUICK_PATTERN_IDS.PING_TAP]: loopingConfig({
@@ -94,7 +95,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 25,
     off_ms: 375,
     cycles: 8,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.PING,
     rate_mhz: 2500,
     attack_ms: 2,
@@ -107,7 +108,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 125,
     off_ms: 125,
     cycles: 8,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
     rate_mhz: 4000,
     duty_pct: 50,
@@ -120,7 +121,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 233,
     off_ms: 434,
     cycles: 8,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
     rate_mhz: 1500,
     duty_pct: 35,
@@ -134,9 +135,9 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     down_ms: 417,
     steps_up: 8,
     steps_down: 8,
-    amp_min_pct: 1,
-    amp_max_pct: 10,
-    amplitude_pct: 10,
+    amp_min_pct: 5,
+    amp_max_pct: 50,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
     rate_mhz: 1200,
     envelope_shape: PATTERN_ENV_SHAPE.TRIANGLE,
@@ -149,7 +150,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     gap_ms: 290,
     rest_ms: 290,
     cycles: 6,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.PING,
     firmware_flags: PATTERN_FLAG.DOUBLE_TAP,
     rate_mhz: 1333,
@@ -164,7 +165,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 1000,
     off_ms: 0,
     cycles: 1,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
     rate_mhz: 1000,
     envelope_shape: PATTERN_ENV_SHAPE.SINE,
@@ -176,7 +177,7 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     on_ms: 20,
     off_ms: 80,
     cycles: 10,
-    amplitude_pct: 10,
+    amplitude_pct: 50,
     firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
     rate_mhz: 10000,
     duty_pct: 20,
@@ -750,6 +751,7 @@ export function getQuickPatternCustomizePrefill(id, options = {}) {
           steps_down: config.steps_down,
           amp_min_pct: config.amp_min_pct,
           amp_max_pct: config.amp_max_pct,
+          amplitude_pct: config.amplitude_pct,
         },
       };
     default:

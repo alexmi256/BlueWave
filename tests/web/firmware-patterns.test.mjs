@@ -142,7 +142,8 @@ test('all nine looping quick presets map to valid normalized firmware PatternPar
         ? WAVEFORM.TRIANGLE
         : WAVEFORM.PULSE;
     assert.equal(params.waveform, expectedWave, id);
-    assert.equal(params.amplitude_pct, 10);
+    assert.equal(params.amplitude_pct, 50);
+    assert.match(describeFirmwarePatternParams(params), /50 %/, id);
     assert.equal(params.ramp_ms, 50);
     assert.equal(params.phase_deg, 0);
     assert.equal(params.phase_spread_deg, 0);
@@ -222,7 +223,8 @@ test('all nine looping quick presets map to valid normalized firmware PatternPar
   assert.equal(swell.rate_mhz, 1200);
   assert.equal(swell.envelope_shape, PATTERN_ENV_SHAPE.TRIANGLE);
   assert.equal(swell.depth_pct, 90);
-  assert.equal(swell.amplitude_pct, 10);
+  assert.equal(swell.amplitude_pct, 50);
+  assert.match(describeFirmwarePatternParams(swell), /depth 90 % \(5→50→5 %\), 50 %/);
 
   const heartbeat = resolveQuickPatternFirmwareParams(QUICK_PATTERN_IDS.HEARTBEAT, {
     deviceInfo: INFO,
@@ -1074,6 +1076,17 @@ test('supported Try loop confirms preemption only when a sequence is playing and
 test('Customize… on supported firmware opens the per-kind PatternParams editor, validates, applies and updates Try loop', async () => {
   const h = makeEditorHarness();
   try {
+    // Every looping card prefills amplitude 50 % in the firmware editor.
+    for (const id of [QUICK_PATTERN_IDS.PULSE_BUZZ, QUICK_PATTERN_IDS.TWO_TONE_BEAT, QUICK_PATTERN_IDS.PING_TAP, QUICK_PATTERN_IDS.PULSE_TRAIN_THROB, QUICK_PATTERN_IDS.SLOW_THROB, QUICK_PATTERN_IDS.SWELL, QUICK_PATTERN_IDS.HEARTBEAT, QUICK_PATTERN_IDS.RUMBLE, QUICK_PATTERN_IDS.STUTTER]) {
+      h.editor.quickCustomizeButtons.get(id).dispatch('click');
+      assert.equal(
+        h.elements.get('sequence-firmware-pattern-amplitude').value,
+        '50',
+        id,
+      );
+      h.editor.closeFirmwarePatternDialog();
+    }
+
     // Heartbeat -> PING double-tap prefill.
     h.editor.quickCustomizeButtons
       .get(QUICK_PATTERN_IDS.HEARTBEAT)
@@ -1085,6 +1098,9 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     assert.equal(h.elements.get('sequence-firmware-pattern-attack').value, '5');
     assert.equal(h.elements.get('sequence-firmware-pattern-sustain').value, '70');
     assert.equal(h.elements.get('sequence-firmware-pattern-decay').value, '10');
+    assert.equal(h.elements.get('sequence-firmware-pattern-amplitude').value, '50');
+    assert.equal(h.elements.get('sequence-firmware-pattern-amplitude').min, '0');
+    assert.equal(h.elements.get('sequence-firmware-pattern-amplitude').max, '100');
     assert.equal(h.elements.get('sequence-firmware-pattern-double-tap').checked, true);
     assert.equal(h.elements.get('sequence-firmware-pattern-field-sustain').hidden, false);
     assert.equal(h.elements.get('sequence-firmware-pattern-field-duty').hidden, true);
@@ -1101,12 +1117,17 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     assert.equal(h.editor.applyFirmwarePatternDialog(), null);
     assert.equal(h.store.getState().quickPatternConfigs.heartbeat, undefined);
 
-    // Valid edit saves and Try loop sends the edited params.
+    // Valid edit saves and Try loop sends the edited params. Amplitude stays
+    // editable 0–100 % (firmware applies its reported ceiling/time limits).
     rate.value = '5000'; // 200 ms period; half-period 100 ms fits the 85 ms burst
     rate.dispatch('change');
+    const amplitude = h.elements.get('sequence-firmware-pattern-amplitude');
+    amplitude.value = '80';
+    amplitude.dispatch('change');
     assert.equal(h.editor.getFirmwarePatternPreview().valid, true);
     const saved = h.editor.saveFirmwarePatternDialog();
     assert.equal(saved.rate_mhz, 5000);
+    assert.equal(saved.amplitude_pct, 80);
     assert.equal(dialog.hidden, true);
     assert.deepEqual(
       h.store.getState().quickPatternConfigs[QUICK_PATTERN_IDS.HEARTBEAT],
@@ -1120,6 +1141,7 @@ test('Customize… on supported firmware opens the per-kind PatternParams editor
     await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT);
     assert.equal(h.requests.at(-1).firmwarePattern, true);
     assert.equal(h.requests.at(-1).params.rate_mhz, 5000);
+    assert.equal(h.requests.at(-1).params.amplitude_pct, 80);
 
     // Two-tone beat has frequency B + beat difference; Swell has shape/depth.
     h.editor.quickCustomizeButtons
