@@ -366,16 +366,32 @@ export function mountGlobalControls({
     els.masterSlider.addEventListener('change', commitMasterSlider);
   }
   if (els.masterNumber) {
-    els.masterNumber.addEventListener('input', () =>
-      commitMaster(els.masterNumber.value),
-    );
+    const commitMasterInput = () => {
+      const raw = els.masterNumber.value;
+      const wasDisabled = buildGlobalControlsViewModel(store.getState()).disabled;
+      commitMaster(raw, { snapToStep: true });
+      if (
+        !wasDisabled &&
+        doc &&
+        doc.activeElement === els.masterNumber
+      ) {
+        els.masterNumber.value = raw;
+      }
+    };
+    els.masterNumber.addEventListener('input', commitMasterInput);
     els.masterNumber.addEventListener('change', () =>
-      commitMaster(els.masterNumber.value, { clampOutOfRange: true }),
+      commitMaster(els.masterNumber.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      }),
     );
     els.masterNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitMaster(els.masterNumber.value, { clampOutOfRange: true });
+        commitMaster(els.masterNumber.value, {
+          clampOutOfRange: true,
+          snapToStep: true,
+        });
         if (typeof els.masterNumber.blur === 'function') {
           els.masterNumber.blur();
         }
@@ -405,16 +421,32 @@ export function mountGlobalControls({
     els.rampSlider.addEventListener('change', commitRampSlider);
   }
   if (els.rampNumber) {
-    els.rampNumber.addEventListener('input', () =>
-      commitRamp(els.rampNumber.value),
-    );
+    const commitRampInput = () => {
+      const raw = els.rampNumber.value;
+      const wasDisabled = buildGlobalControlsViewModel(store.getState()).disabled;
+      commitRamp(raw, { snapToStep: true });
+      if (
+        !wasDisabled &&
+        doc &&
+        doc.activeElement === els.rampNumber
+      ) {
+        els.rampNumber.value = raw;
+      }
+    };
+    els.rampNumber.addEventListener('input', commitRampInput);
     els.rampNumber.addEventListener('change', () =>
-      commitRamp(els.rampNumber.value, { clampOutOfRange: true }),
+      commitRamp(els.rampNumber.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      }),
     );
     els.rampNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitRamp(els.rampNumber.value, { clampOutOfRange: true });
+        commitRamp(els.rampNumber.value, {
+          clampOutOfRange: true,
+          snapToStep: true,
+        });
         if (typeof els.rampNumber.blur === 'function') {
           els.rampNumber.blur();
         }
@@ -492,16 +524,33 @@ export function mountGlobalControls({
     els.rotateSlider.addEventListener('change', commitRotateSlider);
   }
   if (els.rotateNumber) {
-    els.rotateNumber.addEventListener('input', () =>
-      commitRotate(els.rotateNumber.value),
-    );
+    const commitRotateInput = () => {
+      const raw = els.rotateNumber.value;
+      const wasDisabled =
+        buildGlobalControlsViewModel(store.getState()).rotateDisabled;
+      commitRotate(raw, { snapToStep: true });
+      if (
+        !wasDisabled &&
+        doc &&
+        doc.activeElement === els.rotateNumber
+      ) {
+        els.rotateNumber.value = raw;
+      }
+    };
+    els.rotateNumber.addEventListener('input', commitRotateInput);
     els.rotateNumber.addEventListener('change', () =>
-      commitRotate(els.rotateNumber.value, { clampOutOfRange: true }),
+      commitRotate(els.rotateNumber.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      }),
     );
     els.rotateNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitRotate(els.rotateNumber.value, { clampOutOfRange: true });
+        commitRotate(els.rotateNumber.value, {
+          clampOutOfRange: true,
+          snapToStep: true,
+        });
         if (typeof els.rotateNumber.blur === 'function') {
           els.rotateNumber.blur();
         }

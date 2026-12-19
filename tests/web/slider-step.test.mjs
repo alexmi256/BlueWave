@@ -121,9 +121,10 @@ test('motor panel dynamically sets slider step 5, number step 1 and 5-step edges
     global: createInitialGlobalControls(),
     error: null,
   });
+  const doc = {};
   const updates = [];
   const panel = mountMotorPanel({
-    doc: {},
+    doc,
     container: createFakeContainer(),
     template: createFakeTemplate(),
     index: 0,
@@ -176,8 +177,8 @@ test('motor panel dynamically sets slider step 5, number step 1 and 5-step edges
     assert.equal(updates.at(-1).motor[field], expectedValue);
   }
 
-  // Direct number entry keeps fine 1-unit precision and stays synced to the
-  // paired slider instead of being silently snapped or changed on the device.
+  // Number entry snaps visibly to the same 5-unit grid as its slider so state,
+  // number box and slider cannot desync in a real browser.
   const frequencySlider = root.querySelector(
     '[data-field="frequency_hz"][data-kind="slider"]',
   );
@@ -187,16 +188,30 @@ test('motor panel dynamically sets slider step 5, number step 1 and 5-step edges
   const updatesBefore = updates.length;
   frequencyNumber.value = '203';
   frequencyNumber.dispatch('input');
-  assert.equal(store.getState().motors[0].frequency_hz, 203);
-  assert.equal(frequencyNumber.value, '203');
-  assert.equal(frequencySlider.value, '203');
+  assert.equal(store.getState().motors[0].frequency_hz, 205);
+  assert.equal(frequencyNumber.value, '205');
+  assert.equal(frequencySlider.value, '205');
   assert.equal(updates.length, updatesBefore + 1);
-  assert.equal(updates.at(-1).motor.frequency_hz, 203);
+  assert.equal(updates.at(-1).motor.frequency_hz, 205);
+
+  // A focused draft keeps the typed text until change/blur while state and
+  // slider already hold the snapped value; change then visibly snaps the box.
+  doc.activeElement = frequencyNumber;
+  frequencyNumber.value = '217';
+  frequencyNumber.dispatch('input');
+  assert.equal(store.getState().motors[0].frequency_hz, 215);
+  assert.equal(frequencySlider.value, '215');
+  assert.equal(frequencyNumber.value, '217');
+  frequencyNumber.dispatch('change');
+  assert.equal(store.getState().motors[0].frequency_hz, 215);
+  assert.equal(frequencyNumber.value, '215');
+  assert.equal(frequencySlider.value, '215');
+  doc.activeElement = null;
 
   // Out-of-range number input waits while typing, then clamps visibly.
   frequencyNumber.value = '251';
   frequencyNumber.dispatch('input');
-  assert.equal(store.getState().motors[0].frequency_hz, 203);
+  assert.equal(store.getState().motors[0].frequency_hz, 215);
   frequencyNumber.dispatch('change');
   assert.equal(store.getState().motors[0].frequency_hz, 250);
   assert.equal(frequencyNumber.value, '250');
@@ -258,8 +273,9 @@ function makeGlobalDocument() {
   return elements;
 }
 
-test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 with fine entry', () => {
+test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 with visible snapping', () => {
   const elements = makeGlobalDocument();
+  const doc = { getElementById: (id) => elements.get(id) ?? null };
   const motor1 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 10 };
   const motor2 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 20 };
   const motor3 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 30 };
@@ -275,7 +291,7 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
   const globalChanges = [];
   const motorUpdates = [];
   const panel = mountGlobalControls({
-    doc: { getElementById: (id) => elements.get(id) ?? null },
+    doc,
     store,
     onGlobalChange: (next) => globalChanges.push(next),
     onMotorUpdate: (index, update) => motorUpdates.push({ index, update }),
@@ -322,19 +338,32 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
     assert.equal(globalChanges.at(-1).ramp_ms, Number(value));
   }
 
-  // Fine 1-unit number entry stays exact and synced to its slider.
+  // Number entry snaps visibly to the 5-unit grid and stays synced to slider.
   masterNumber.value = '37';
   masterNumber.dispatch('input');
-  assert.equal(store.getState().global.master_amplitude_pct, 37);
-  assert.equal(masterNumber.value, '37');
-  assert.equal(masterSlider.value, '37');
-  assert.equal(globalChanges.at(-1).master_amplitude_pct, 37);
+  assert.equal(store.getState().global.master_amplitude_pct, 35);
+  assert.equal(masterNumber.value, '35');
+  assert.equal(masterSlider.value, '35');
+  assert.equal(globalChanges.at(-1).master_amplitude_pct, 35);
+
+  // A focused draft keeps typed text while state/slider hold snapped values;
+  // change visibly snaps the number box to the same grid.
+  doc.activeElement = masterNumber;
+  masterNumber.value = '33';
+  masterNumber.dispatch('input');
+  assert.equal(store.getState().global.master_amplitude_pct, 35);
+  assert.equal(masterNumber.value, '33');
+  assert.equal(masterSlider.value, '35');
+  masterNumber.dispatch('change');
+  assert.equal(masterNumber.value, '35');
+  assert.equal(masterSlider.value, '35');
+  doc.activeElement = null;
 
   rampNumber.value = '127';
   rampNumber.dispatch('input');
-  assert.equal(store.getState().global.ramp_ms, 127);
-  assert.equal(rampNumber.value, '127');
-  assert.equal(rampSlider.value, '127');
+  assert.equal(store.getState().global.ramp_ms, 125);
+  assert.equal(rampNumber.value, '125');
+  assert.equal(rampSlider.value, '125');
 
   // Rotate-all slider edge 355° rotates all fitted motors by +355 (≡ -5°).
   rotateSlider.value = '355';
@@ -350,18 +379,18 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
   assert.equal(panel.getLastDialValue(), 0);
   assert.deepEqual(store.getState().motors.map((m) => m.phase_deg), [10, 20, 30]);
 
-  // Number dial keeps fine 1° precision in 0..355.
+  // Number dial snaps visibly to the 5° grid within 0..355.
   rotateNumber.value = '37';
   rotateNumber.dispatch('input');
-  assert.equal(panel.getLastDialValue(), 37);
-  assert.equal(rotateNumber.value, '37');
-  assert.equal(rotateSlider.value, '37');
-  assert.deepEqual(store.getState().motors.map((m) => m.phase_deg), [47, 57, 67]);
+  assert.equal(panel.getLastDialValue(), 35);
+  assert.equal(rotateNumber.value, '35');
+  assert.equal(rotateSlider.value, '35');
+  assert.deepEqual(store.getState().motors.map((m) => m.phase_deg), [45, 55, 65]);
 
   // 359 clamps visibly to 355 on change; 355 remains a valid edge.
   rotateNumber.value = '359';
   rotateNumber.dispatch('input');
-  assert.equal(panel.getLastDialValue(), 37);
+  assert.equal(panel.getLastDialValue(), 35);
   rotateNumber.dispatch('change');
   assert.equal(panel.getLastDialValue(), 355);
   assert.equal(rotateNumber.value, '355');

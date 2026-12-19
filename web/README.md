@@ -72,9 +72,11 @@ columns on medium widths and a single stacked column on mobile.
   slider + number (ms). **All range sliders use `step="5"`** (5 units per thumb/arrow-key
   movement, aligned with each range's min/max); slider input/change events snap any off-grid
   value to the nearest 5-unit grid value inside the active min/max and update the paired number,
-  state and command together. Paired number inputs keep `step="1"` for precise direct entry (for
-  example typing 203 Hz keeps 203 Hz in state, the number box and slider until the next slider
-  movement). Units and clamped ranges come from `INFO` when connected (frequency,
+  state and command together. Paired number inputs keep `step="1"` so arbitrary 1-unit text can
+  be typed, but committed values snap visibly to the same 5-unit grid (a focused draft keeps the
+  typed text until change/Enter/blur) so state, number box and slider cannot desync in a browser
+  (for example entering 203 Hz commits 205 Hz everywhere). Units and clamped ranges come from
+  `INFO` when connected (frequency,
   ramp and amplitude ceiling) and protocol defaults before `INFO` is read. **Tactile frequency
   ceiling:** the UI exposes and sends only **20–250 Hz** (`UI_FREQ_MAX_HZ`), using
   `min(250, DeviceInfo.max_frequency_hz)` so a device reporting a lower maximum (for example
@@ -131,8 +133,8 @@ columns on medium widths and a single stacked column on mobile.
   **Lock relative phase** toggle, an explicit **Unlock relative phase** button,
   relative-offset readout per fitted motor (relative to the first fitted motor,
   modulo 360°) and a single **Rotate all phases** slider (`step="5"`, 0–355°) + number dial
-  (1-unit entry in the same 0–355° range; 360° is equivalent to 0° on the device, and larger
-  entries clamp to 355° on change/Enter). While
+  (accepts 1-unit text in the same 0–355° range and snaps visibly to the 5° grid on commit;
+  360° is equivalent to 0° on the device, and larger entries clamp to 355° on change/Enter). While
   locked, editing any fitted motor's phase applies the same delta modulo 360 to
   the other fitted motors, preserving offsets; editing motor 1/2/3 all follow
   the same math. Unlocking stops coupling so only the edited motor moves.
@@ -484,9 +486,9 @@ paired number inputs keep `step="1"`; dynamic motor-panel and global-bar renders
 step 5 and number step 1 for every range (including after device limits change); simulated
 slider events on the grid and off-grid snap to the nearest 5-unit value inside min/max and update
 paired numbers, state and commands at range edges; the rotate-all dial is 0–355° on both controls
-(355° accepted, 359 clamps) with 5° slider movement; and fine 1-unit number entries stay
-deterministic without silent device changes or slider/state desync.
-`tests/web/protocol.test.mjs` covers the protocol codec and hex fixtures. `tests/web/ble.test.mjs`
+(355° accepted, 359 clamps) with 5° slider movement; and number entries snap visibly to the
+same 5-unit grid on commit so browser state, number box and slider stay synced (focused drafts
+wait for change). `tests/web/protocol.test.mjs` covers the protocol codec and hex fixtures. `tests/web/ble.test.mjs`
 covers the pure transport boundary with a mock characteristic and manual timers: chunking, ACK
 ordering/retries, write and response timeouts, frame retries, `SEQ_APPEND` non-retry, notification
 reassembly, bounded queue, heartbeat cadence/skip/stop, disconnect, environment gating, the connect

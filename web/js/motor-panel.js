@@ -542,7 +542,8 @@ export function mountMotorPanel({
     }
     if (number) {
       number.addEventListener('input', () => {
-        const parsed = parseControlValue(number.value);
+        const rawText = number.value;
+        const parsed = parseControlValue(rawText);
         if (parsed === null) return; // let the user finish typing
         const limits = currentLimits();
         const clamped = clampControlValue(field, parsed, limits);
@@ -552,14 +553,34 @@ export function mountMotorPanel({
           const rawMin = number.min === '' ? -Infinity : Number(number.min);
           const rawMax = number.max === '' ? Infinity : Number(number.max);
           if (roundedInRange(parsed, rawMin, rawMax)) {
-            commitField(field, parsed);
+            const snapped = snapControlValueToStep(field, parsed, limits);
+            commitField(field, snapped === null ? parsed : snapped);
+            if (
+              !panelDisabled(store.getState()) &&
+              doc &&
+              doc.activeElement === number
+            ) {
+              number.value = rawText;
+            }
           }
           return;
         }
-        commitField(field, parsed);
+        const snapped = snapControlValueToStep(field, parsed, limits);
+        commitField(field, snapped === null ? parsed : snapped);
+        // Keep the focused draft text while typing; change/blur commits the
+        // visibly snapped value.
+        if (
+          !panelDisabled(store.getState()) &&
+          doc &&
+          doc.activeElement === number
+        ) {
+          number.value = rawText;
+        }
       });
       const commitNumberChange = () => {
-        commitField(field, number.value);
+        const limits = currentLimits();
+        const snapped = snapControlValueToStep(field, number.value, limits);
+        commitField(field, snapped === null ? number.value : snapped);
       };
       number.addEventListener('change', commitNumberChange);
       number.addEventListener('keydown', (event) => {
