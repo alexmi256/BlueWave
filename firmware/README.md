@@ -9,9 +9,10 @@ chunked command transport, host-tested command codec/executor and lease/disconne
 on the F1 `std_bringup` output profile (standard Philips 2-slot I2S, 16 kHz, 16-bit mono
 left slot on GPIO4/5/6, `active_mask=0x01`, motor 1 only). The F1 self-running sine-sweep
 bring-up app remains available with `-DBW_APP_MODE=std_bringup`. The pure synth engine
-(F2) and protocol/executor modules are implemented; sequencer, presets and I2S profile
-selection are still compile stubs owned by later issues. Pin/wiring and architecture rules
-live in `docs/` (start with `docs/02-architecture.md` and `docs/05-hardware.md`).
+(F2), pure 128-step sequence engine (F3), and protocol/executor modules are implemented;
+presets and I2S profile selection are still compile stubs owned by later issues.
+Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
+and `docs/05-hardware.md`).
 
 ## Toolchain pin
 
@@ -100,7 +101,7 @@ exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-te
 | `main/` | `app_main` app selection (BLE live control / F1 bring-up), pure control wrapper and `BLUEWAVE_VERSION` (`include/bluewave_version.h`) |
 | `components/protocol/` | Pure protocol frame/chunk codec, reassembly, command validation and host tests |
 | `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
-| `components/sequencer/` | Pure 128-step sequencer boundary + host test (stub until F3) |
+| `components/sequencer/` | Pure 128-step sequence engine (staging/active tables, looping, sample-accurate stepping) + host tests (F3) |
 | `components/presets/` | Pure versioned/CRC preset serialization boundary + host test (stub until F7) |
 | `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |
 | `components/ble_srv/` | NimBLE GATT transport adapter + pure live-command executor/lease state and host tests |
