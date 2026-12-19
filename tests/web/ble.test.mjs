@@ -9,7 +9,12 @@ import {
   formatErrorForDisplay,
 } from '../../web/js/errors.js';
 import { createStore } from '../../web/js/store.js';
-import { createAppStore, INITIAL_APP_STATE } from '../../web/js/app.js';
+import {
+  createAppStore,
+  initApp,
+  DISCONNECT_NOTE,
+  INITIAL_APP_STATE,
+} from '../../web/js/app.js';
 
 const {
   OPCODE,
@@ -363,6 +368,36 @@ test('write exhaustion rejects with bounded attempts and typed write-failed erro
   assert.equal(characteristic.writes.length, 2);
   assert.equal(timers.pendingCount(), 0);
   assert.equal(transport.hasActiveCommand, false);
+});
+
+test('a non-settling characteristic write times out each attempt and rejects write-failed', async () => {
+  const { transport, characteristic, timers } = makeTransport({
+    options: { writeAttempts: 2, responseTimeoutMs: 1000 },
+  });
+  characteristic.onWrite = () => new Promise(() => {});
+  const pending = transport.sendCommand(OPCODE.PING);
+  const assertion = assert.rejects(pending, (err) => {
+    assert.ok(err instanceof ble.BleTransportError);
+    assert.equal(err.kind, 'write-failed');
+    assert.equal(err.attempts, 2);
+    assert.equal(err.cause.kind, 'timeout');
+    return true;
+  });
+
+  await flush();
+  assert.equal(characteristic.writes.length, 1);
+  assert.equal(timers.pendingCount(), 1);
+  timers.advance(1000);
+  await flush();
+  assert.equal(characteristic.writes.length, 2);
+  assert.equal(transport.hasActiveCommand, true);
+  assert.equal(timers.pendingCount(), 1);
+  timers.advance(1000);
+  await flush();
+  await assertion;
+  assert.equal(characteristic.writes.length, 2);
+  assert.equal(transport.hasActiveCommand, false);
+  assert.equal(timers.pendingCount(), 0);
 });
 
 test('idempotent command retries the whole frame on response timeout, then fails bounded', async () => {
@@ -981,4 +1016,229 @@ test('page state store holds connection/device-info state and notifies subscribe
   plain.setState({ count: 2 });
   assert.equal(plain.getState().count, 2);
   assert.throws(() => plain.subscribe('nope'), TypeError);
+});
+
+function makeFakeAppDocument({ isSecureContext = true, navigatorObj = {} } = {}) {
+  const ids = [
+    'environment-notice',
+    'connect-button',
+    'disconnect-button',
+    'connection-status',
+    'connection-notice',
+    'error-message',
+    'device-name',
+    'firmware-version',
+    'protocol-version',
+    'fitted-motors',
+    'amplitude-ceiling',
+    'frequency-range',
+    'ramp-range',
+    'lease-timeout',
+    'sequence-limit',
+    'device-mode',
+    'lease-remaining',
+    'device-error-code',
+  ];
+  const elements = new Map();
+  for (const id of ids) {
+    const listeners = new Map();
+    elements.set(id, {
+      id,
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      dataset: {},
+      attrs: {},
+      setAttribute(name, value) {
+        this.attrs[name] = String(value);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of [...(listeners.get(type) ?? [])]) {
+          fn({ target: this, ...event });
+        }
+      },
+    });
+  }
+  return {
+    doc: {
+      defaultView: { isSecureContext, navigator: navigatorObj },
+      getElementById(id) {
+        return elements.get(id) ?? null;
+      },
+    },
+    elements,
+  };
+}
+
+function wireAutoResponder(fake, responseFor) {
+  const assembler = new p.ChunkAssembler();
+  fake.rx.writeValueWithResponse = async (data) => {
+    const frame = assembler.feed(data);
+    if (!frame) return;
+    const command = p.decodeCommandFrame(frame);
+    const response = responseFor(command);
+    if (!response) return;
+    for (const chunk of p.splitChunks(response)) fake.tx.emitValue(chunk);
+  };
+}
+
+test('initApp gates Connect on secure context and Web Bluetooth support', () => {
+  const unsupported = makeFakeAppDocument({
+    isSecureContext: true,
+    navigatorObj: {},
+  });
+  const unsupportedApp = initApp(unsupported.doc);
+  assert.equal(unsupported.elements.get('connect-button').disabled, true);
+  assert.equal(
+    unsupported.elements.get('environment-notice').dataset.state,
+    'blocked',
+  );
+  assert.match(
+    unsupported.elements.get('environment-notice').textContent,
+    /Web Bluetooth/,
+  );
+  unsupported.elements.get('connect-button').dispatch('click');
+  assert.equal(unsupportedApp.store.getState().connection, 'disconnected');
+  assert.equal(unsupportedApp.store.getState().error, null);
+
+  let requestCalls = 0;
+  const insecure = makeFakeAppDocument({
+    isSecureContext: false,
+    navigatorObj: {
+      bluetooth: {
+        async requestDevice() {
+          requestCalls += 1;
+          return null;
+        },
+      },
+    },
+  });
+  initApp(insecure.doc);
+  assert.equal(insecure.elements.get('connect-button').disabled, true);
+  assert.match(
+    insecure.elements.get('environment-notice').textContent,
+    /HTTPS|localhost/,
+  );
+  insecure.elements.get('connect-button').dispatch('click');
+  assert.equal(requestCalls, 0);
+});
+
+test('initApp connects on click, loads INFO/GET_STATUS, applies notifications and renders errors', async () => {
+  const fake = makeFakeWebBluetooth();
+  wireAutoResponder(fake, (command) => {
+    switch (command.opcode) {
+      case OPCODE.INFO:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          ERR_OK,
+          INFO_FIXTURE,
+        );
+      case OPCODE.GET_STATUS:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          ERR_OK,
+          STATUS_AFTER_F4,
+        );
+      case OPCODE.PING:
+        return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
+          uptime_ms: 123456,
+        });
+      default:
+        return p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          p.ERR_NOT_READY,
+        );
+    }
+  });
+
+  const { doc, elements } = makeFakeAppDocument({
+    isSecureContext: true,
+    navigatorObj: { bluetooth: fake.bluetooth },
+  });
+  const app = initApp(doc);
+  assert.equal(elements.get('connect-button').disabled, false);
+  assert.equal(fake.calls.requestDevice.length, 0);
+
+  elements.get('connect-button').dispatch('click');
+  await flush();
+
+  assert.equal(fake.calls.requestDevice.length, 1);
+  assert.deepEqual(fake.calls.requestDevice[0], {
+    filters: [{ services: [SERVICE_UUID] }],
+  });
+  assert.equal(fake.startNotificationsCalled, true);
+  const state = app.store.getState();
+  assert.equal(state.connection, 'connected');
+  assert.deepEqual(state.deviceInfo, INFO_FIXTURE);
+  assert.deepEqual(state.status, STATUS_AFTER_F4);
+  assert.equal(elements.get('device-name').textContent, 'BlueWave');
+  assert.equal(elements.get('firmware-version').textContent, '0.1.0');
+  assert.equal(elements.get('device-mode').textContent, 'Live');
+  assert.equal(elements.get('lease-timeout').textContent, '3000 ms');
+  assert.equal(elements.get('error-message').hidden, true);
+
+  const updatedStatus = {
+    ...STATUS_AFTER_F4,
+    mode: MODE.IDLE,
+    lease_remaining_ms: 2500,
+  };
+  for (const chunk of p.splitChunks(
+    p.encodeStatusNotificationFrame(1, updatedStatus),
+  )) {
+    fake.tx.emitValue(chunk);
+  }
+  assert.equal(app.store.getState().status.mode, MODE.IDLE);
+  assert.equal(elements.get('device-mode').textContent, 'Idle');
+  assert.equal(elements.get('lease-remaining').textContent, '2500 ms');
+
+  // Out-of-order notification chunk surfaces a typed protocol error in the page.
+  fake.tx.emitValue(Uint8Array.of(18, 0, 1));
+  assert.equal(elements.get('error-message').hidden, false);
+  assert.match(elements.get('error-message').textContent, /ERR_CHUNK_ORDER/);
+
+  elements.get('disconnect-button').dispatch('click');
+  await flush();
+  assert.equal(fake.calls.gattDisconnect, 1);
+  assert.equal(app.store.getState().connection, 'disconnected');
+  assert.equal(elements.get('connection-status').textContent, 'Disconnected');
+  assert.equal(elements.get('connection-notice').textContent, DISCONNECT_NOTE);
+  assert.equal(elements.get('device-name').textContent, 'Not connected');
+});
+
+test('initApp keeps heartbeat running if INFO fails on a connected link', async () => {
+  const fake = makeFakeWebBluetooth();
+  wireAutoResponder(fake, (command) =>
+    p.encodeResponseFrame(command.seq, command.opcode, p.ERR_NOT_READY),
+  );
+  const { doc, elements } = makeFakeAppDocument({
+    isSecureContext: true,
+    navigatorObj: { bluetooth: fake.bluetooth },
+  });
+  const app = initApp(doc);
+  elements.get('connect-button').dispatch('click');
+  await flush();
+
+  assert.equal(app.store.getState().connection, 'connected');
+  assert.equal(app.store.getState().deviceInfo, null);
+  assert.ok(app.store.getState().error);
+  const session = app.getSession();
+  assert.ok(session);
+  assert.equal(session.transport.heartbeatActive, true);
+  assert.equal(elements.get('error-message').hidden, false);
+  assert.match(elements.get('error-message').textContent, /ERR_NOT_READY/);
+
+  await session.disconnect();
+  await flush();
+  assert.equal(app.getSession(), null);
+  assert.equal(app.store.getState().connection, 'disconnected');
 });

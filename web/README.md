@@ -64,7 +64,8 @@ node --test tests/web/
 
 `tests/web/protocol.test.mjs` covers the protocol codec and hex fixtures. `tests/web/ble.test.mjs`
 covers the pure transport boundary with a mock characteristic and manual timers: chunking, ACK
-ordering/retries, timeouts and frame retries, `SEQ_APPEND` non-retry, notification reassembly,
-bounded queue, heartbeat cadence/skip/stop, disconnect, environment gating, the connect flow with
-a fake navigator and the page-state store. `tests/web/index.js` is the directory entry point Node
-resolves for the test command.
+ordering/retries, write and response timeouts, frame retries, `SEQ_APPEND` non-retry, notification
+reassembly, bounded queue, heartbeat cadence/skip/stop, disconnect, environment gating, the connect
+flow with a fake navigator, the page-state store and the `initApp` bootstrap path (click gating,
+`INFO`/`GET_STATUS`, notifications, error rendering and heartbeat when `INFO` fails).
+`tests/web/index.js` is the directory entry point Node resolves for the test command.

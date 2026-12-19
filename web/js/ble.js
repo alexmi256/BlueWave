@@ -175,135 +175,6 @@ function isCancelError(err) {
 }
 
 /**
- * Heartbeat / lease-refresh timer. Sends PING on a cadence derived from the
- * device-reported lease timeout, tracks lease remaining time and signals
- * lease expiry once.
- */
-export class HeartbeatTimer {
-  /**
-   * @param {object} options
-   * @param {() => Promise<void>} options.sendPing
-   * @param {number} [options.leaseTimeoutMs=LEASE_TIMEOUT_MS]
-   * @param {number} [options.heartbeatMs=HEARTBEAT_RECOMMENDED_MS]
-   * @param {() => number} [options.now]
-   * @param {(fn: Function, ms: number) => any} [options.setTimer]
-   * @param {(id: any) => void} [options.clearTimer]
-   * @param {(err: Error) => void} [options.onError]
-   * @param {() => void} [options.onLeaseExpired]
-   */
-  constructor(options = {}) {
-    if (typeof options.sendPing !== 'function') {
-      throw new TypeError('HeartbeatTimer requires sendPing()');
-    }
-    const leaseTimeoutMs = options.leaseTimeoutMs ?? LEASE_TIMEOUT_MS;
-    if (
-      typeof leaseTimeoutMs !== 'number' ||
-      !Number.isFinite(leaseTimeoutMs) ||
-      leaseTimeoutMs < 1
-    ) {
-      throw new RangeError('leaseTimeoutMs must be a finite number >= 1');
-    }
-    const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_RECOMMENDED_MS;
-    if (
-      typeof heartbeatMs !== 'number' ||
-      !Number.isFinite(heartbeatMs) ||
-      heartbeatMs <= 0
-    ) {
-      throw new RangeError('heartbeatMs must be a positive number');
-    }
-    this._sendPing = options.sendPing;
-    this.leaseTimeoutMs = leaseTimeoutMs;
-    this.heartbeatMs = heartbeatMs;
-    this.intervalMs = Math.min(
-      heartbeatMs,
-      Math.max(1, Math.floor(leaseTimeoutMs / 3)),
-    );
-    this._now = typeof options.now === 'function' ? options.now : () => Date.now();
-    this._setTimer = normalizeSetTimer(options);
-    this._clearTimer = normalizeClearTimer(options);
-    this._onError = typeof options.onError === 'function' ? options.onError : null;
-    this._onLeaseExpired =
-      typeof options.onLeaseExpired === 'function' ? options.onLeaseExpired : null;
-    this.running = false;
-    this._timerId = null;
-    this._lastRefreshAt = 0;
-    this._expiredNotified = false;
-  }
-
-  start() {
-    if (this.running) return;
-    this.running = true;
-    this._lastRefreshAt = this._now();
-    this._expiredNotified = false;
-    this._schedule();
-  }
-
-  stop() {
-    this.running = false;
-    if (this._timerId !== null) {
-      this._clearTimer(this._timerId);
-      this._timerId = null;
-    }
-  }
-
-  /** Any valid command resets the lease and pushes the next PING out. */
-  noteRefresh() {
-    this._lastRefreshAt = this._now();
-    this._expiredNotified = false;
-    if (this.running) this._schedule();
-  }
-
-  remainingMs() {
-    if (!this.running) return 0;
-    const elapsed = Math.max(0, this._now() - this._lastRefreshAt);
-    return Math.max(0, this.leaseTimeoutMs - elapsed);
-  }
-
-  _schedule() {
-    if (!this.running) return;
-    if (this._timerId !== null) {
-      this._clearTimer(this._timerId);
-      this._timerId = null;
-    }
-    this._timerId = this._setTimer(() => {
-      this._timerId = null;
-      if (this.running) return this._tick();
-      return undefined;
-    }, this.intervalMs);
-  }
-
-  async _tick() {
-    if (!this.running) return;
-    try {
-      await this._sendPing();
-      if (!this.running) return;
-      this.noteRefresh();
-    } catch (err) {
-      if (!this.running) return;
-      if (this._onError) {
-        try {
-          this._onError(err);
-        } catch {
-          // Reporting callback errors must not break the heartbeat loop.
-        }
-      }
-      const elapsed = Math.max(0, this._now() - this._lastRefreshAt);
-      if (elapsed >= this.leaseTimeoutMs && !this._expiredNotified) {
-        this._expiredNotified = true;
-        if (this._onLeaseExpired) {
-          try {
-            this._onLeaseExpired();
-          } catch {
-            // Lease-expiry callback errors must not break the heartbeat loop.
-          }
-        }
-      }
-      this._schedule();
-    }
-  }
-}
-
-/**
  * Write one chunk to a characteristic-like object using Write With Response
  * (required for multi-chunk frames; also used for single-chunk frames so ATT
  * acknowledges every write). Falls back to legacy `writeValue` when the
@@ -478,6 +349,10 @@ export class BleTransport {
   /** Current heartbeat cadence in ms. */
   get heartbeatIntervalMs() {
     return this._heartbeatIntervalMs;
+  }
+
+  get heartbeatActive() {
+    return this._heartbeatActive;
   }
 
   get connected() {
@@ -662,11 +537,30 @@ export class BleTransport {
       if (job.finished || this._disconnected) {
         throw this._disconnectedForJob(job);
       }
+      let writeTimer = null;
       try {
-        const writePromise = this._writeChunkFn(chunk, { withResponse: true });
+        const writePromise = Promise.resolve().then(() =>
+          this._writeChunkFn(chunk, { withResponse: true }),
+        );
+        // Observe late rejections after a timeout/disconnect without
+        // surfacing them as unhandled rejections.
+        writePromise.catch(() => {});
+        const timeoutPromise = new Promise((_, reject) => {
+          writeTimer = this._setTimer(() => {
+            writeTimer = null;
+            reject(
+              new BleTransportError(
+                'timeout',
+                `Bluetooth write did not settle within ${this._responseTimeoutMs} ms.`,
+                { opcode: job.opcode, seq: job.seq, attempts: attempt },
+              ),
+            );
+          }, this._responseTimeoutMs);
+        });
         await Promise.race([
-          Promise.resolve(writePromise),
+          writePromise,
           job.cancelSignal.promise,
+          timeoutPromise,
         ]);
         return;
       } catch (err) {
@@ -674,6 +568,11 @@ export class BleTransport {
           throw this._disconnectedForJob(job);
         }
         lastError = err;
+      } finally {
+        if (writeTimer !== null) {
+          this._clearTimer(writeTimer);
+          writeTimer = null;
+        }
       }
     }
     throw new BleTransportError(

@@ -226,6 +226,10 @@ export function initApp(doc = document) {
         );
       }
       session = opened;
+      // Start the lease heartbeat immediately with the current/default lease
+      // timeout so an INFO failure cannot leave a connected link without pings.
+      // INFO re-sizes the cadence below once the reported lease is known.
+      opened.transport.startHeartbeat();
 
       store.setState({
         connection: 'connected',
@@ -300,7 +304,12 @@ export function initApp(doc = document) {
     });
   }
 
-  return { store, environment, render: () => render(doc, store.getState()) };
+  return {
+    store,
+    environment,
+    render: () => render(doc, store.getState()),
+    getSession: () => session,
+  };
 }
 
 if (typeof document !== 'undefined') {
