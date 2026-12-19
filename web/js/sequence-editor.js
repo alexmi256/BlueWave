@@ -13,6 +13,7 @@ import {
   PATTERN_FLAG,
   PATTERN_KIND as FIRMWARE_PATTERN_KIND,
   WAVEFORM,
+  normalizeRandomParams,
 } from './protocol.js';
 import {
   describeFirmwarePatternParams,
@@ -70,6 +71,13 @@ import {
   getQuickPatternInfo,
   reportedMaxAmplitudePct,
 } from './quick-patterns.js';
+import {
+  RANDOM_SEQUENCE_INFO,
+  RANDOM_SEQUENCE_NAME,
+  RANDOM_SEQUENCE_PATTERN_ID,
+  describeRandomParams,
+  resolveRandomSequenceParams,
+} from './random-patterns.js';
 
 const MOTOR_NUMBER_FIELDS = [
   'frequency_hz',
@@ -394,6 +402,16 @@ export function mountSequenceEditor({
     quickMaxContainer: byId(doc, 'sequence-max-amp-test'),
     quickHint: byId(doc, 'sequence-quick-pattern-hint'),
     quickMaxHint: byId(doc, 'sequence-max-amp-hint'),
+    randomButton: byId(doc, quickPatternButtonId(RANDOM_SEQUENCE_PATTERN_ID)),
+    randomCustomize: byId(
+      doc,
+      quickPatternCustomizeButtonId(RANDOM_SEQUENCE_PATTERN_ID),
+    ),
+    randomDescription: byId(
+      doc,
+      quickPatternDescriptionId(RANDOM_SEQUENCE_PATTERN_ID),
+    ),
+    randomNote: byId(doc, 'sequence-quick-pattern-random-sequence-note'),
     quickResult: byId(doc, 'sequence-quick-pattern-result'),
     quickResultText: byId(doc, 'sequence-quick-pattern-result-text'),
     quickRestore: byId(doc, 'sequence-quick-pattern-restore-button'),
@@ -439,6 +457,39 @@ export function mountSequenceEditor({
     firmwareFieldSustain: byId(doc, 'sequence-firmware-pattern-field-sustain'),
     firmwareFieldDecay: byId(doc, 'sequence-firmware-pattern-field-decay'),
     firmwareFieldDoubleTap: byId(doc, 'sequence-firmware-pattern-field-double-tap'),
+    randomDialog: byId(doc, 'sequence-random-pattern-dialog'),
+    randomTitle: byId(doc, 'sequence-random-pattern-title'),
+    randomClose: byId(doc, 'sequence-random-pattern-close-button'),
+    randomCancel: byId(doc, 'sequence-random-pattern-cancel-button'),
+    randomApply: byId(doc, 'sequence-random-pattern-apply-button'),
+    randomSave: byId(doc, 'sequence-random-pattern-save-button'),
+    randomMessage: byId(doc, 'sequence-random-pattern-message'),
+    randomSummary: byId(doc, 'sequence-random-pattern-summary'),
+    randomMotor1: byId(doc, 'sequence-random-pattern-motor-1'),
+    randomMotor2: byId(doc, 'sequence-random-pattern-motor-2'),
+    randomMotor3: byId(doc, 'sequence-random-pattern-motor-3'),
+    randomKindGate: byId(doc, 'sequence-random-pattern-kind-gate'),
+    randomKindPing: byId(doc, 'sequence-random-pattern-kind-ping'),
+    randomKindSwell: byId(doc, 'sequence-random-pattern-kind-swell'),
+    randomKindBeat: byId(doc, 'sequence-random-pattern-kind-beat'),
+    randomWaveSine: byId(doc, 'sequence-random-pattern-waveform-sine'),
+    randomWaveTriangle: byId(doc, 'sequence-random-pattern-waveform-triangle'),
+    randomWavePulse: byId(doc, 'sequence-random-pattern-waveform-pulse'),
+    randomEnvSine: byId(doc, 'sequence-random-pattern-envelope-sine'),
+    randomEnvTriangle: byId(doc, 'sequence-random-pattern-envelope-triangle'),
+    randomEnvRamp: byId(doc, 'sequence-random-pattern-envelope-ramp'),
+    randomDurationMin: byId(doc, 'sequence-random-pattern-duration-min'),
+    randomDurationMax: byId(doc, 'sequence-random-pattern-duration-max'),
+    randomFrequencyMin: byId(doc, 'sequence-random-pattern-frequency-min'),
+    randomFrequencyMax: byId(doc, 'sequence-random-pattern-frequency-max'),
+    randomRateMin: byId(doc, 'sequence-random-pattern-rate-min'),
+    randomRateMax: byId(doc, 'sequence-random-pattern-rate-max'),
+    randomDutyMin: byId(doc, 'sequence-random-pattern-duty-min'),
+    randomDutyMax: byId(doc, 'sequence-random-pattern-duty-max'),
+    randomDepthMin: byId(doc, 'sequence-random-pattern-depth-min'),
+    randomDepthMax: byId(doc, 'sequence-random-pattern-depth-max'),
+    randomAmplitudeMin: byId(doc, 'sequence-random-pattern-amplitude-min'),
+    randomAmplitudeMax: byId(doc, 'sequence-random-pattern-amplitude-max'),
   };
   populateQuickPatternCards(doc, els.quickContainer, els.quickMaxContainer);
   const quickButtons = new Map();
@@ -480,6 +531,15 @@ export function mountSequenceEditor({
     }
     if (description) quickDescriptions.set(info.id, description);
   }
+  if (els.randomButton) {
+    quickButtons.set(RANDOM_SEQUENCE_PATTERN_ID, els.randomButton);
+  }
+  if (els.randomCustomize) {
+    quickCustomizeButtons.set(RANDOM_SEQUENCE_PATTERN_ID, els.randomCustomize);
+  }
+  if (els.randomDescription) {
+    quickDescriptions.set(RANDOM_SEQUENCE_PATTERN_ID, els.randomDescription);
+  }
 
   let stepNodes = [];
   let lastRenderedSequence = null;
@@ -506,6 +566,9 @@ export function mountSequenceEditor({
   let firmwarePatternContext = null;
   let currentFirmwarePatternPreview = null;
   let firmwarePatternFeedback = '';
+  let randomPatternContext = null;
+  let currentRandomPatternPreview = null;
+  let randomPatternFeedback = '';
 
   function currentLimits() {
     return sequenceLimitsFromInfo(store.getState().deviceInfo);
@@ -1376,6 +1439,25 @@ export function mountSequenceEditor({
     const state = store.getState();
     const view = buildSequenceViewModel(state);
     if (!view.canEditSteps) return null;
+    if (id === RANDOM_SEQUENCE_PATTERN_ID) {
+      let params;
+      try {
+        params = resolveRandomSequenceParams({
+          deviceInfo: state.deviceInfo,
+          status: state.status,
+          override: state.quickPatternConfigs?.[id],
+        });
+      } catch {
+        try {
+          params = resolveRandomSequenceParams({ motor_mask: 0x07 });
+        } catch (fallbackError) {
+          store.setState({ error: describeError(fallbackError) });
+          return null;
+        }
+      }
+      if (!els.randomDialog) return null;
+      return openRandomPatternDialog(params);
+    }
     const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
     if (!info) {
       const error = new QuickPatternError(
@@ -1824,13 +1906,22 @@ export function mountSequenceEditor({
       !(outcome.appResult && outcome.appResult.ok === false);
     if (ok) {
       closeFirmwarePatternDialog();
+      if (source.random) closeRandomPatternDialog();
       return outcome;
     }
     const message = firmwareApplyFailureMessage(outcome, source.name);
-    firmwarePatternFeedback = message;
-    if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
-      refreshFirmwarePatternPreview();
-      setText(els.firmwareMessage, message);
+    if (source.random) {
+      randomPatternFeedback = message;
+      if (randomPatternContext && randomPatternContext.id === source.id) {
+        refreshRandomPatternPreview();
+        setText(els.randomMessage, message);
+      }
+    } else {
+      firmwarePatternFeedback = message;
+      if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
+        refreshFirmwarePatternPreview();
+        setText(els.firmwareMessage, message);
+      }
     }
     if (!store.getState().error) {
       store.setState({
@@ -1849,13 +1940,21 @@ export function mountSequenceEditor({
           return resolved;
         },
         (err) => {
-          const message = `Firmware pattern “${source.name}” failed: ${
+          const message = `${source.random ? 'Random Sequence' : 'Firmware pattern'} “${source.name}” failed: ${
             err && err.message ? err.message : String(err)
           }`;
-          firmwarePatternFeedback = message;
-          if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
-            setText(els.firmwareMessage, message);
-            refreshFirmwarePatternPreview();
+          if (source.random) {
+            randomPatternFeedback = message;
+            if (randomPatternContext && randomPatternContext.id === source.id) {
+              setText(els.randomMessage, message);
+              refreshRandomPatternPreview();
+            }
+          } else {
+            firmwarePatternFeedback = message;
+            if (firmwarePatternContext && firmwarePatternContext.id === source.id) {
+              setText(els.firmwareMessage, message);
+              refreshFirmwarePatternPreview();
+            }
           }
           store.setState({
             error: describeError(err),
@@ -1894,6 +1993,382 @@ export function mountSequenceEditor({
       return outcome;
     }
     return finalizeFirmwareApplyRun(outcome, { id, name });
+  }
+
+  // -------------------------------------------------------------------------
+  // Random Sequence (kind 5) Customize… dialog
+  // -------------------------------------------------------------------------
+
+  function setRandomInputValue(el, value) {
+    if (el) el.value = String(value);
+  }
+
+  function readRandomNumberField(el, label, options) {
+    const { min, max, step, scale = 1, integer = true } = options;
+    if (!el) throw new Error(`${label} input is missing.`);
+    const raw = String(el.value ?? '').trim();
+    if (raw === '') throw new Error(`${label} is required.`);
+    const value = Number(raw);
+    if (!Number.isFinite(value)) {
+      throw new Error(`${label} must be a number.`);
+    }
+    if (integer && !Number.isInteger(value)) {
+      throw new Error(`${label} must be an integer.`);
+    }
+    if (value < min || value > max) {
+      throw new Error(`${label} must be ${min}..${max}.`);
+    }
+    const steps = (value - min) / step;
+    if (Math.abs(steps - Math.round(steps)) > 1e-7) {
+      throw new Error(
+        `${label} must be on the ${step} step grid (got ${raw}).`,
+      );
+    }
+    return Math.round(value * scale);
+  }
+
+  function readRandomMaskKinds() {
+    let mask = 0;
+    if (els.randomKindGate?.checked) mask |= 0x01;
+    if (els.randomKindPing?.checked) mask |= 0x02;
+    if (els.randomKindSwell?.checked) mask |= 0x04;
+    if (els.randomKindBeat?.checked) mask |= 0x08;
+    if (mask === 0) {
+      throw new Error('Select at least one pattern kind (GATE, PING, SWELL or BEAT).');
+    }
+    return mask;
+  }
+
+  function readRandomMaskWaveforms() {
+    let mask = 0;
+    if (els.randomWaveSine?.checked) mask |= 0x01;
+    if (els.randomWaveTriangle?.checked) mask |= 0x02;
+    if (els.randomWavePulse?.checked) mask |= 0x04;
+    if (mask === 0) {
+      throw new Error('Select at least one waveform (Sine, Triangle or Pulse).');
+    }
+    return mask;
+  }
+
+  function readRandomMaskEnvelopes() {
+    let mask = 0;
+    if (els.randomEnvSine?.checked) mask |= 0x01;
+    if (els.randomEnvTriangle?.checked) mask |= 0x02;
+    if (els.randomEnvRamp?.checked) mask |= 0x04;
+    if (mask === 0) {
+      throw new Error(
+        'Select at least one swell envelope shape (Sine, Triangle or Ramp).',
+      );
+    }
+    return mask;
+  }
+
+  function readRandomMotorMask() {
+    const info = store.getState().deviceInfo;
+    const fitted =
+      info && Number.isInteger(info.active_mask) ? info.active_mask & 0x07 : 0x07;
+    // Older/simplified test harnesses may omit the motor checkboxes; default
+    // to the fitted active_mask (or all three when no INFO is available).
+    if (!els.randomMotor1 && !els.randomMotor2 && !els.randomMotor3) {
+      if (fitted === 0) {
+        throw new Error(
+          'Random Sequence unavailable: active_mask reports no fitted motors (0x00).',
+        );
+      }
+      return fitted;
+    }
+    let mask = 0;
+    if (els.randomMotor1?.checked) mask |= 0x01;
+    if (els.randomMotor2?.checked) mask |= 0x02;
+    if (els.randomMotor3?.checked) mask |= 0x04;
+    if (mask === 0) {
+      throw new Error('Select at least one motor (fitted active_mask).');
+    }
+    if (info && Number.isInteger(info.active_mask)) {
+      const fitted = info.active_mask & 0x07;
+      if (fitted === 0) {
+        throw new Error(
+          'Random Sequence unavailable: active_mask reports no fitted motors (0x00).',
+        );
+      }
+      if ((mask & ~fitted) !== 0) {
+        throw new Error(
+          `Motor mask 0x${mask.toString(16)} includes unfitted motors; active_mask is 0x${fitted
+            .toString(16)
+            .padStart(2, '0')}.`,
+        );
+      }
+    }
+    return mask;
+  }
+
+  function populateRandomPatternForm(params) {
+    const p = normalizeRandomParams(params);
+    if (els.randomMotor1) els.randomMotor1.checked = (p.motor_mask & 0x01) !== 0;
+    if (els.randomMotor2) els.randomMotor2.checked = (p.motor_mask & 0x02) !== 0;
+    if (els.randomMotor3) els.randomMotor3.checked = (p.motor_mask & 0x04) !== 0;
+    if (els.randomKindGate) els.randomKindGate.checked = (p.kind_mask & 0x01) !== 0;
+    if (els.randomKindPing) els.randomKindPing.checked = (p.kind_mask & 0x02) !== 0;
+    if (els.randomKindSwell) els.randomKindSwell.checked = (p.kind_mask & 0x04) !== 0;
+    if (els.randomKindBeat) els.randomKindBeat.checked = (p.kind_mask & 0x08) !== 0;
+    if (els.randomWaveSine) {
+      els.randomWaveSine.checked = (p.waveform_mask & 0x01) !== 0;
+    }
+    if (els.randomWaveTriangle) {
+      els.randomWaveTriangle.checked = (p.waveform_mask & 0x02) !== 0;
+    }
+    if (els.randomWavePulse) {
+      els.randomWavePulse.checked = (p.waveform_mask & 0x04) !== 0;
+    }
+    if (els.randomEnvSine) els.randomEnvSine.checked = (p.envelope_mask & 0x01) !== 0;
+    if (els.randomEnvTriangle) {
+      els.randomEnvTriangle.checked = (p.envelope_mask & 0x02) !== 0;
+    }
+    if (els.randomEnvRamp) els.randomEnvRamp.checked = (p.envelope_mask & 0x04) !== 0;
+    setRandomInputValue(els.randomDurationMin, p.duration_min_s);
+    setRandomInputValue(els.randomDurationMax, p.duration_max_s);
+    setRandomInputValue(els.randomFrequencyMin, p.frequency_min_10hz * 10);
+    setRandomInputValue(els.randomFrequencyMax, p.frequency_max_10hz * 10);
+    setRandomInputValue(els.randomRateMin, p.rate_min_half_hz / 2);
+    setRandomInputValue(els.randomRateMax, p.rate_max_half_hz / 2);
+    setRandomInputValue(els.randomDutyMin, p.duty_min_pct);
+    setRandomInputValue(els.randomDutyMax, p.duty_max_pct);
+    setRandomInputValue(els.randomDepthMin, p.depth_min_pct);
+    setRandomInputValue(els.randomDepthMax, p.depth_max_pct);
+    setRandomInputValue(els.randomAmplitudeMin, p.amplitude_min_pct);
+    setRandomInputValue(els.randomAmplitudeMax, p.amplitude_max_pct);
+  }
+
+  function readRandomPatternForm() {
+    if (!randomPatternContext) {
+      throw new Error('No Random Sequence pattern is selected.');
+    }
+    const raw = {
+      kind: FIRMWARE_PATTERN_KIND.RANDOM,
+      motor_mask: readRandomMotorMask(),
+      kind_mask: readRandomMaskKinds(),
+      waveform_mask: readRandomMaskWaveforms(),
+      envelope_mask: readRandomMaskEnvelopes(),
+      duration_min_s: readRandomNumberField(
+        els.randomDurationMin,
+        'Segment duration min',
+        { min: 1, max: 30, step: 1 },
+      ),
+      duration_max_s: readRandomNumberField(
+        els.randomDurationMax,
+        'Segment duration max',
+        { min: 1, max: 30, step: 1 },
+      ),
+      frequency_min_10hz: readRandomNumberField(
+        els.randomFrequencyMin,
+        'Carrier frequency min',
+        { min: 20, max: 250, step: 10, scale: 0.1 },
+      ),
+      frequency_max_10hz: readRandomNumberField(
+        els.randomFrequencyMax,
+        'Carrier frequency max',
+        { min: 20, max: 250, step: 10, scale: 0.1 },
+      ),
+      rate_min_half_hz: readRandomNumberField(
+        els.randomRateMin,
+        'Modulation rate min',
+        { min: 0.5, max: 10, step: 0.5, scale: 2, integer: false },
+      ),
+      rate_max_half_hz: readRandomNumberField(
+        els.randomRateMax,
+        'Modulation rate max',
+        { min: 0.5, max: 10, step: 0.5, scale: 2, integer: false },
+      ),
+      duty_min_pct: readRandomNumberField(els.randomDutyMin, 'Duty min', {
+        min: 5,
+        max: 95,
+        step: 5,
+      }),
+      duty_max_pct: readRandomNumberField(els.randomDutyMax, 'Duty max', {
+        min: 5,
+        max: 95,
+        step: 5,
+      }),
+      depth_min_pct: readRandomNumberField(els.randomDepthMin, 'Depth min', {
+        min: 0,
+        max: 100,
+        step: 5,
+      }),
+      depth_max_pct: readRandomNumberField(els.randomDepthMax, 'Depth max', {
+        min: 0,
+        max: 100,
+        step: 5,
+      }),
+      amplitude_min_pct: readRandomNumberField(
+        els.randomAmplitudeMin,
+        'Amplitude min',
+        { min: 0, max: 100, step: 5 },
+      ),
+      amplitude_max_pct: readRandomNumberField(
+        els.randomAmplitudeMax,
+        'Amplitude max',
+        { min: 0, max: 100, step: 5 },
+      ),
+    };
+    try {
+      return normalizeRandomParams(raw);
+    } catch (err) {
+      throw new Error(
+        err && err.message ? err.message : 'Invalid Random Sequence parameters.',
+      );
+    }
+  }
+
+  function refreshRandomPatternPreview() {
+    if (!randomPatternContext) {
+      currentRandomPatternPreview = {
+        valid: false,
+        params: null,
+        message: 'No Random Sequence pattern is selected.',
+      };
+      return currentRandomPatternPreview;
+    }
+    try {
+      const params = readRandomPatternForm();
+      currentRandomPatternPreview = {
+        valid: true,
+        params,
+        message: '',
+      };
+      setText(els.randomSummary, describeRandomParams(params));
+      const view = buildSequenceViewModel(store.getState());
+      const canRun = view.canRunRandomSequence;
+      const disabledReason = view.randomSequenceDisabledReason;
+      setDisabled(els.randomApply, !canRun);
+      if (els.randomApply) {
+        els.randomApply.title = canRun
+          ? 'Validate, save these Random Sequence bounds to this card and immediately start the pattern with one SET_PATTERN (kind 5).'
+          : `${disabledReason} Save stores the bounds locally without sending a command.`;
+      }
+      setDisabled(els.randomSave, false);
+      if (els.randomSave) {
+        els.randomSave.title =
+          'Validate and save these Random Sequence bounds to this card locally without sending any command.';
+      }
+      let message = randomPatternFeedback;
+      if (!message && !canRun) {
+        message = disabledReason
+          ? `${disabledReason} Save stores the bounds locally without sending a command.`
+          : '';
+      }
+      setText(els.randomMessage, message);
+      if (currentRandomPatternPreview) {
+        currentRandomPatternPreview.message = message;
+      }
+      return currentRandomPatternPreview;
+    } catch (err) {
+      const message =
+        err && err.message ? err.message : 'Invalid Random Sequence parameters.';
+      currentRandomPatternPreview = {
+        valid: false,
+        params: null,
+        message,
+      };
+      setText(els.randomSummary, '');
+      setText(els.randomMessage, message);
+      setDisabled(els.randomApply, true);
+      if (els.randomApply) els.randomApply.title = message;
+      setDisabled(els.randomSave, true);
+      if (els.randomSave) els.randomSave.title = message;
+      return currentRandomPatternPreview;
+    }
+  }
+
+  function openRandomPatternDialog(params) {
+    if (!els.randomDialog) return null;
+    randomPatternContext = {
+      id: RANDOM_SEQUENCE_PATTERN_ID,
+      name: RANDOM_SEQUENCE_NAME,
+    };
+    randomPatternFeedback = '';
+    pendingQuickConfirmFirmwareApply = null;
+    setText(els.randomTitle, `Customize ${RANDOM_SEQUENCE_NAME}`);
+    populateRandomPatternForm(params);
+    els.randomDialog.hidden = false;
+    if (typeof els.randomDialog.showModal === 'function') {
+      try {
+        if (!els.randomDialog.open) els.randomDialog.showModal();
+      } catch {
+        els.randomDialog.open = true;
+      }
+    } else {
+      els.randomDialog.open = true;
+    }
+    const preview = refreshRandomPatternPreview();
+    if (
+      els.randomDurationMin &&
+      typeof els.randomDurationMin.focus === 'function'
+    ) {
+      els.randomDurationMin.focus();
+    }
+    return preview;
+  }
+
+  function closeRandomPatternDialog() {
+    randomPatternContext = null;
+    currentRandomPatternPreview = null;
+    randomPatternFeedback = '';
+    pendingQuickConfirmFirmwareApply = null;
+    if (!els.randomDialog) return;
+    if (
+      typeof els.randomDialog.close === 'function' &&
+      els.randomDialog.open
+    ) {
+      els.randomDialog.close();
+    }
+    els.randomDialog.open = false;
+    els.randomDialog.hidden = true;
+  }
+
+  function saveRandomPatternDialog() {
+    if (!randomPatternContext) return null;
+    const preview = refreshRandomPatternPreview();
+    if (!preview.valid || !preview.params) return null;
+    const id = randomPatternContext.id;
+    const name = randomPatternContext.name;
+    persistFirmwarePatternOverride(id, preview.params);
+    showQuickPatternResult(
+      `Saved Random Sequence parameters for “${name}” to this card; no device command was sent. Try loop or Apply & run sends SET_PATTERN (kind 5) with the saved values.`,
+    );
+    closeRandomPatternDialog();
+    return preview.params;
+  }
+
+  function applyRandomPatternDialog() {
+    if (!randomPatternContext) return null;
+    const id = randomPatternContext.id;
+    const name = randomPatternContext.name;
+    const preview = refreshRandomPatternPreview();
+    if (!preview.valid || !preview.params) return null;
+    randomPatternFeedback = '';
+    const view = buildSequenceViewModel(store.getState());
+    if (!view.canRunRandomSequence) {
+      const message =
+        view.randomSequenceDisabledReason ||
+        'Random Sequence is unavailable until the device is connected and ready.';
+      randomPatternFeedback = message;
+      store.setState({
+        patternNotice: message,
+        error: describeError(new Error(message)),
+      });
+      showQuickPatternResult(message);
+      refreshRandomPatternPreview();
+      return { ok: false, message, params: { ...preview.params } };
+    }
+    const outcome = tryQuickPattern(id, {
+      firmwareApplyRun: true,
+      randomApplyRun: true,
+      params: preview.params,
+    });
+    if (outcome && (outcome.pending || outcome.cancelled)) {
+      return outcome;
+    }
+    return finalizeFirmwareApplyRun(outcome, { id, name, random: true });
   }
 
   function insertCurrentPattern() {
@@ -2033,7 +2508,10 @@ export function mountSequenceEditor({
       const preemptNote = view.playing
         ? ' The currently playing sequence will be preempted immediately (SET_PATTERN switches the device to LIVE); no sequence upload is sent.'
         : '';
-      return `${actionLabel} will send one SET_PATTERN for the firmware pattern “${info.name}”${because}.${preemptNote} Sequence editor steps are left untouched. Cancel leaves everything untouched.`;
+      const subject = options.randomPath
+        ? `the Random Sequence firmware pattern (kind 5) “${info.name}”`
+        : `the firmware pattern “${info.name}”`;
+      return `${actionLabel} will send one SET_PATTERN for ${subject}${because}.${preemptNote} Sequence editor steps are left untouched. Cancel leaves everything untouched.`;
     }
     const reasons = [];
     if (view.steps.length > 0) {
@@ -2072,6 +2550,7 @@ export function mountSequenceEditor({
       ? {
           id,
           name: info.name,
+          random: options.randomPath === true,
           params:
             options.params && typeof options.params === 'object'
               ? { ...options.params }
@@ -2157,15 +2636,21 @@ export function mountSequenceEditor({
         return `Firmware pattern “${name}” was not sent because this device firmware does not support pattern primitives.`;
       case 'pattern-probe-failed':
         return `Firmware pattern “${name}” was not sent because firmware pattern support could not be probed.`;
+      case 'pattern-probe-pending':
+        return `Firmware pattern “${name}” was not sent because firmware pattern support is still being checked.`;
+      case 'random-unsupported':
+        return `Random Sequence “${name}” was not sent because this device firmware does not support Random Sequence (requires updated firmware).`;
+      case 'random-probe-pending':
+        return `Random Sequence “${name}” was not sent because feature support is still being checked.`;
       default:
         return '';
     }
   }
 
-  function applyFirmwareCallbackResult(name, appResult) {
+  function applyFirmwareCallbackResult(name, appResult, label = 'Firmware pattern') {
     if (!appResult) {
       showQuickPatternResult(
-        `Firmware pattern “${name}” requested with SET_PATTERN; awaiting device confirmation.`,
+        `${label} “${name}” requested with SET_PATTERN; awaiting device confirmation.`,
       );
       return appResult;
     }
@@ -2173,7 +2658,7 @@ export function mountSequenceEditor({
       const message =
         (typeof appResult.message === 'string' && appResult.message) ||
         firmwareQuickRefusalMessage(name, appResult.reason) ||
-        `Firmware pattern “${name}” was not confirmed running.`;
+        `${label} “${name}” was not confirmed running.`;
       showQuickPatternResult(message);
       return appResult;
     }
@@ -2181,7 +2666,7 @@ export function mountSequenceEditor({
       showQuickPatternResult(appResult.message);
     } else {
       showQuickPatternResult(
-        `Firmware pattern “${name}” requested with SET_PATTERN; awaiting device confirmation.`,
+        `${label} “${name}” requested with SET_PATTERN; awaiting device confirmation.`,
       );
     }
     return appResult;
@@ -2282,13 +2767,146 @@ export function mountSequenceEditor({
     };
   }
 
+  function executeRandomQuickPattern(id, info) {
+    const state = store.getState();
+    let params;
+    try {
+      params = resolveRandomSequenceParams({
+        deviceInfo: state.deviceInfo,
+        status: state.status,
+        override: state.quickPatternConfigs?.[id],
+      });
+      params = normalizeFirmwarePatternEdit(params, {
+        deviceInfo: state.deviceInfo,
+      });
+    } catch (err) {
+      const message = `Random Sequence firmware parameters are invalid: ${
+        err && err.message ? err.message : String(err)
+      }`;
+      store.setState({
+        error: describeError(err),
+        patternNotice: message,
+      });
+      showQuickPatternResult(message);
+      return { ok: false, error: err };
+    }
+    if (typeof onQuickPattern !== 'function') {
+      return {
+        ok: true,
+        result: {
+          id,
+          name: info.name,
+          firmwarePattern: true,
+          randomPattern: true,
+          params,
+        },
+      };
+    }
+    showQuickPatternResult(
+      `Sending Random Sequence “${info.name}” with one SET_PATTERN (kind 5; editor steps untouched); awaiting device confirmation…`,
+    );
+    let callbackResult;
+    try {
+      callbackResult = onQuickPattern({
+        id,
+        name: info.name,
+        oneShot: false,
+        firmwarePattern: true,
+        randomPattern: true,
+        params: { ...params },
+      });
+    } catch (err) {
+      const message = `Random Sequence “${info.name}” was not sent: ${
+        err && err.message ? err.message : String(err)
+      }`;
+      store.setState({ error: describeError(err), patternNotice: message });
+      showQuickPatternResult(message);
+      return {
+        ok: false,
+        error: err,
+        result: {
+          id,
+          name: info.name,
+          firmwarePattern: true,
+          randomPattern: true,
+          params,
+        },
+      };
+    }
+    if (callbackResult && typeof callbackResult.then === 'function') {
+      return callbackResult
+        .then((resolved) => {
+          const appResult = applyFirmwareCallbackResult(
+            info.name,
+            resolved ?? null,
+            'Random Sequence',
+          );
+          return {
+            ok: appResult ? appResult.ok !== false : true,
+            result: {
+              id,
+              name: info.name,
+              firmwarePattern: true,
+              randomPattern: true,
+              params,
+            },
+            appResult,
+          };
+        })
+        .catch((err) => {
+          const message = `Random Sequence “${info.name}” failed: ${
+            err && err.message ? err.message : String(err)
+          }`;
+          store.setState({ error: describeError(err), patternNotice: message });
+          showQuickPatternResult(message);
+          return {
+            ok: false,
+            error: err,
+            result: {
+              id,
+              name: info.name,
+              firmwarePattern: true,
+              randomPattern: true,
+              params,
+            },
+          };
+        });
+    }
+    const appResult = applyFirmwareCallbackResult(
+      info.name,
+      Object.prototype.hasOwnProperty.call(callbackResult ?? {}, 'ok') ||
+        Object.prototype.hasOwnProperty.call(callbackResult ?? {}, 'message')
+        ? callbackResult
+        : null,
+      'Random Sequence',
+    );
+    return {
+      ok: appResult ? appResult.ok !== false : true,
+      result: {
+        id,
+        name: info.name,
+        firmwarePattern: true,
+        randomPattern: true,
+        params,
+      },
+      appResult: appResult ?? null,
+    };
+  }
+
   function executeQuickPattern(id) {
     const state = store.getState();
     const view = buildSequenceViewModel(state);
-    if (!view.canRunQuickPattern) {
+    const isRandom = id === RANDOM_SEQUENCE_PATTERN_ID;
+    if (isRandom) {
+      if (!view.canRunRandomSequence) {
+        return { ok: false, reason: view.randomSequenceDisabledReason };
+      }
+    } else if (!view.canRunQuickPattern) {
       return { ok: false, reason: view.quickPatternDisabledReason };
     }
-    const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
+    const info = isRandom
+      ? { ...RANDOM_SEQUENCE_INFO }
+      : getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
     if (!info) {
       const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
         field: 'pattern',
@@ -2299,6 +2917,9 @@ export function mountSequenceEditor({
     }
     if (info.oneShot && !view.canRunMaxAmpTest) {
       return { ok: false, reason: view.maxAmpTestDisabledReason };
+    }
+    if (isRandom) {
+      return executeRandomQuickPattern(id, info);
     }
     if (
       !info.oneShot &&
@@ -2398,10 +3019,17 @@ export function mountSequenceEditor({
     if (disposed) return { ok: false, reason: 'disposed' };
     const state = store.getState();
     const view = buildSequenceViewModel(state);
-    if (!view.canRunQuickPattern) {
+    const isRandom = id === RANDOM_SEQUENCE_PATTERN_ID;
+    if (isRandom) {
+      if (!view.canRunRandomSequence) {
+        return { ok: false, reason: view.randomSequenceDisabledReason };
+      }
+    } else if (!view.canRunQuickPattern) {
       return { ok: false, reason: view.quickPatternDisabledReason };
     }
-    const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
+    const info = isRandom
+      ? { ...RANDOM_SEQUENCE_INFO }
+      : getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
     if (!info) {
       const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
         field: 'pattern',
@@ -2414,9 +3042,10 @@ export function mountSequenceEditor({
       return { ok: false, reason: view.maxAmpTestDisabledReason };
     }
     const firmwarePath =
-      !info.oneShot &&
-      isFirmwareQuickPatternId(id) &&
-      patternSupportAvailable(state);
+      isRandom ||
+      (!info.oneShot &&
+        isFirmwareQuickPatternId(id) &&
+        patternSupportAvailable(state));
     if (
       info.oneShot ||
       view.playing ||
@@ -2429,6 +3058,7 @@ export function mountSequenceEditor({
         view.maxAmplitudeCeilingPct,
         {
           firmwarePath,
+          randomPath: isRandom,
           firmwareApplyRun: options.firmwareApplyRun === true,
           params: options.params,
         },
@@ -2442,7 +3072,8 @@ export function mountSequenceEditor({
       typeof options.params === 'object'
     ) {
       persistFirmwarePatternOverride(id, options.params);
-      firmwarePatternFeedback = '';
+      if (isRandom) randomPatternFeedback = '';
+      else firmwarePatternFeedback = '';
     }
     return executeQuickPattern(id);
   }
@@ -2456,7 +3087,8 @@ export function mountSequenceEditor({
     if (!id) return null;
     if (firmwareApplySource && firmwareApplySource.params) {
       persistFirmwarePatternOverride(id, firmwareApplySource.params);
-      firmwarePatternFeedback = '';
+      if (firmwareApplySource.random) randomPatternFeedback = '';
+      else firmwarePatternFeedback = '';
     }
     const outcome = executeQuickPattern(id);
     if (firmwareApplySource && firmwareApplySource.id === id) {
@@ -3030,7 +3662,58 @@ export function mountSequenceEditor({
         }
       }
     }
+    {
+      let randomDescriptionText = '';
+      try {
+        randomDescriptionText = describeRandomParams(
+          resolveRandomSequenceParams({
+            deviceInfo: currentState.deviceInfo,
+            status: currentState.status,
+            override:
+              currentState.quickPatternConfigs?.[RANDOM_SEQUENCE_PATTERN_ID],
+          }),
+        );
+      } catch (err) {
+        const savedOverride =
+          currentState.quickPatternConfigs?.[RANDOM_SEQUENCE_PATTERN_ID];
+        if (savedOverride && typeof savedOverride === 'object') {
+          try {
+            randomDescriptionText = describeRandomParams(
+              normalizeRandomParams(savedOverride),
+            );
+          } catch {
+            randomDescriptionText = `Random Sequence unavailable: ${
+              err && err.message ? err.message : String(err)
+            }`;
+          }
+        } else {
+          randomDescriptionText = `Random Sequence unavailable: ${
+            err && err.message ? err.message : String(err)
+          }`;
+        }
+      }
+      if (els.randomDescription) {
+        els.randomDescription.textContent = randomDescriptionText;
+      }
+      if (els.randomNote) {
+        els.randomNote.textContent = view.randomSequenceNoteText || '';
+      }
+      const randomCustomize = quickCustomizeButtons.get(
+        RANDOM_SEQUENCE_PATTERN_ID,
+      );
+      if (randomCustomize) {
+        setDisabled(randomCustomize, !view.canEditSteps);
+        randomCustomize.setAttribute(
+          'aria-label',
+          `Customize quick pattern: ${RANDOM_SEQUENCE_NAME}`,
+        );
+        randomCustomize.title = view.canEditSteps
+          ? 'Open the RandomParams editor (bounds and masks) prefilled with the current saved Random Sequence settings; Save stores bounds locally.'
+          : 'Wait for the current upload to finish.';
+      }
+    }
     for (const [id, button] of quickButtons) {
+      if (id === RANDOM_SEQUENCE_PATTERN_ID) continue;
       const meta = QUICK_PATTERN_INFO.find((entry) => entry.id === id);
       const info = getQuickPatternInfo(id, { ceilingPct: ceiling });
       const oneShot = Boolean(meta && meta.oneShot);
@@ -3068,6 +3751,22 @@ export function mountSequenceEditor({
               }.`
           : disabledReason;
       }
+    }
+    const randomButton = quickButtons.get(RANDOM_SEQUENCE_PATTERN_ID);
+    if (randomButton) {
+      const canRun = view.canRunRandomSequence;
+      setDisabled(randomButton, !canRun);
+      randomButton.setAttribute(
+        'aria-label',
+        `Try looping quick pattern: ${RANDOM_SEQUENCE_NAME}`,
+      );
+      randomButton.title = canRun
+        ? `Send one SET_PATTERN (kind 5) for “${RANDOM_SEQUENCE_NAME}” as a live-leased firmware pattern (no sequence upload; editor steps untouched${
+            view.playing
+              ? '; asks to confirm preempting the playing sequence'
+              : ''
+          }).`
+        : view.randomSequenceDisabledReason;
     }
     if (els.quickMaxHint) {
       setText(
@@ -3137,6 +3836,13 @@ export function mountSequenceEditor({
       els.firmwareDialog.hidden === false
     ) {
       refreshFirmwarePatternPreview();
+    }
+    if (
+      randomPatternContext &&
+      els.randomDialog &&
+      els.randomDialog.hidden === false
+    ) {
+      refreshRandomPatternPreview();
     }
     return view;
   }
@@ -3491,6 +4197,76 @@ export function mountSequenceEditor({
     els.firmwareDialog.addEventListener('cancel', onDialogDismiss);
   }
 
+  if (els.randomClose) {
+    els.randomClose.addEventListener('click', () => closeRandomPatternDialog());
+  }
+  if (els.randomCancel) {
+    els.randomCancel.addEventListener('click', () => closeRandomPatternDialog());
+  }
+  if (els.randomApply) {
+    els.randomApply.addEventListener('click', () => {
+      if (els.randomApply.disabled) return;
+      const outcome = applyRandomPatternDialog();
+      if (outcome && typeof outcome.catch === 'function') {
+        outcome.catch((err) => {
+          store.setState({ error: describeError(err) });
+        });
+      }
+    });
+  }
+  if (els.randomSave) {
+    els.randomSave.addEventListener('click', () => {
+      if (els.randomSave.disabled) return;
+      saveRandomPatternDialog();
+    });
+  }
+  for (const control of [
+    els.randomMotor1,
+    els.randomMotor2,
+    els.randomMotor3,
+    els.randomKindGate,
+    els.randomKindPing,
+    els.randomKindSwell,
+    els.randomKindBeat,
+    els.randomWaveSine,
+    els.randomWaveTriangle,
+    els.randomWavePulse,
+    els.randomEnvSine,
+    els.randomEnvTriangle,
+    els.randomEnvRamp,
+    els.randomDurationMin,
+    els.randomDurationMax,
+    els.randomFrequencyMin,
+    els.randomFrequencyMax,
+    els.randomRateMin,
+    els.randomRateMax,
+    els.randomDutyMin,
+    els.randomDutyMax,
+    els.randomDepthMin,
+    els.randomDepthMax,
+    els.randomAmplitudeMin,
+    els.randomAmplitudeMax,
+  ]) {
+    if (!control) continue;
+    const onEdit = () => {
+      randomPatternFeedback = '';
+      refreshRandomPatternPreview();
+    };
+    control.addEventListener('input', onEdit);
+    control.addEventListener('change', onEdit);
+  }
+  if (els.randomDialog) {
+    const onDialogDismiss = () => {
+      randomPatternContext = null;
+      currentRandomPatternPreview = null;
+      randomPatternFeedback = '';
+      pendingQuickConfirmFirmwareApply = null;
+      els.randomDialog.hidden = true;
+    };
+    els.randomDialog.addEventListener('close', onDialogDismiss);
+    els.randomDialog.addEventListener('cancel', onDialogDismiss);
+  }
+
   for (const [id, button] of quickButtons) {
     button.addEventListener('click', () => {
       if (button.disabled) return;
@@ -3563,6 +4339,12 @@ export function mountSequenceEditor({
     applyFirmwarePatternDialog,
     saveFirmwarePatternDialog,
     getFirmwarePatternPreview: () => currentFirmwarePatternPreview,
+    openRandomPatternDialog,
+    closeRandomPatternDialog,
+    refreshRandomPatternPreview,
+    applyRandomPatternDialog,
+    saveRandomPatternDialog,
+    getRandomPatternPreview: () => currentRandomPatternPreview,
     insertCurrentPattern,
     removeInsertedPattern,
     undoPatternEdit,

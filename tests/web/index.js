@@ -11,3 +11,4 @@ import './preset.test.mjs';
 import './global.test.mjs';
 import './pattern-protocol.test.mjs';
 import './firmware-patterns.test.mjs';
+import './random-sequence.test.mjs';

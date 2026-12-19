@@ -1375,7 +1375,10 @@ test('initApp mounts motor panel and wires waveform/slider events to SET_MOTOR a
     const afterWaveform = commands
       .slice(3)
       .map((command) => command.opcode)
-      .filter((opcode) => opcode !== OPCODE.GET_PATTERN);
+      .filter(
+        (opcode) =>
+          opcode !== OPCODE.GET_PATTERN && opcode !== OPCODE.GET_FEATURES,
+      );
     assert.deepEqual(afterWaveform, [OPCODE.SET_MOTOR, OPCODE.SET_RUN]);
     const setMotor = commands.at(-2);
     assert.equal(setMotor.args.motor_index, 1);

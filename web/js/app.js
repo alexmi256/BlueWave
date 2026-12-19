@@ -12,10 +12,12 @@ import {
   DEFAULT_MOTOR_PARAMS,
   ERR_NOT_READY,
   ERR_UNKNOWN_OPCODE,
+  FEATURE_RANDOM_PATTERN,
   LOOP_MODE,
   MOTOR_COUNT,
   MODE,
   OPCODE,
+  PATTERN_KIND,
   RAMP_MIN_MS,
   STATUS_FLAG,
   WAVEFORM,
@@ -88,6 +90,11 @@ import {
   normalizeFirmwarePatternEdit,
   resolveQuickPatternFirmwareParams,
 } from './firmware-patterns.js';
+import {
+  RANDOM_SEQUENCE_PATTERN_ID,
+  randomPatternSupportedFromFeatures,
+  resolveRandomSequenceParams,
+} from './random-patterns.js';
 
 export const DISCONNECT_NOTE =
   'Disconnected. Live output stops on the device; a started sequence keeps playing. Click Connect to reconnect.';
@@ -113,6 +120,8 @@ export const INITIAL_APP_STATE = Object.freeze({
   patternSupport: 'unknown',
   patternProbeError: null,
   patternStatus: Object.freeze(createInactivePatternStatus()),
+  randomPatternSupported: false,
+  randomPatternProbePending: false,
   patternBusy: false,
   patternNotice: '',
   quickPatternConfigs: Object.freeze({}),
@@ -741,6 +750,30 @@ export function initApp(doc = document) {
     }
   }
 
+  async function probeRandomPatternSupport(current) {
+    try {
+      const response = await current.transport.sendCommand(OPCODE.GET_FEATURES);
+      if (session !== current || !current.connected) return null;
+      const supported = randomPatternSupportedFromFeatures(response.value);
+      store.setState({
+        randomPatternSupported: supported,
+        randomPatternProbePending: false,
+      });
+      return supported;
+    } catch (error) {
+      if (session !== current || !current.connected) return null;
+      if (error && error.kind === 'disconnected') return null;
+      // Older firmware returns ERR_UNKNOWN_OPCODE; timeouts/errors during the
+      // stateless feature probe mean Random Sequence is unavailable, without
+      // breaking the other controls or the nine sequence/firmware quick presets.
+      store.setState({
+        randomPatternSupported: false,
+        randomPatternProbePending: false,
+      });
+      return false;
+    }
+  }
+
   function schedulePatternRefreshFromNotification() {
     if (patternNotificationRefreshRunning) {
       patternNotificationRefreshQueued = true;
@@ -837,7 +870,24 @@ export function initApp(doc = document) {
     if (!state.deviceInfo || !state.status) {
       return { ok: false, reason: 'not-ready' };
     }
+    const isRandomRequest =
+      id === RANDOM_SEQUENCE_PATTERN_ID ||
+      request.randomPattern === true ||
+      (request.params &&
+        typeof request.params === 'object' &&
+        request.params.kind === PATTERN_KIND.RANDOM);
+    if (isRandomRequest) {
+      if (state.randomPatternProbePending) {
+        return { ok: false, reason: 'random-probe-pending' };
+      }
+      if (!state.randomPatternSupported) {
+        return { ok: false, reason: 'random-unsupported' };
+      }
+    }
     if (state.patternSupport !== 'supported') {
+      if (state.patternSupport === 'unknown') {
+        return { ok: false, reason: 'pattern-probe-pending' };
+      }
       if (state.patternSupport === 'error') {
         return { ok: false, reason: 'pattern-probe-failed' };
       }
@@ -848,11 +898,17 @@ export function initApp(doc = document) {
       const info = state.deviceInfo;
       const raw =
         request.params ??
-        resolveQuickPatternFirmwareParams(id, {
-          deviceInfo: info,
-          status: state.status,
-          override: state.quickPatternConfigs?.[id],
-        });
+        (isRandomRequest
+          ? resolveRandomSequenceParams({
+              deviceInfo: info,
+              status: state.status,
+              override: state.quickPatternConfigs?.[id],
+            })
+          : resolveQuickPatternFirmwareParams(id, {
+              deviceInfo: info,
+              status: state.status,
+              override: state.quickPatternConfigs?.[id],
+            }));
       params = normalizeFirmwarePatternEdit(raw, { deviceInfo: info });
     } catch (error) {
       const described = describeError(error);
@@ -2253,6 +2309,8 @@ export function initApp(doc = document) {
       patternSupport: 'unknown',
       patternProbeError: null,
       patternStatus: createInactivePatternStatus(),
+      randomPatternSupported: false,
+      randomPatternProbePending: false,
       patternBusy: false,
       patternNotice: '',
     });
@@ -2287,6 +2345,8 @@ export function initApp(doc = document) {
             patternSupport: 'unknown',
             patternProbeError: null,
             patternStatus: createInactivePatternStatus(),
+            randomPatternSupported: false,
+            randomPatternProbePending: false,
             patternBusy: false,
             patternNotice: '',
           };
@@ -2317,6 +2377,8 @@ export function initApp(doc = document) {
         globalNotice: '',
         sequenceUpload: createIdleUploadState(),
         presetLibrary: createInitialPresetLibraryState(),
+        randomPatternSupported: false,
+        randomPatternProbePending: true,
       });
 
       const infoResponse = await opened.transport.sendCommand(OPCODE.INFO);
@@ -2380,7 +2442,12 @@ export function initApp(doc = document) {
       // Feature-detect firmware pattern primitives once per connection. Older
       // firmware rejects GET_PATTERN with ERR_UNKNOWN_OPCODE/ERR_NOT_READY;
       // that keeps the sequence-upload Quick pattern fallback.
-      await probePatternSupport(opened);
+      // Also probe GET_FEATURES (stateless) for Random Sequence kind 5 support;
+      // errors/timeouts simply leave Random Sequence unavailable.
+      await Promise.all([
+        probePatternSupport(opened),
+        probeRandomPatternSupport(opened),
+      ]);
     } catch (error) {
       const described = describeError(error);
       if (session && session.connected) {
@@ -2405,6 +2472,8 @@ export function initApp(doc = document) {
           patternSupport: 'unknown',
           patternProbeError: null,
           patternStatus: createInactivePatternStatus(),
+          randomPatternSupported: false,
+          randomPatternProbePending: false,
           patternBusy: false,
           patternNotice: '',
         });
