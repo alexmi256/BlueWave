@@ -98,6 +98,8 @@ typedef struct {
     bool pattern_has_prev;
     bw_synth_glide_t pattern_blend_q16;    /* prev -> cur crossfade */
     bw_synth_glide_t pattern_presence_q16; /* live -> pattern crossfade */
+    bool output_gate_cleanup_pending;      /* finish silence fade at gate==0 */
+    bool output_gate_auto_reopen;          /* PATTERN_OFF reopens silent gate */
 } bw_synth_t;
 
 /* Defaults from docs/protocol.md sections 5.1-5.2. */
@@ -169,14 +171,16 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
  * soft start, preserves carrier phase continuity across pattern switches and
  * crossfades from the current output over params->ramp_ms. Stored live motor
  * targets are never modified. clear_pattern fades the pattern out over
- * ramp_ms revealing the live/sequence layer underneath; pattern_active turns
- * false immediately for status purposes. silence_live fades the live layer to
- * silence over ramp_ms without changing stored targets (PATTERN_OFF/stop).
+ * ramp_ms revealing the live/sequence layer underneath (live/sequence
+ * preemption); pattern_active turns false immediately for status purposes.
+ * pattern_off fades the current mixed output to exact silence over ramp_ms while
+ * keeping the hidden live layer muted (PATTERN_OFF), then reopens the silent
+ * gate so stored targets are not exposed.
  */
 bool bw_synth_set_pattern(bw_synth_t *synth,
                           const bw_pattern_params_t *params);
 bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms);
-bool bw_synth_silence_live(bw_synth_t *synth, uint16_t ramp_ms);
+bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms);
 bool bw_synth_pattern_active(const bw_synth_t *synth);
 const bw_pattern_params_t *bw_synth_pattern_params(const bw_synth_t *synth);
 

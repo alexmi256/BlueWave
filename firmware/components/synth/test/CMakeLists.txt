@@ -36,6 +36,9 @@ set(SYNTH_TESTS
     synth_pattern_gate_mask
     synth_pattern_beat_ceiling
     synth_pattern_ramps_and_stop
+    synth_pattern_stop_no_live_leak
+    synth_pattern_amplitude_switch
+    synth_pattern_restart_during_stop_ramp
 )
 
 foreach(test_name ${SYNTH_TESTS})

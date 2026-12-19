@@ -448,9 +448,9 @@ static bool apply_pattern_off(bw_exec_t *exec,
         return false;
     }
     uint16_t ramp_ms = command->args.pattern_off.ramp_ms;
-    (void)bw_synth_clear_pattern(&exec->synth, ramp_ms);
-    /* PATTERN_OFF goes to silence (IDLE), not back to stored live targets. */
-    (void)bw_synth_silence_live(&exec->synth, ramp_ms);
+    /* PATTERN_OFF fades the current mix to silence and keeps stored live
+     * targets hidden; mode IDLE preserves run_latch=1. */
+    (void)bw_synth_pattern_off(&exec->synth, ramp_ms);
     if (exec->mode == BW_MODE_LIVE) {
         exec->mode = BW_MODE_IDLE;
     }

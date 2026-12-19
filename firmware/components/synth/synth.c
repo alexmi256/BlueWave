@@ -241,6 +241,8 @@ void bw_synth_init(bw_synth_t *synth)
     glide_init(&synth->pattern_presence_q16, 0);
     synth->pattern_on = false;
     synth->pattern_has_prev = false;
+    synth->output_gate_cleanup_pending = false;
+    synth->output_gate_auto_reopen = false;
 }
 
 bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
@@ -260,7 +262,16 @@ bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
         return true;
     }
 
-    start_voice_glides(v, &target, ramp_samples(target.ramp_ms));
+    uint32_t samples = ramp_samples(target.ramp_ms);
+    if (synth->output_gate_cleanup_pending) {
+        /* Interrupt a PATTERN_OFF fade from the current output level. */
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+        glide_start(&synth->pattern_presence_q16, 0, samples);
+    }
+
+    start_voice_glides(v, &target, samples);
     return true;
 }
 
@@ -300,16 +311,29 @@ bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms)
     synth->global.run_latch = run_flag;
 
     uint32_t samples = ramp_samples(ramp_ms);
-    int32_t target = run_flag ? Q16_ONE : 0;
-    glide_start(&synth->output_gate_q16, target, samples);
-
     if (run_flag == 0u) {
-        /* SET_RUN(0)/ALL_STOP stops a pattern and prevents resume on SET_RUN(1). */
+        /* SET_RUN(0)/ALL_STOP fades the current mix to silence through the
+         * output gate; pattern presence is held until gate==0 so hidden live
+         * targets cannot leak during the ramp. */
         synth->pattern_on = false;
-        glide_start(&synth->pattern_presence_q16, 0, samples);
+        synth->output_gate_cleanup_pending = true;
+        synth->output_gate_auto_reopen = false;
+        glide_start(&synth->output_gate_q16, 0, samples);
+        return true;
     }
 
-    if (run_flag != 0u && was_running == 0u) {
+    synth->output_gate_cleanup_pending = false;
+    synth->output_gate_auto_reopen = false;
+    if (!synth->pattern_on &&
+        (synth->pattern_presence_q16.current != 0 ||
+         synth->pattern_presence_q16.remaining != 0u)) {
+        /* Resuming live output from an interrupted pattern stop: fade any
+         * residual pattern out to the stored live layer. */
+        glide_start(&synth->pattern_presence_q16, 0, samples);
+    }
+    glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+
+    if (was_running == 0u) {
         /* Resuming from STOPPED: glide all stored targets over the command ramp. */
         for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
             bw_synth_voice_t *v = &synth->voices[voice];
@@ -352,20 +376,33 @@ bool bw_synth_set_pattern(bw_synth_t *synth,
         return false;
     }
     uint32_t samples = ramp_samples(target.ramp_ms);
+    bool gate_zero = synth->output_gate_q16.current == 0;
+    bool was_cleanup = synth->output_gate_cleanup_pending;
 
     if (synth->global.run_latch == 0u) {
-        /* Explicit pattern start overrides a stopped latch. Open the gate and
-         * silence the live layer so stored live targets never leak through. */
+        /* Explicit pattern start overrides a stopped latch. Resume from the
+         * current gate level when interrupted mid-stop ramp; only silence the
+         * hidden live layer while the gate is already exactly closed. */
         synth->global.run_latch = 1u;
-        /* Gate is still closed here, so silencing the live layer immediately
-         * cannot click and guarantees stored live targets never leak in. */
-        silence_live_glides(synth, 0u);
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        if (gate_zero) {
+            silence_live_glides(synth, 0u);
+        }
         glide_start(&synth->output_gate_q16, Q16_ONE, samples);
         int32_t master_target =
             synth->global.mute
                 ? 0
                 : (int32_t)synth->global.master_amplitude_pct * Q16_ONE;
         glide_start(&synth->master_gain_q16, master_target, samples);
+    } else if (was_cleanup) {
+        /* Interrupt a PATTERN_OFF fade from the current output level. */
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        if (gate_zero) {
+            silence_live_glides(synth, 0u);
+        }
+        glide_start(&synth->output_gate_q16, Q16_ONE, samples);
     }
 
     bool had_pattern = synth->pattern_on ||
@@ -400,12 +437,15 @@ bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms)
     return was_on;
 }
 
-bool bw_synth_silence_live(bw_synth_t *synth, uint16_t ramp_ms)
+bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms)
 {
-    if (synth == NULL) {
+    if (synth == NULL || !synth->pattern_on) {
         return false;
     }
-    silence_live_glides(synth, ramp_samples(ramp_ms));
+    synth->pattern_on = false;
+    synth->output_gate_cleanup_pending = true;
+    synth->output_gate_auto_reopen = true;
+    glide_start(&synth->output_gate_q16, 0, ramp_samples(ramp_ms));
     return true;
 }
 
@@ -488,6 +528,21 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
         } else if (gate_q16 > Q16_ONE) {
             gate_q16 = Q16_ONE;
         }
+        if (synth->output_gate_cleanup_pending && gate_q16 == 0) {
+            /* Fade complete at exact zero: finish cleanup while muted. */
+            bool reopen = synth->output_gate_auto_reopen;
+            synth->output_gate_cleanup_pending = false;
+            synth->output_gate_auto_reopen = false;
+            synth->pattern_on = false;
+            synth->pattern_has_prev = false;
+            glide_init(&synth->pattern_presence_q16, 0);
+            glide_init(&synth->pattern_blend_q16, Q16_ONE);
+            if (reopen) {
+                silence_live_glides(synth, 0u);
+                glide_init(&synth->output_gate_q16, Q16_ONE);
+                gate_q16 = Q16_ONE;
+            }
+        }
 
         int32_t presence_q16 = 0;
         int32_t blend_q16 = Q16_ONE;
@@ -517,15 +572,28 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             }
         }
 
-        int32_t pattern_amp_q16 =
+        int32_t pattern_amp_cur =
             (int32_t)synth->pattern_cur.params.amplitude_pct * Q16_ONE;
-        int32_t pattern_effective_pct_q16 =
-            (int32_t)(((int64_t)pattern_amp_q16 * (int64_t)master_q16) /
+        int32_t pattern_effective_cur =
+            (int32_t)(((int64_t)pattern_amp_cur * (int64_t)master_q16) /
                       ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
-        if (pattern_effective_pct_q16 < 0) {
-            pattern_effective_pct_q16 = 0;
-        } else if (pattern_effective_pct_q16 > ceiling_q16) {
-            pattern_effective_pct_q16 = ceiling_q16;
+        if (pattern_effective_cur < 0) {
+            pattern_effective_cur = 0;
+        } else if (pattern_effective_cur > ceiling_q16) {
+            pattern_effective_cur = ceiling_q16;
+        }
+        int32_t pattern_effective_prev = pattern_effective_cur;
+        if (synth->pattern_has_prev) {
+            int32_t pattern_amp_prev =
+                (int32_t)synth->pattern_prev.params.amplitude_pct * Q16_ONE;
+            pattern_effective_prev =
+                (int32_t)(((int64_t)pattern_amp_prev * (int64_t)master_q16) /
+                          ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
+            if (pattern_effective_prev < 0) {
+                pattern_effective_prev = 0;
+            } else if (pattern_effective_prev > ceiling_q16) {
+                pattern_effective_prev = ceiling_q16;
+            }
         }
 
         for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
@@ -570,18 +638,35 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             if (pattern_path) {
                 int32_t cur_sample =
                     bw_pattern_state_sample(&synth->pattern_cur, voice);
-                int64_t pattern_wave = (int64_t)cur_sample;
+                int64_t pattern_scaled;
                 if (synth->pattern_has_prev) {
                     int32_t prev_sample =
                         bw_pattern_state_sample(&synth->pattern_prev, voice);
-                    pattern_wave =
-                        ((int64_t)prev_sample * (Q16_ONE - blend_q16) +
-                         (int64_t)cur_sample * blend_q16) /
-                        Q16_ONE;
+                    int64_t prev_scaled =
+                        scale_to_pcm(prev_sample, pattern_effective_prev,
+                                     gate_q16, scale_denominator);
+                    int64_t cur_scaled =
+                        scale_to_pcm(cur_sample, pattern_effective_cur,
+                                     gate_q16, scale_denominator);
+                    int64_t blended =
+                        prev_scaled * (Q16_ONE - blend_q16) +
+                        cur_scaled * blend_q16;
+                    if (blended >= 0) {
+                        pattern_scaled = (blended + Q16_ONE / 2) / Q16_ONE;
+                    } else {
+                        pattern_scaled =
+                            -(((-blended) + Q16_ONE / 2) / Q16_ONE);
+                    }
+                    if (pattern_scaled > BW_SYNTH_PCM_MAX) {
+                        pattern_scaled = BW_SYNTH_PCM_MAX;
+                    } else if (pattern_scaled < -BW_SYNTH_PCM_MAX) {
+                        pattern_scaled = -BW_SYNTH_PCM_MAX;
+                    }
+                } else {
+                    pattern_scaled =
+                        scale_to_pcm(cur_sample, pattern_effective_cur,
+                                     gate_q16, scale_denominator);
                 }
-                int64_t pattern_scaled =
-                    scale_to_pcm(pattern_wave, pattern_effective_pct_q16,
-                                 gate_q16, scale_denominator);
                 int64_t combined =
                     (scaled * (Q16_ONE - presence_q16) +
                      pattern_scaled * presence_q16);
