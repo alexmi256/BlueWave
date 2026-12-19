@@ -183,19 +183,37 @@ Every board is wired the same way except for the `GAIN` pin:
   channel on all boards; with only A1 populated it receives whatever the standard backend puts in
   the left slot. No rewire is needed when switching to TDM.
 
-### 3.1 TDM frame format (firmware backend `tdm8_16`)
+### 3.1 TDM frame format (firmware backend `tdm8_16`, issue #15)
 
 | Parameter | Value | Why |
 |---|---|---|
 | Sample rate (LRCLK) | 16 000 Hz | Supported by MAX98357A (valid LRCLK list: 8/16/32/44.1/48/88.2/96 kHz); enough for the haptic band and the synth ceiling; matches hapStak's clips |
 | Data bit width / slot bit width | 16 / 16 | TDM mode requires 16- or 32-bit slots |
 | Total slots per frame | 8 | MAX98357A TDM is 8-channel; also the ESP32-S3 maximum for 16-bit slots |
-| Slot mask | slots 0, 1, 2 active | Motor 1/2/3 = board A1/A2/A3 |
-| Slots 3–7 | zero samples | Unused channels must stay silent |
+| Slot mask | slots 0, 1, 2 enabled (`0x07`) | Motor 1/2/3 = board A1/A2/A3 |
+| Slots 3–7 | zero | Inactive TDM slots transmit zero (`tx_tdm_chanN_en = 0`); DMA holds only the enabled slots because `skip_mask` is false |
 | `skip_mask` | false | Keep a fixed 8-slot (128 BCLK) frame |
-| Frame sync format | PCM-short, 1-BCLK WS pulse | Matches MAX98357A TDM auto-detection ("short channel sync pulse on LRCLK") |
+| Frame sync format | PCM-short, 1-BCLK WS pulse (`ws_width = 1`) | Matches MAX98357A TDM auto-detection ("short channel sync pulse on LRCLK") |
 | Frame length | 128 BCLK; BCLK = 2.048 MHz | 8 × 16 bits × 16 kHz |
+| Active mask reported in `INFO`/status | `0x07` | Motors 1–3 fitted; `std_bringup` reports `0x01` |
 | Gain | 12 dB fixed | MAX98357A TDM mode |
+
+Firmware implementation status (2026-12-19, issue #15):
+
+- **✅ Implemented (build/host-tested, hardware bench pending):** `firmware/components/i2s_out`
+  provides the compile-time `std_bringup` (default) and `tdm8_16` profiles, sharing the three-voice
+  synth render seam on `I2S0` master TX, GPIO4 BCLK / GPIO5 WS / GPIO6 DIN, no MCLK, 16 kHz,
+  16-bit data/slots, 8 total slots, PCM-short (`ws_width = 1`), `slot_mask = 0x07`,
+  `skip_mask = false`, `total_slot = 8`, `mclk_multiple = 384` (BCLK 2.048 MHz exact). The driver
+  DMA stream carries the three enabled slot samples per frame (6 B/frame) and the peripheral forces
+  slots 3–7 to zero; host tests assert 128 BCLK/frame, 2.048 MHz BCLK, slot mapping 0–2 and zeros
+  in 3–7, and `active_mask` `0x01` vs `0x07`. Build with `idf.py -DBW_I2S_PROFILE=tdm8_16 build`
+  from `firmware/` (default remains `std_bringup` until the bench check passes).
+- **⬜ Pending bench verification (F4/#15):** wire the #9 harness (section 4.8), run the
+  channel-isolation test and capture BCLK/WS/DIN if an analyzer is available; record method,
+  build commit, wiring, observations and date in `docs/media/F4/README.md` and `docs/media/F4/`.
+  The `SD`/`GAIN` strap table in section 3 remains assumed until that isolation table is
+  recorded; no logic-analyzer capture or isolation result is claimed yet.
 
 Note the ESP32-S3 limit: it supports at most 4 slots at 32-bit width (and 8 at 16-bit), so the
 MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this chip. Do not
@@ -204,7 +222,9 @@ MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this c
 ### 3.2 Bring-up format (firmware backend `std_bringup`)
 
 Standard I2S (Philips), stereo 2-slot frame, 16-bit, 16 kHz, mono data placed in the left slot, MCLK
-unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the final multi-motor mode.
+unused. `active_mask = 0x01`. Motor 1/A1 only. This exists to prove the chain (F1) and is not the
+final multi-motor mode. Both profiles are compile-time selected by `BW_I2S_PROFILE` (`std_bringup`
+default until F4 bench validation) with identical GPIO4/5/6 wiring.
 
 ## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
 
@@ -684,5 +704,5 @@ discharged (power down before touching any wire).
 | Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |
 | Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
 | Preset NVS namespace, partition and budget | F7 (#18) | `firmware/partitions.csv` (256 KiB `nvs` at `0x310000`), namespace `bw_presets` (`slot00`..`slot15`, `autoplay`), budget in `docs/02-architecture.md` §3.6 |
-| TDM frame scope captures & channel isolation | F4 | docs/media/F4/ + comment |
+| TDM frame scope captures & channel isolation | F4 (#15) | Pending bench: docs/media/F4/README.md + issue comment |
 | Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |

@@ -1,6 +1,8 @@
 #ifndef BLUEWAVE_BRINGUP_CONFIG_H
 #define BLUEWAVE_BRINGUP_CONFIG_H
 
+#include "i2s_frame.h"
+
 /*
  * F1 single-motor bring-up constants (issue #12).
  *
@@ -16,23 +18,23 @@
  *  - Amplitude/ramp: docs/05-hardware.md sections 4.1 and 4.7 (provisional
  *    <= 10 % digital full scale until H5 temperature checks; ramp >= 100 ms).
  *
- * F2 will move the shared safety limits into one firmware limits header;
- * until then these stay local to firmware/main/.
+ * Pin, rate and frame constants live once in i2s_frame.h and are shared by
+ * the std_bringup and tdm8_16 output profiles.
  */
 
-#define BW_BRINGUP_PROFILE_NAME "std_bringup"
+#define BW_BRINGUP_PROFILE_NAME     BW_I2S_STD_PROFILE_NAME
 
-#define BW_BRINGUP_I2S_PORT_NUM     0
-#define BW_BRINGUP_GPIO_BCLK        4
-#define BW_BRINGUP_GPIO_WS          5
-#define BW_BRINGUP_GPIO_DOUT        6
+#define BW_BRINGUP_I2S_PORT_NUM     BW_I2S_PORT_NUM
+#define BW_BRINGUP_GPIO_BCLK        BW_I2S_GPIO_BCLK
+#define BW_BRINGUP_GPIO_WS          BW_I2S_GPIO_WS
+#define BW_BRINGUP_GPIO_DOUT        BW_I2S_GPIO_DOUT
 
-#define BW_BRINGUP_SAMPLE_RATE_HZ   16000
-#define BW_BRINGUP_BIT_WIDTH        16
+#define BW_BRINGUP_SAMPLE_RATE_HZ   BW_I2S_SAMPLE_RATE_HZ
+#define BW_BRINGUP_BIT_WIDTH        BW_I2S_DATA_BITS
 
 /* Fitted slots reported in DeviceInfo/Status: std_bringup drives motor 1 on
- * the left slot only (bit 0); tdm8_16 (F4) will report 0x07. */
-#define BW_BRINGUP_ACTIVE_MASK      0x01u
+ * the left slot only (bit 0); the compile-time tdm8_16 profile reports 0x07. */
+#define BW_BRINGUP_ACTIVE_MASK      BW_I2S_STD_ACTIVE_MASK
 
 /* Start frequency (Hz); must stay within the 20-1000 Hz drive range. */
 #define BW_BRINGUP_START_FREQ_HZ    65

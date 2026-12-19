@@ -15,4 +15,5 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/ble_srv/test ble_exec
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/synth/test synth)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/sequencer/test sequencer)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/presets/test presets)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/i2s_out/test i2s_out)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../main/test control)
