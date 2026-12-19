@@ -26,6 +26,13 @@ import {
   updateMotorEnabled,
   updateMotorWaveform,
 } from './motor-controls.js';
+import {
+  applyPhaseLinkChange,
+  canLinkPhase,
+  effectiveAmplitudeDetails,
+  formatEffectiveAmplitude,
+  normalizeGlobalControls,
+} from './global-controls.js';
 
 export const WAVEFORM_OPTIONS = Object.freeze([
   Object.freeze({ value: WAVEFORM.OFF, label: 'Off' }),
@@ -100,6 +107,15 @@ export function buildPanelViewModel(state, index) {
   }
 
   const rangeSource = info ? 'from device info' : 'protocol defaults';
+  const globalControls = normalizeGlobalControls(safeState.global, limits);
+  const effectiveAmplitude = effectiveAmplitudeDetails(
+    motor,
+    globalControls,
+    limits,
+  );
+  const phaseLinked = Boolean(
+    globalControls.phase_locked && canLinkPhase(info?.active_mask),
+  );
   const hints = {
     frequency_hz: `${limits.frequency_min_hz}–${limits.frequency_max_hz} Hz (${rangeSource}).`,
     amplitude_pct: `0–${limits.amplitude_max_pct} % requested; firmware clamps effective output to ${limits.amplitude_ceiling_pct} % (${rangeSource}).`,
@@ -125,6 +141,10 @@ export function buildPanelViewModel(state, index) {
     fittedText: info ? (fitted ? 'Fitted' : 'Not fitted') : 'Unknown',
     activeMask: info && typeof info.active_mask === 'number' ? info.active_mask : null,
     amplitudeNote: `Motor ${motorNumber} requests ${motor.amplitude_pct} %; the device's hard ceiling is ${limits.amplitude_ceiling_pct} %.`,
+    global: globalControls,
+    effectiveAmplitude,
+    effectiveAmplitudeText: `Effective output: ${formatEffectiveAmplitude(effectiveAmplitude)}.`,
+    phaseLinked,
   };
 }
 
@@ -235,6 +255,7 @@ export function mountMotorPanel({
   const fieldset = find(root, '[data-role="fieldset"]');
   const stateLine = find(root, '[data-role="state"]');
   const fittedBadge = find(root, '[data-role="fitted-badge"]');
+  const effectiveLine = find(root, '[data-role="effective-amplitude"]');
   const enabledInput = find(root, '[data-control="enabled"]');
   const waveformSelect = find(root, '[data-control="waveform"]');
 
@@ -310,6 +331,15 @@ export function mountMotorPanel({
 
     if (fieldset) fieldset.disabled = view.disabled;
     if (stateLine) stateLine.textContent = view.stateText;
+    if (effectiveLine) {
+      effectiveLine.textContent = view.effectiveAmplitudeText;
+      if (effectiveLine.dataset) {
+        effectiveLine.dataset.effectivePct = String(
+          view.effectiveAmplitude.effective_pct,
+        );
+        effectiveLine.dataset.phaseLinked = view.phaseLinked ? 'true' : 'false';
+      }
+    }
     if (fittedBadge) {
       fittedBadge.textContent = view.fittedText;
       fittedBadge.hidden = view.activeMask === null || view.fitted;
@@ -423,6 +453,41 @@ export function mountMotorPanel({
       return;
     }
     const limits = controlLimitsFromInfo(state.deviceInfo);
+    if (field === 'phase_deg') {
+      const activeMask =
+        state.deviceInfo && typeof state.deviceInfo.active_mask === 'number'
+          ? state.deviceInfo.active_mask
+          : 0;
+      const linked = Boolean(
+        normalizeGlobalControls(state.global, limits).phase_locked &&
+          canLinkPhase(activeMask),
+      );
+      if (linked) {
+        const linkedResult = applyPhaseLinkChange(
+          state.motors,
+          index,
+          rawValue,
+          { limits, activeMask, linked: true },
+        );
+        if (linkedResult.value === null) {
+          render(store.getState());
+          return;
+        }
+        if (linkedResult.changes.length > 0) {
+          store.setState({ motors: linkedResult.motors });
+          for (const change of linkedResult.changes) {
+            if (typeof onUpdate === 'function') {
+              onUpdate(change.index, {
+                motor: change.motor,
+                ensureRun: false,
+              });
+            }
+          }
+        }
+        render(store.getState());
+        return;
+      }
+    }
     const result = applyMotorControl(
       state.motors,
       index,
@@ -492,6 +557,7 @@ export function mountMotorPanel({
       fieldset,
       stateLine,
       fittedBadge,
+      effectiveLine,
       enabledInput,
       waveformSelect,
       fieldElements,
