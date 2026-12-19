@@ -10,6 +10,8 @@
 
 import { MOTOR_COUNT } from './protocol.js';
 import {
+  ROTATE_ALL_MAX_DEG,
+  ROTATE_ALL_MIN_DEG,
   buildGlobalControlsViewModel,
   clampGlobalMasterAmplitude,
   clampGlobalRampMs,
@@ -17,8 +19,12 @@ import {
   rotateAllPhases,
 } from './global-controls.js';
 import {
+  CONTROL_LIMITS_DEFAULT,
+  UI_SLIDER_STEP,
   controlLimitsFromInfo,
   parseControlValue,
+  snapControlValueToStep,
+  snapIntToStep,
 } from './motor-controls.js';
 
 function byId(doc, id) {
@@ -128,7 +134,7 @@ export function mountGlobalControls({
       if (!control) continue;
       control.min = '0';
       control.max = '100';
-      control.step = isSlider ? '5' : '1';
+      control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
       control.value = String(view.masterAmplitudePct);
       control.disabled = view.disabled;
     }
@@ -150,7 +156,7 @@ export function mountGlobalControls({
       if (!control) continue;
       control.min = String(view.limits.ramp_min_ms);
       control.max = String(view.limits.ramp_max_ms);
-      control.step = isSlider ? '5' : '1';
+      control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
       control.value = String(view.rampMs);
       control.disabled = view.disabled;
     }
@@ -194,11 +200,11 @@ export function mountGlobalControls({
       [els.rotateNumber, false],
     ]) {
       if (!control) continue;
-      control.min = '0';
+      control.min = String(ROTATE_ALL_MIN_DEG);
       // 0–355° keeps the range dial on a clean 5° grid (360° ≡ 0° on the
       // device); the paired number input keeps 1° precision in the same range.
-      control.max = '355';
-      control.step = isSlider ? '5' : '1';
+      control.max = String(ROTATE_ALL_MAX_DEG);
+      control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
       control.value = String(lastDialValue);
       control.disabled = view.rotateDisabled;
     }
@@ -223,7 +229,10 @@ export function mountGlobalControls({
     render(store.getState());
   }
 
-  function commitMaster(rawValue, { clampOutOfRange = false } = {}) {
+  function commitMaster(
+    rawValue,
+    { clampOutOfRange = false, snapToStep = false } = {},
+  ) {
     const state = store.getState();
     const view = buildGlobalControlsViewModel(state);
     if (view.disabled) {
@@ -236,7 +245,14 @@ export function mountGlobalControls({
       return;
     }
     if (parsed.outOfRange && !clampOutOfRange) return;
-    const clamped = clampGlobalMasterAmplitude(parsed.value);
+    const clamped = snapToStep
+      ? snapControlValueToStep(
+          'amplitude_pct',
+          parsed.value,
+          CONTROL_LIMITS_DEFAULT,
+          UI_SLIDER_STEP,
+        )
+      : clampGlobalMasterAmplitude(parsed.value);
     if (clamped === null) {
       render(state);
       return;
@@ -248,7 +264,10 @@ export function mountGlobalControls({
     }
   }
 
-  function commitRamp(rawValue, { clampOutOfRange = false } = {}) {
+  function commitRamp(
+    rawValue,
+    { clampOutOfRange = false, snapToStep = false } = {},
+  ) {
     const state = store.getState();
     const view = buildGlobalControlsViewModel(state);
     if (view.disabled) {
@@ -263,7 +282,14 @@ export function mountGlobalControls({
       return;
     }
     if (parsed.outOfRange && !clampOutOfRange) return;
-    const clamped = clampGlobalRampMs(parsed.value, view.limits);
+    const clamped = snapToStep
+      ? snapControlValueToStep(
+          'ramp_ms',
+          parsed.value,
+          view.limits,
+          UI_SLIDER_STEP,
+        )
+      : clampGlobalRampMs(parsed.value, view.limits);
     if (clamped === null) {
       render(state);
       return;
@@ -275,20 +301,39 @@ export function mountGlobalControls({
     }
   }
 
-  function commitRotate(rawValue, { clampOutOfRange = false } = {}) {
+  function commitRotate(
+    rawValue,
+    { clampOutOfRange = false, snapToStep = false } = {},
+  ) {
     const state = store.getState();
     const view = buildGlobalControlsViewModel(state);
     if (view.rotateDisabled) {
       render(state);
       return;
     }
-    const parsed = readIntInRange(rawValue, 0, 355);
+    const parsed = readIntInRange(
+      rawValue,
+      ROTATE_ALL_MIN_DEG,
+      ROTATE_ALL_MAX_DEG,
+    );
     if (parsed === null) {
       if (clampOutOfRange) render(state);
       return;
     }
     if (parsed.outOfRange && !clampOutOfRange) return;
-    const nextDial = Math.min(355, Math.max(0, parsed.value));
+    let nextDial = Math.min(
+      ROTATE_ALL_MAX_DEG,
+      Math.max(ROTATE_ALL_MIN_DEG, parsed.value),
+    );
+    if (snapToStep) {
+      nextDial =
+        snapIntToStep(
+          nextDial,
+          ROTATE_ALL_MIN_DEG,
+          ROTATE_ALL_MAX_DEG,
+          UI_SLIDER_STEP,
+        ) ?? nextDial;
+    }
     const delta = nextDial - lastDialValue;
     lastDialValue = nextDial;
     if (delta !== 0) {
@@ -312,12 +357,13 @@ export function mountGlobalControls({
   }
 
   if (els.masterSlider) {
-    els.masterSlider.addEventListener('input', () =>
-      commitMaster(els.masterSlider.value),
-    );
-    els.masterSlider.addEventListener('change', () =>
-      commitMaster(els.masterSlider.value, { clampOutOfRange: true }),
-    );
+    const commitMasterSlider = () =>
+      commitMaster(els.masterSlider.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      });
+    els.masterSlider.addEventListener('input', commitMasterSlider);
+    els.masterSlider.addEventListener('change', commitMasterSlider);
   }
   if (els.masterNumber) {
     els.masterNumber.addEventListener('input', () =>
@@ -350,12 +396,13 @@ export function mountGlobalControls({
   }
 
   if (els.rampSlider) {
-    els.rampSlider.addEventListener('input', () =>
-      commitRamp(els.rampSlider.value),
-    );
-    els.rampSlider.addEventListener('change', () =>
-      commitRamp(els.rampSlider.value, { clampOutOfRange: true }),
-    );
+    const commitRampSlider = () =>
+      commitRamp(els.rampSlider.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      });
+    els.rampSlider.addEventListener('input', commitRampSlider);
+    els.rampSlider.addEventListener('change', commitRampSlider);
   }
   if (els.rampNumber) {
     els.rampNumber.addEventListener('input', () =>
@@ -436,12 +483,13 @@ export function mountGlobalControls({
   }
 
   if (els.rotateSlider) {
-    els.rotateSlider.addEventListener('input', () =>
-      commitRotate(els.rotateSlider.value),
-    );
-    els.rotateSlider.addEventListener('change', () =>
-      commitRotate(els.rotateSlider.value, { clampOutOfRange: true }),
-    );
+    const commitRotateSlider = () =>
+      commitRotate(els.rotateSlider.value, {
+        clampOutOfRange: true,
+        snapToStep: true,
+      });
+    els.rotateSlider.addEventListener('input', commitRotateSlider);
+    els.rotateSlider.addEventListener('change', commitRotateSlider);
   }
   if (els.rotateNumber) {
     els.rotateNumber.addEventListener('input', () =>

@@ -35,6 +35,12 @@ export const UI_FREQ_MAX_HZ = 250;
 export const MAX_LIVE_UPDATE_RATE_HZ = 20;
 export const MIN_LIVE_UPDATE_INTERVAL_MS = 1000 / MAX_LIVE_UPDATE_RATE_HZ; // 50 ms
 
+/**
+ * Increment for every UI range slider (issue #80): 5 units per arrow-key or
+ * thumb movement. Paired number inputs stay at step 1 for fine entry.
+ */
+export const UI_SLIDER_STEP = 5;
+
 export const CONTROL_LIMITS_DEFAULT = Object.freeze({
   frequency_min_hz: FREQ_MIN_HZ,
   frequency_max_hz: UI_FREQ_MAX_HZ,
@@ -135,6 +141,75 @@ export function parseControlValue(raw) {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+function controlFieldRange(field, limits) {
+  switch (field) {
+    case 'frequency_hz':
+      return { min: limits.frequency_min_hz, max: limits.frequency_max_hz };
+    case 'amplitude_pct':
+      return { min: limits.amplitude_min_pct, max: limits.amplitude_max_pct };
+    case 'phase_deg':
+      return { min: limits.phase_min_deg, max: limits.phase_max_deg };
+    case 'ramp_ms':
+      return { min: limits.ramp_min_ms, max: limits.ramp_max_ms };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Snap an integer value to the nearest step on the grid anchored at `min`
+ * (`min + n * step`), clamped inside `[min, max]`. If `max` is not aligned to
+ * the grid, the highest reachable grid value <= `max` is used.
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @param {number} [step]
+ * @returns {number|null}
+ */
+export function snapIntToStep(value, min, max, step = UI_SLIDER_STEP) {
+  if (
+    !Number.isFinite(value) ||
+    !Number.isFinite(min) ||
+    !Number.isFinite(max) ||
+    !Number.isFinite(step) ||
+    step <= 0 ||
+    max < min
+  ) {
+    return null;
+  }
+  const clamped = clamp(Math.round(value), min, max);
+  const gridStep = Math.floor((clamped - min) / step);
+  let snapped = min + Math.round((clamped - min) / step) * step;
+  if (snapped > max) {
+    snapped = min + Math.max(0, gridStep) * step;
+  }
+  if (snapped < min) snapped = min;
+  return Math.round(snapped);
+}
+
+/**
+ * Clamp and snap one slider field to the 5-unit UI grid. Slider events use
+ * this so simulated/keyboard movement always yields a step-aligned value
+ * inside the min/max bounds; number inputs keep fine 1-unit values.
+ * @param {'waveform'|'frequency_hz'|'amplitude_pct'|'phase_deg'|'ramp_ms'} field
+ * @param {string|number} raw
+ * @param {object} [limits]
+ * @param {number} [step]
+ * @returns {number|null}
+ */
+export function snapControlValueToStep(
+  field,
+  raw,
+  limits = CONTROL_LIMITS_DEFAULT,
+  step = UI_SLIDER_STEP,
+) {
+  const clamped = clampControlValue(field, raw, limits);
+  if (clamped === null) return null;
+  const range = controlFieldRange(field, limits);
+  if (!range) return clamped;
+  return snapIntToStep(clamped, range.min, range.max, step);
 }
 
 /**

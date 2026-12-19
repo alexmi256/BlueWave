@@ -5,8 +5,16 @@ import { readFileSync } from 'node:fs';
 import * as p from '../../web/js/protocol.js';
 import { mountMotorPanel } from '../../web/js/motor-panel.js';
 import {
+  ROTATE_ALL_MAX_DEG,
+  ROTATE_ALL_MIN_DEG,
   createInitialGlobalControls,
 } from '../../web/js/global-controls.js';
+import {
+  CONTROL_LIMITS_DEFAULT,
+  UI_SLIDER_STEP,
+  snapControlValueToStep,
+  snapIntToStep,
+} from '../../web/js/motor-controls.js';
 import { mountGlobalControls } from '../../web/js/global-panel.js';
 import { createStore } from '../../web/js/store.js';
 import {
@@ -363,5 +371,172 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
   rotateNumber.dispatch('change');
   assert.equal(panel.getLastDialValue(), 355);
 
+  panel.dispose();
+});
+
+test('slider value snapping helper stays on the 5-unit grid inside min/max bounds', () => {
+  assert.equal(UI_SLIDER_STEP, 5);
+  assert.equal(ROTATE_ALL_MIN_DEG, 0);
+  assert.equal(ROTATE_ALL_MAX_DEG, 355);
+
+  // Grids are anchored at min and clamp out-of-range values.
+  assert.equal(snapIntToStep(0, 0, 100), 0);
+  assert.equal(snapIntToStep(2, 0, 100), 0);
+  assert.equal(snapIntToStep(3, 0, 100), 5);
+  assert.equal(snapIntToStep(33, 0, 100), 35);
+  assert.equal(snapIntToStep(150, 0, 100), 100);
+  assert.equal(snapIntToStep(-10, 0, 100), 0);
+  assert.equal(snapIntToStep(33, 20, 250), 35);
+  assert.equal(snapIntToStep(251, 20, 250), 250);
+  assert.equal(snapIntToStep(359, 0, 355), 355);
+  // A non-aligned max only reaches the highest grid value <= max.
+  assert.equal(snapIntToStep(203, 20, 203), 200);
+  assert.equal(snapIntToStep(201, 20, 203), 200);
+  assert.equal(snapIntToStep(100, 20, 203), 100);
+  assert.equal(snapIntToStep(Number.NaN, 0, 100), null);
+
+  assert.equal(snapControlValueToStep('frequency_hz', '33'), 35);
+  assert.equal(snapControlValueToStep('frequency_hz', '19'), 20);
+  assert.equal(snapControlValueToStep('frequency_hz', '251'), 250);
+  assert.equal(snapControlValueToStep('amplitude_pct', '9'), 10);
+  assert.equal(snapControlValueToStep('phase_deg', '357'), 355);
+  assert.equal(snapControlValueToStep('phase_deg', '360'), 360);
+  assert.equal(snapControlValueToStep('ramp_ms', '123'), 125);
+  assert.equal(snapControlValueToStep('frequency_hz', 'abc'), null);
+  assert.equal(
+    snapControlValueToStep(
+      'ramp_ms',
+      '22',
+      { ...CONTROL_LIMITS_DEFAULT, ramp_min_ms: 22, ramp_max_ms: 52 },
+    ),
+    22,
+  );
+  assert.equal(snapControlValueToStep('waveform', 3), 3);
+});
+
+test('off-grid simulated slider events snap to 5-step values, bounds and paired numbers', () => {
+  const store = createStore({
+    connection: 'connected',
+    deviceInfo: INFO,
+    status: makeStatus(),
+    motors: [MOTOR_DEFAULT, MOTOR_DEFAULT, MOTOR_DEFAULT],
+    global: createInitialGlobalControls(),
+    error: null,
+  });
+  const updates = [];
+  const panel = mountMotorPanel({
+    doc: {},
+    container: createFakeContainer(),
+    template: createFakeTemplate(),
+    index: 0,
+    store,
+    onUpdate: (index, update) => updates.push({ index, ...update }),
+  });
+  const root = panel.root;
+  const cases = [
+    ['frequency_hz', '33', 35],
+    ['frequency_hz', '19', 20],
+    ['frequency_hz', '251', 250],
+    ['amplitude_pct', '9', 10],
+    ['amplitude_pct', '-5', 0],
+    ['amplitude_pct', '150', 100],
+    ['phase_deg', '357', 355],
+    ['phase_deg', '359', 360],
+    ['ramp_ms', '123', 125],
+    ['ramp_ms', '10', 20],
+    ['ramp_ms', '9000', 5000],
+  ];
+  for (const [field, raw, expected] of cases) {
+    const slider = root.querySelector(
+      `[data-field="${field}"][data-kind="slider"]`,
+    );
+    const number = root.querySelector(
+      `[data-field="${field}"][data-kind="number"]`,
+    );
+    const before = updates.length;
+    slider.value = raw;
+    slider.dispatch('input');
+    assert.equal(store.getState().motors[0][field], expected, `${field} ${raw}`);
+    assert.equal(number.value, String(expected));
+    assert.equal(slider.value, String(expected));
+    assert.equal(updates.length, before + 1);
+    assert.equal(updates.at(-1).motor[field], expected);
+  }
+  panel.dispose();
+});
+
+test('global off-grid slider events snap within 0..100, 20..5000 and 0..355', () => {
+  const motor1 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 10 };
+  const motor2 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 20 };
+  const motor3 = { ...MOTOR_DEFAULT, waveform: WAVEFORM.SINE, frequency_hz: 120, amplitude_pct: 8, phase_deg: 30 };
+  const elements = makeGlobalDocument();
+  const store = createStore({
+    connection: 'connected',
+    deviceInfo: INFO,
+    status: makeStatus({ motors: [motor1, motor2, motor3] }),
+    motors: [motor1, motor2, motor3],
+    global: createInitialGlobalControls(),
+    globalNotice: '',
+    error: null,
+  });
+  const panel = mountGlobalControls({
+    doc: { getElementById: (id) => elements.get(id) ?? null },
+    store,
+  });
+
+  const masterSlider = elements.get('global-master-amplitude-slider');
+  const masterNumber = elements.get('global-master-amplitude');
+  masterSlider.value = '33';
+  masterSlider.dispatch('input');
+  assert.equal(store.getState().global.master_amplitude_pct, 35);
+  assert.equal(masterNumber.value, '35');
+  assert.equal(masterSlider.value, '35');
+
+  masterSlider.value = '150';
+  masterSlider.dispatch('input');
+  assert.equal(store.getState().global.master_amplitude_pct, 100);
+  assert.equal(masterNumber.value, '100');
+
+  const rampSlider = elements.get('global-ramp-slider');
+  const rampNumber = elements.get('global-ramp');
+  rampSlider.value = '127';
+  rampSlider.dispatch('input');
+  assert.equal(store.getState().global.ramp_ms, 125);
+  assert.equal(rampNumber.value, '125');
+
+  rampSlider.value = '10';
+  rampSlider.dispatch('input');
+  assert.equal(store.getState().global.ramp_ms, 20);
+  assert.equal(rampNumber.value, '20');
+
+  const rotateSlider = elements.get('rotate-all-phases-slider');
+  const rotateNumber = elements.get('rotate-all-phases');
+  rotateSlider.value = '33';
+  rotateSlider.dispatch('input');
+  assert.equal(panel.getLastDialValue(), 35);
+  assert.equal(rotateNumber.value, '35');
+  assert.equal(rotateSlider.value, '35');
+  assert.deepEqual(
+    store.getState().motors.map((m) => m.phase_deg),
+    [45, 55, 65],
+  );
+
+  rotateSlider.value = '0';
+  rotateSlider.dispatch('input');
+  assert.equal(panel.getLastDialValue(), 0);
+  assert.deepEqual(
+    store.getState().motors.map((m) => m.phase_deg),
+    [10, 20, 30],
+  );
+
+  rotateSlider.value = '359';
+  rotateSlider.dispatch('input');
+  assert.equal(panel.getLastDialValue(), 355);
+  assert.equal(rotateNumber.value, '355');
+  assert.equal(rotateSlider.value, '355');
+  assert.deepEqual(
+    store.getState().motors.map((m) => m.phase_deg),
+    [5, 15, 25],
+  );
   panel.dispose();
 });

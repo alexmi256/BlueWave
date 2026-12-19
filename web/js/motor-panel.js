@@ -18,12 +18,14 @@ import {
 } from './protocol.js';
 import {
   UI_FREQ_MAX_HZ,
+  UI_SLIDER_STEP,
   applyMotorControl,
   clampControlValue,
   controlLimitsFromInfo,
   isMotorFitted,
   normalizePanelMotor,
   parseControlValue,
+  snapControlValueToStep,
   updateMotorEnabled,
   updateMotorWaveform,
 } from './motor-controls.js';
@@ -402,7 +404,8 @@ export function mountMotorPanel({
         input.max = String(max);
         // Range sliders move in 5-unit increments; paired number inputs keep
         // 1-unit precision for direct entry.
-        input.step = input === elements.slider ? '5' : '1';
+        input.step =
+          input === elements.slider ? String(UI_SLIDER_STEP) : '1';
         input.value = String(value);
         input.disabled = view.disabled;
       }
@@ -529,12 +532,13 @@ export function mountMotorPanel({
   for (const field of PANEL_FIELDS) {
     const { slider, number } = fieldElements[field];
     if (slider) {
-      slider.addEventListener('input', () => {
-        commitField(field, slider.value);
-      });
-      slider.addEventListener('change', () => {
-        commitField(field, slider.value);
-      });
+      const commitSlider = () => {
+        const limits = currentLimits();
+        const snapped = snapControlValueToStep(field, slider.value, limits);
+        commitField(field, snapped === null ? slider.value : snapped);
+      };
+      slider.addEventListener('input', commitSlider);
+      slider.addEventListener('change', commitSlider);
     }
     if (number) {
       number.addEventListener('input', () => {
