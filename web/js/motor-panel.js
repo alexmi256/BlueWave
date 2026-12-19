@@ -1,10 +1,12 @@
 /**
- * Reusable motor control panel (W4, ADR 0005).
+ * Reusable motor control panel (W4/W5, ADR 0005).
  *
- * One component is mounted per motor index. The page currently mounts index 0
- * (motor 1); W5 mounts indices 1 and 2 without changing this component.
- * `buildPanelViewModel` is pure so Node tests cover defaults, disabling on
- * disconnect, preserved last values and per-index binding without a DOM.
+ * One component is mounted per motor index; the page mounts all three indices
+ * (motor 1/2/3 ↔ TDM slot 0/1/2) from the same template. Panels for motors
+ * absent from the device-reported `active_mask` are disabled with a clear
+ * "Not fitted" indication. `buildPanelViewModel` is pure so Node tests cover
+ * defaults, disabling on disconnect, preserved last values, active-mask
+ * handling and per-index binding without a DOM.
  */
 
 import {
@@ -18,6 +20,7 @@ import {
   applyMotorControl,
   clampControlValue,
   controlLimitsFromInfo,
+  isMotorFitted,
   normalizePanelMotor,
   parseControlValue,
   updateMotorEnabled,
@@ -68,9 +71,7 @@ export function buildPanelViewModel(state, index) {
   );
   const motorNumber = index + 1;
   const connected = connection === 'connected';
-  const fitted = info
-    ? (info.active_mask & (1 << index)) !== 0
-    : false;
+  const fitted = isMotorFitted(info, index);
   const disabled = !connected || !info || !status || !fitted;
   const runLatch = status
     ? (status.flags & STATUS_FLAG.RUN_LATCH) !== 0
@@ -88,7 +89,7 @@ export function buildPanelViewModel(state, index) {
   } else if (!fitted) {
     stateText = `Not fitted in this hardware profile (active_mask 0x${info.active_mask
       .toString(16)
-      .padStart(2, '0')}).`;
+      .padStart(2, '0')}); TDM slot ${index} is inactive and this panel is disabled.`;
   } else if (!status) {
     stateText = 'Connected — waiting for device status.';
   } else {
@@ -121,6 +122,8 @@ export function buildPanelViewModel(state, index) {
     limits,
     hints,
     stateText,
+    fittedText: info ? (fitted ? 'Fitted' : 'Not fitted') : 'Unknown',
+    activeMask: info && typeof info.active_mask === 'number' ? info.active_mask : null,
     amplitudeNote: `Motor ${motorNumber} requests ${motor.amplitude_pct} %; the device's hard ceiling is ${limits.amplitude_ceiling_pct} %.`,
   };
 }
@@ -137,8 +140,31 @@ function findAll(root, selector) {
   return one ? [one] : [];
 }
 
+function extractPanelRoot(fragment) {
+  if (!fragment) return null;
+  if (typeof fragment.querySelector === 'function') {
+    const found = fragment.querySelector('[data-role="motor-panel"]');
+    if (found) return found;
+  }
+  if (Array.isArray(fragment.children)) {
+    return (
+      fragment.children.find(
+        (child) =>
+          child &&
+          typeof child.matches === 'function' &&
+          child.matches('[data-role="motor-panel"]'),
+      ) ?? fragment.children[0] ?? null
+    );
+  }
+  return null;
+}
+
 /**
  * Clone the page's motor panel template and bind it to one motor index.
+ *
+ * By default the panel replaces the container's children (the W4 single-panel
+ * contract). Pass `append: true` to add it alongside existing panels; the
+ * three-panel page uses `mountMotorPanels` for that.
  *
  * @param {object} options
  * @param {Document} options.doc
@@ -147,6 +173,7 @@ function findAll(root, selector) {
  * @param {number} [options.index=0]
  * @param {object} options.store
  * @param {(index:number, update:{motor:object,ensureRun:boolean})=>void} [options.onUpdate]
+ * @param {boolean} [options.append=false]
  */
 export function mountMotorPanel({
   doc,
@@ -155,6 +182,7 @@ export function mountMotorPanel({
   index = 0,
   store,
   onUpdate = null,
+  append = false,
 }) {
   if (!Number.isInteger(index) || index < 0 || index >= MOTOR_COUNT) {
     throw new RangeError(`motor index must be an integer in 0..${MOTOR_COUNT - 1}`);
@@ -163,20 +191,27 @@ export function mountMotorPanel({
     throw new Error('mountMotorPanel requires a container and template element');
   }
   const fragment = template.content.cloneNode(true);
-  if (typeof container.replaceChildren === 'function') {
-    container.replaceChildren(fragment);
-  } else {
-    container.textContent = '';
-    container.appendChild(fragment);
-  }
-  const root = find(container, '[data-role="motor-panel"]');
+  const root = extractPanelRoot(fragment);
   if (!root) {
     throw new Error('motor panel template is missing [data-role="motor-panel"]');
   }
+  if (!append) {
+    if (typeof container.replaceChildren === 'function') {
+      container.replaceChildren();
+    } else {
+      container.textContent = '';
+    }
+  }
+  if (typeof container.appendChild !== 'function') {
+    throw new Error('mountMotorPanel requires a container that can append');
+  }
+  container.appendChild(root);
 
   const prefix = `motor-${index + 1}`;
   root.id = `${prefix}-panel`;
   root.dataset.motorIndex = String(index);
+  root.dataset.motorNumber = String(index + 1);
+  root.dataset.slot = String(index);
 
   const title = find(root, '[data-role="title"]');
   if (title) {
@@ -199,6 +234,7 @@ export function mountMotorPanel({
 
   const fieldset = find(root, '[data-role="fieldset"]');
   const stateLine = find(root, '[data-role="state"]');
+  const fittedBadge = find(root, '[data-role="fitted-badge"]');
   const enabledInput = find(root, '[data-control="enabled"]');
   const waveformSelect = find(root, '[data-control="waveform"]');
 
@@ -211,7 +247,10 @@ export function mountMotorPanel({
     const label = find(root, `[data-label="${field}"]`);
     if (slider) {
       slider.id = `${prefix}-${field}-slider`;
-      slider.setAttribute('aria-label', `${field.replace(/_/g, ' ')} slider`);
+      slider.setAttribute(
+        'aria-label',
+        `Motor ${index + 1} ${field.replace(/_/g, ' ')} slider`,
+      );
     }
     if (number) {
       number.id = `${prefix}-${field}`;
@@ -254,11 +293,27 @@ export function mountMotorPanel({
       lastWaveform = view.motor.waveform;
     }
     root.dataset.connection = view.connection;
+    root.dataset.fitted = view.fitted
+      ? 'true'
+      : view.activeMask === null
+        ? 'unknown'
+        : 'false';
     root.dataset.disabled = view.disabled ? 'true' : 'false';
-    if (root.classList) root.classList.toggle('is-disabled', view.disabled);
+    root.setAttribute('aria-disabled', view.disabled ? 'true' : 'false');
+    if (root.classList) {
+      root.classList.toggle('is-disabled', view.disabled);
+      root.classList.toggle(
+        'is-unfitted',
+        view.activeMask !== null && !view.fitted,
+      );
+    }
 
     if (fieldset) fieldset.disabled = view.disabled;
     if (stateLine) stateLine.textContent = view.stateText;
+    if (fittedBadge) {
+      fittedBadge.textContent = view.fittedText;
+      fittedBadge.hidden = view.activeMask === null || view.fitted;
+    }
 
     if (enabledInput) {
       enabledInput.checked = view.checked;
@@ -312,9 +367,17 @@ export function mountMotorPanel({
     return controlLimitsFromInfo(store.getState().deviceInfo);
   }
 
+  function panelDisabled(state = store.getState()) {
+    return buildPanelViewModel(state, index).disabled;
+  }
+
   if (enabledInput) {
     enabledInput.addEventListener('change', () => {
       const state = store.getState();
+      if (panelDisabled(state)) {
+        render(state);
+        return;
+      }
       const limits = controlLimitsFromInfo(state.deviceInfo);
       const result = updateMotorEnabled(
         state.motors,
@@ -333,6 +396,10 @@ export function mountMotorPanel({
   if (waveformSelect) {
     waveformSelect.addEventListener('change', () => {
       const state = store.getState();
+      if (panelDisabled(state)) {
+        render(state);
+        return;
+      }
       const limits = controlLimitsFromInfo(state.deviceInfo);
       const result = updateMotorWaveform(
         state.motors,
@@ -351,6 +418,10 @@ export function mountMotorPanel({
 
   function commitField(field, rawValue) {
     const state = store.getState();
+    if (panelDisabled(state)) {
+      render(state);
+      return;
+    }
     const limits = controlLimitsFromInfo(state.deviceInfo);
     const result = applyMotorControl(
       state.motors,
@@ -417,16 +488,75 @@ export function mountMotorPanel({
   return {
     index,
     root,
-    elements: { fieldset, stateLine, enabledInput, waveformSelect, fieldElements },
+    elements: {
+      fieldset,
+      stateLine,
+      fittedBadge,
+      enabledInput,
+      waveformSelect,
+      fieldElements,
+    },
     render,
     dispose() {
-      if (typeof container.replaceChildren === 'function') {
-        container.replaceChildren();
-      } else {
-        container.textContent = '';
+      if (typeof root.remove === 'function') {
+        root.remove();
+        return;
+      }
+      if (Array.isArray(container.children)) {
+        const at = container.children.indexOf(root);
+        if (at !== -1) container.children.splice(at, 1);
+        if (root && typeof root === 'object') root.parent = null;
+      } else if (typeof container.removeChild === 'function') {
+        container.removeChild(root);
       }
     },
   };
+}
+
+/**
+ * Mount the reusable panel once per motor (indices 0, 1 and 2 by default) into
+ * one container. Each panel binds to its own motor in the shared store; the
+ * device-reported `active_mask` disables panels for slots that are not fitted.
+ *
+ * @param {object} options
+ * @param {Document} options.doc
+ * @param {Element} options.container
+ * @param {HTMLTemplateElement} options.template
+ * @param {object} options.store
+ * @param {(index:number, update:{motor:object,ensureRun:boolean})=>void} [options.onUpdate]
+ * @param {number[]} [options.indices]
+ * @returns {Array<object>} mounted panels in index order
+ */
+export function mountMotorPanels({
+  doc,
+  container,
+  template,
+  store,
+  onUpdate = null,
+  indices = null,
+}) {
+  if (!container || !template || !template.content) {
+    throw new Error('mountMotorPanels requires a container and template element');
+  }
+  const list = Array.isArray(indices)
+    ? [...indices]
+    : Array.from({ length: MOTOR_COUNT }, (_, index) => index);
+  if (typeof container.replaceChildren === 'function') {
+    container.replaceChildren();
+  } else {
+    container.textContent = '';
+  }
+  return list.map((index) =>
+    mountMotorPanel({
+      doc,
+      container,
+      template,
+      index,
+      store,
+      onUpdate,
+      append: true,
+    }),
+  );
 }
 
 function roundedInRange(value, min, max) {

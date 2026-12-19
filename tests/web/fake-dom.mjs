@@ -221,8 +221,13 @@ export function createPanelTree() {
   const titleWrap = new FakeElement('div');
   const title = new FakeElement('h3', { 'data-role': 'title' });
   const slot = new FakeElement('p', { 'data-role': 'slot' });
+  const fittedBadge = new FakeElement('p', {
+    'data-role': 'fitted-badge',
+    hidden: '',
+  });
   titleWrap.appendChild(title);
   titleWrap.appendChild(slot);
+  titleWrap.appendChild(fittedBadge);
   const state = new FakeElement('p', { 'data-role': 'state' });
   header.appendChild(titleWrap);
   header.appendChild(state);

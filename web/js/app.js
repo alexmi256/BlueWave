@@ -1,10 +1,11 @@
 /**
- * BlueWave page bootstrap (issues W2 and W4).
+ * BlueWave page bootstrap (issues W2, W4 and W5).
  *
  * Wires the environment notice, Connect/Disconnect buttons, the
- * connection/status header, device info/state, the reusable motor panel bound
- * to motor 1 (index 0) and the sequence editor/playback card to the BLE
- * transport. The state store always holds the 3-motor model.
+ * connection/status header, device info/state, three reusable motor panels
+ * bound per motor index (honouring the reported active mask) and the sequence
+ * editor/playback card to the BLE transport. The state store always holds the
+ * 3-motor model; live updates coalesce per motor.
  */
 
 import {
@@ -33,10 +34,11 @@ import {
   controlLimitsFromInfo,
   createInitialMotors,
   createLiveUpdateCoalescer,
+  isMotorFitted,
   motorsFromStatus,
   normalizePanelMotor,
 } from './motor-controls.js';
-import { mountMotorPanel } from './motor-panel.js';
+import { mountMotorPanels } from './motor-panel.js';
 import {
   SequenceValidationError,
   cloneSequence,
@@ -146,7 +148,7 @@ function setText(doc, id, text) {
   if (el) el.textContent = text;
 }
 
-function render(doc, state, panel = null, sequenceEditor = null, presetPanel = null) {
+function render(doc, state, panels = null, sequenceEditor = null, presetPanel = null) {
   const envOk = state.environment && state.environment.ok === true;
 
   const environmentNotice = doc.getElementById('environment-notice');
@@ -250,7 +252,11 @@ function render(doc, state, panel = null, sequenceEditor = null, presetPanel = n
     setText(doc, 'run-latch', '—');
   }
 
-  if (panel) panel.render(state);
+  if (Array.isArray(panels)) {
+    for (const panel of panels) panel.render(state);
+  } else if (panels) {
+    panels.render(state);
+  }
   if (sequenceEditor) sequenceEditor.render(state);
   if (presetPanel) presetPanel.render(state);
 }
@@ -271,7 +277,7 @@ function mergeStatusMotors(currentMotors, status, limits, isMotorIdle) {
 
 /**
  * Wire a document/window pair (defaults to the page's document) to the app
- * state, the Web Bluetooth transport and the motor-1 panel.
+ * state, the Web Bluetooth transport and the three motor panels.
  */
 export function initApp(doc = document) {
   const view = doc.defaultView ?? globalThis;
@@ -281,6 +287,7 @@ export function initApp(doc = document) {
   let session = null;
   let connecting = false;
   let panel = null;
+  let panels = [];
   let sequenceEditor = null;
   let presetPanel = null;
   let confirmedMotors = createInitialMotors();
@@ -334,7 +341,19 @@ export function initApp(doc = document) {
         );
       }
       const state = store.getState();
-      const limits = controlLimitsFromInfo(state.deviceInfo);
+      const info = state.deviceInfo;
+      if (
+        info &&
+        typeof info.active_mask === 'number' &&
+        !isMotorFitted(info, motorIndex)
+      ) {
+        throw new Error(
+          `Motor ${motorIndex + 1} (TDM slot ${motorIndex}) is not fitted in the reported hardware profile (active_mask 0x${info.active_mask
+            .toString(16)
+            .padStart(2, '0')}); the update was not sent.`,
+        );
+      }
+      const limits = controlLimitsFromInfo(info);
       const motorCommand = buildSetMotorCommand(
         motorIndex,
         update.motor,
@@ -392,22 +411,23 @@ export function initApp(doc = document) {
     },
   });
 
-  // Mount the reusable panel for motor 1 only (index 0). The fake documents
-  // used by the bootstrap tests have no template, so this is optional there.
+  // Mount the same reusable component once per motor (1–3 / slots 0–2).
+  // The fake documents used by the bootstrap tests have no template, so this
+  // is optional there.
   if (typeof doc.getElementById === 'function') {
     const container = doc.getElementById('motor-panels');
     const template = doc.getElementById('motor-panel-template');
     if (container && template && template.content) {
-      panel = mountMotorPanel({
+      panels = mountMotorPanels({
         doc,
         container,
         template,
-        index: 0,
         store,
         onUpdate: (motorIndex, update) => {
           coalescer.queue(motorIndex, update);
         },
       });
+      panel = panels[0] ?? null;
     }
   }
 
@@ -1265,9 +1285,9 @@ export function initApp(doc = document) {
   }
 
   store.subscribe((state) =>
-    render(doc, state, panel, sequenceEditor, presetPanel),
+    render(doc, state, panels, sequenceEditor, presetPanel),
   );
-  render(doc, store.getState(), panel, sequenceEditor, presetPanel);
+  render(doc, store.getState(), panels, sequenceEditor, presetPanel);
 
   async function connectFromGesture() {
     if (!environment.ok || connecting || session) return;
@@ -1384,7 +1404,7 @@ export function initApp(doc = document) {
       }
     } finally {
       connecting = false;
-      render(doc, store.getState(), panel, sequenceEditor, presetPanel);
+      render(doc, store.getState(), panels, sequenceEditor, presetPanel);
     }
   }
 
@@ -1413,9 +1433,10 @@ export function initApp(doc = document) {
     environment,
     coalescer,
     panel,
+    panels,
     presetPanel,
     render: () =>
-      render(doc, store.getState(), panel, sequenceEditor, presetPanel),
+      render(doc, store.getState(), panels, sequenceEditor, presetPanel),
     getSession: () => session,
   };
 }
