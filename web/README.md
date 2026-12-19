@@ -33,6 +33,13 @@ python -m http.server 8000
 Open `http://localhost:8000/` in Chrome or Edge, then click **Connect** and choose the `BlueWave`
 device.
 
+Unsupported browsers (for example Firefox or Safari, which lack Web Bluetooth) and insecure
+contexts (plain HTTP on a LAN address, `file://`) show a plain-language message, keep **Connect**
+disabled and throw no uncaught errors. No pairing, bonding or encryption is requested in protocol
+v1. The connect handler calls `navigator.bluetooth.requestDevice` synchronously from the click
+gesture with `filters: [{ services: [SERVICE_UUID] }]`, discovers Command RX and Status TX, enables
+Status TX notifications before commands, and handles `gattserverdisconnected`.
+
 ## Deploy to GitHub Pages
 
 The live site is `https://alexmi256.github.io/BlueWave/`, served from the `web/` directory unchanged
@@ -67,13 +74,6 @@ can be checked anonymously with:
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' https://alexmi256.github.io/BlueWave/
 ```
-
-Unsupported browsers (for example Firefox or Safari, which lack Web Bluetooth) and insecure
-contexts (plain HTTP on a LAN address, `file://`) show a plain-language message, keep **Connect**
-disabled and throw no uncaught errors. No pairing, bonding or encryption is requested in protocol
-v1. The connect handler calls `navigator.bluetooth.requestDevice` synchronously from the click
-gesture with `filters: [{ services: [SERVICE_UUID] }]`, discovers Command RX and Status TX, enables
-Status TX notifications before commands, and handles `gattserverdisconnected`.
 
 ## Transport behaviour
 
