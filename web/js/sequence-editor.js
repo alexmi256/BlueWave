@@ -230,6 +230,7 @@ export function mountSequenceEditor({
 
   function applyValueSequence(nextSequence) {
     skipRebuildFor = nextSequence;
+    clearSweepResult();
     try {
       store.setState({ sequence: nextSequence });
     } finally {

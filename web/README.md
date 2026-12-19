@@ -109,12 +109,17 @@ all three motors; the same component accepts any index for the later 3-motor lay
   parameter inputs clamp to the reported device limits with visible warnings (20..`max_frequency_hz`,
   amplitude 0..100 with the firmware ceiling noted, phase 0..360—360° normalises to 0°, ramp/step
   limits from `INFO`). Linear uses `start + (end-start)·t`; logarithmic uses `start·(end/start)^t`;
-  endpoints are exact after nearest-Hz clamping/rounding; per-step durations distribute the total
-  exactly (base `floor(total/count)` plus +1 ms to the earliest `total mod count` steps). Step count
-  is clamped to 1..`max_sequence_steps` (default 128). Insertion is all-or-nothing: inserting into a
-  sequence without enough free slots (including a full sequence) is prevented with a plain message
-  and nothing changes. After insertion, a result bar offers **Remove inserted sweep steps** and
-  **Undo** (restores the previous sequence); other structural edits clear the stale result bar.
+  endpoints are exact after nearest-Hz clamping/rounding. Step-count timing distributes the total
+  exactly (base `floor(total/count)` plus +1 ms to the earliest `total mod count` steps); step-duration
+  timing uses `ceil(total/step_duration)` steps, keeps the requested duration on every step except
+  the last, and puts the remaining 1..`step_duration_ms` on the last step so the total stays exact.
+  Step count is clamped to 1..`max_sequence_steps` (default 128), and an active end hold reserves one
+  of those slots (the sweep count clamps to `max_sequence_steps - 1`; with a 1-step device limit the
+  hold is omitted with a warning). Insertion is all-or-nothing: inserting into a sequence without
+  enough free slots (including a full sequence) is prevented with a plain message and nothing
+  changes. After insertion, a result bar offers **Remove inserted sweep steps** and **Undo**
+  (restores the previous sequence); any later sequence edit (structural, value change or loop mode)
+  clears the stale result bar and undo snapshot.
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or

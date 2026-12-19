@@ -270,8 +270,8 @@ test('exact step count and total duration use documented remainder rounding', ()
     1000,
   );
 
-  // Duration mode derives the step count from total / step duration and
-  // still sums exactly to the total (rounded to nearest count).
+  // Duration mode uses ceil(total / step_duration), keeps the requested
+  // duration on every step except the last, and puts the remainder last.
   const durationMode = generateSweep(
     {
       ...createDefaultSweepConfig(),
@@ -283,12 +283,43 @@ test('exact step count and total duration use documented remainder rounding', ()
     },
     LIMITS,
   );
-  assert.equal(durationMode.sweepStepCount, 3);
+  assert.equal(durationMode.sweepStepCount, 4);
   assert.deepEqual(
     durationMode.steps.map((step) => step.duration_ms),
-    [334, 333, 333],
+    [300, 300, 300, 100],
   );
   assert.equal(durationMode.sweepDurationMs, 1000);
+
+  const shortTail = generateSweep(
+    {
+      ...createDefaultSweepConfig(),
+      timing_mode: 'duration',
+      step_duration_ms: 1000,
+      total_duration_ms: 1400,
+    },
+    LIMITS,
+  );
+  assert.equal(shortTail.sweepStepCount, 2);
+  assert.deepEqual(
+    shortTail.steps.map((step) => step.duration_ms),
+    [1000, 400],
+  );
+  assert.equal(shortTail.sweepDurationMs, 1400);
+
+  const cappedDuration = generateSweep(
+    {
+      ...createDefaultSweepConfig(),
+      timing_mode: 'duration',
+      step_duration_ms: 1000,
+      total_duration_ms: 200000,
+    },
+    LIMITS,
+  );
+  assert.equal(cappedDuration.sweepStepCount, 128);
+  assert.equal(cappedDuration.sweepDurationMs, 128000);
+  assert.ok(cappedDuration.steps.every((step) => step.duration_ms === 1000));
+  assert.ok(cappedDuration.warnings.some((w) => /Step count clamped from 200 to 128/.test(w)));
+  assert.ok(cappedDuration.warnings.some((w) => /Total duration clamped/.test(w)));
 
   const exactDurationMode = generateSweep(
     {
@@ -320,6 +351,44 @@ test('step count, durations, hold and motor fields clamp with warnings', () => {
   assert.equal(capped.steps.length, 128);
   assert.equal(capped.sweepDurationMs, 128 * 200);
   assert.ok(capped.warnings.some((w) => /Step count clamped from 500 to 128/.test(w)));
+
+  // A hold reserves one slot: a 128-step request + hold clamps the sweep to
+  // 127 steps so the generated total never exceeds the 128-step cap.
+  const cappedWithHold = generateSweep(
+    {
+      ...createDefaultSweepConfig(),
+      step_count: 128,
+      total_duration_ms: 127 * 200,
+      hold_ms: 1000,
+    },
+    LIMITS,
+  );
+  assert.equal(cappedWithHold.sweepStepCount, 127);
+  assert.equal(cappedWithHold.holdStepCount, 1);
+  assert.equal(cappedWithHold.stepCount, 128);
+  assert.equal(cappedWithHold.steps.length, 128);
+  assert.equal(cappedWithHold.steps[127].duration_ms, 1000);
+  assert.ok(
+    cappedWithHold.warnings.some((w) => /Step count clamped from 128 to 127/.test(w)),
+  );
+  assert.equal(
+    insertSweepSteps(createInitialSequence(), cappedWithHold, 0, LIMITS).steps.length,
+    128,
+  );
+
+  const oneSlotHold = generateSweep(
+    {
+      ...createDefaultSweepConfig(),
+      step_count: 1,
+      total_duration_ms: 100,
+      hold_ms: 500,
+    },
+    { ...LIMITS, max_steps: 1 },
+  );
+  assert.equal(oneSlotHold.sweepStepCount, 1);
+  assert.equal(oneSlotHold.holdStepCount, 0);
+  assert.equal(oneSlotHold.steps.length, 1);
+  assert.ok(oneSlotHold.warnings.some((w) => /Hold step omitted/.test(w)));
 
   const customCap = generateSweep(
     {
@@ -1163,6 +1232,47 @@ test('inserted sweep steps can be removed and the sweep edit undone', () => {
     h.elements.get('sequence-add-step').dispatch('click');
     assert.equal(h.elements.get('sequence-sweep-result').hidden, true);
     assert.equal(h.elements.get('sequence-sweep-result-text').textContent, '');
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('value and loop-mode edits clear the sweep result bar so Undo cannot discard later edits', () => {
+  const h = makeSweepEditorHarness();
+  try {
+    h.elements.get('sequence-add-step').dispatch('click');
+    h.elements.get('sequence-sweep-start-hz').value = '100';
+    h.elements.get('sequence-sweep-end-hz').value = '200';
+    h.elements.get('sequence-sweep-step-count').value = '2';
+    h.elements.get('sequence-sweep-total-duration').value = '400';
+    h.elements.get('sequence-generate-sweep-button').dispatch('click');
+    h.elements.get('sequence-sweep-insert-button').dispatch('click');
+    assert.equal(h.store.getState().sequence.steps.length, 3);
+    assert.equal(h.elements.get('sequence-sweep-result').hidden, false);
+
+    // Editing a step duration clears the bar and invalidates the old snapshot.
+    const node = h.editor.getStepNodes()[0];
+    node.duration.value = '777';
+    node.duration.dispatch('change');
+    assert.equal(h.store.getState().sequence.steps[0].duration_ms, 777);
+    assert.equal(h.elements.get('sequence-sweep-result').hidden, true);
+    assert.equal(h.elements.get('sequence-sweep-result-text').textContent, '');
+    assert.equal(h.editor.undoSweepEdit(), null);
+    assert.equal(h.store.getState().sequence.steps.length, 3);
+    assert.equal(h.store.getState().sequence.steps[0].duration_ms, 777);
+
+    // Insert again and change the loop mode: the stale undo snapshot is cleared too.
+    h.elements.get('sequence-generate-sweep-button').dispatch('click');
+    h.elements.get('sequence-sweep-insert-button').dispatch('click');
+    assert.equal(h.store.getState().sequence.steps.length, 5);
+    assert.equal(h.elements.get('sequence-sweep-result').hidden, false);
+    h.elements.get('sequence-loop-mode').value = String(LOOP_MODE.FOREVER);
+    h.elements.get('sequence-loop-mode').dispatch('change');
+    assert.equal(h.store.getState().sequence.loop_mode, LOOP_MODE.FOREVER);
+    assert.equal(h.elements.get('sequence-sweep-result').hidden, true);
+    assert.equal(h.editor.undoSweepEdit(), null);
+    assert.equal(h.store.getState().sequence.steps.length, 5);
+    assert.equal(h.store.getState().sequence.loop_mode, LOOP_MODE.FOREVER);
   } finally {
     h.unsubscribe();
   }

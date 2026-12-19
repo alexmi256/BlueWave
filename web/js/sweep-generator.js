@@ -19,17 +19,20 @@
  *   first `remainder` steps get +1 ms. Total duration is clamped to
  *   [count * 1 ms, count * 65535 ms] and step count to 1..max_steps.
  * - Timing basis "count" uses step_count and total_duration_ms.
- *   Timing basis "duration" derives count = clamp(round(total / step_duration))
- *   and then distributes total_duration_ms across that count with the same
- *   exact-sum rule (so per-step durations may differ by 1 ms from the
- *   requested step duration when the total is not divisible).
+ *   Timing basis "duration" clamps step_duration_ms, derives
+ *   count = clamp(ceil(total / step_duration), 1, max sweep steps), uses the
+ *   requested step duration for every step except the last, and puts the
+ *   remaining 1..step_duration ms on the final step so the total is exact.
  * - Selected motors all sweep together through the same frequencies with the
  *   configured waveform/amplitude/phase/ramp. Unselected motors are written
  *   explicitly Off/silent: waveform=0, frequency_hz=0, amplitude_pct=0,
  *   phase_deg=0, ramp_ms=the configured clamp.
  * - Optional hold_ms appends one extra step (after the sweep steps) at the
  *   clamped end frequency. hold_ms = 0 adds no step; the hold is additional
- *   to total_duration_ms (sweepDurationMs + holdDurationMs = totalDurationMs).
+ *   to total_duration_ms (sweepDurationMs + holdDurationMs = totalDurationMs)
+ *   and counts toward max_steps: an active hold reserves one slot so the
+ *   sweep count is clamped to max_steps - 1 (if max_steps is 1 the hold is
+ *   omitted with a warning so at least one sweep step remains).
  */
 
 import {
@@ -398,6 +401,27 @@ export function generateSweep(rawConfig = {}, limits) {
     );
   }
 
+  // --- Optional end hold (reserve its step slot before clamping count) ------
+  const holdRaw = parseOptionalNumberInput(
+    rawConfig.hold_ms ?? SWEEP_DEFAULTS.hold_ms,
+    'hold_ms',
+    'Hold duration',
+    SWEEP_DEFAULTS.hold_ms,
+  );
+  let holdDurationMs = clamp(Math.round(holdRaw), 0, lim.duration_max_ms);
+  let holdWarning = '';
+  if (holdDurationMs !== Math.round(holdRaw)) {
+    holdWarning =
+      `Hold duration clamped from ${holdRaw} ms to ${holdDurationMs} ms (allowed 0–${lim.duration_max_ms} ms).`;
+  }
+  if (holdDurationMs > 0 && lim.max_steps < 2) {
+    holdWarning =
+      `Hold step omitted because the device maximum is ${lim.max_steps} step(s); the sweep keeps its step.`;
+    holdDurationMs = 0;
+  }
+  const holdStepCount = holdDurationMs > 0 ? 1 : 0;
+  const maxSweepSteps = lim.max_steps - holdStepCount;
+
   // --- Step count and exact total duration ---------------------------------
   const totalRaw = parseNumberInput(
     rawConfig.total_duration_ms ?? SWEEP_DEFAULTS.total_duration_ms,
@@ -406,6 +430,8 @@ export function generateSweep(rawConfig = {}, limits) {
   );
   let sweepStepCount;
   let requestedStepDurationMs = null;
+  let sweepDurationMs;
+  let sweepDurations;
   if (timingMode === SWEEP_TIMING_MODE.STEP_COUNT) {
     const countRaw = parseNumberInput(
       rawConfig.step_count ?? SWEEP_DEFAULTS.step_count,
@@ -413,12 +439,21 @@ export function generateSweep(rawConfig = {}, limits) {
       'Step count',
     );
     const roundedCount = Math.round(countRaw);
-    sweepStepCount = clamp(roundedCount, 1, lim.max_steps);
+    sweepStepCount = clamp(roundedCount, 1, maxSweepSteps);
     if (sweepStepCount !== roundedCount) {
       warnings.push(
-        `Step count clamped from ${roundedCount} to ${sweepStepCount} (allowed 1–${lim.max_steps}).`,
+        `Step count clamped from ${roundedCount} to ${sweepStepCount} (allowed 1–${maxSweepSteps}).`,
       );
     }
+    const minSweepTotal = sweepStepCount * lim.duration_min_ms;
+    const maxSweepTotal = sweepStepCount * lim.duration_max_ms;
+    sweepDurationMs = clamp(Math.round(totalRaw), minSweepTotal, maxSweepTotal);
+    if (sweepDurationMs !== Math.round(totalRaw)) {
+      warnings.push(
+        `Total duration clamped from ${totalRaw} ms to ${sweepDurationMs} ms for ${sweepStepCount} step(s) (allowed ${minSweepTotal}–${maxSweepTotal} ms).`,
+      );
+    }
+    sweepDurations = distributeDurations(sweepDurationMs, sweepStepCount);
   } else {
     const stepDurationRaw = parseNumberInput(
       rawConfig.step_duration_ms ?? SWEEP_DEFAULTS.step_duration_ms,
@@ -436,24 +471,25 @@ export function generateSweep(rawConfig = {}, limits) {
       );
     }
     requestedStepDurationMs = stepDuration;
-    const rawCount = Math.max(1, Math.round(totalRaw / stepDuration));
-    sweepStepCount = clamp(rawCount, 1, lim.max_steps);
-    if (sweepStepCount !== rawCount) {
+    const roundedTotal = Math.round(totalRaw);
+    const maxSweepTotal = maxSweepSteps * stepDuration;
+    sweepDurationMs = clamp(roundedTotal, lim.duration_min_ms, maxSweepTotal);
+    if (sweepDurationMs !== roundedTotal) {
       warnings.push(
-        `Step count clamped from ${rawCount} to ${sweepStepCount} (allowed 1–${lim.max_steps}).`,
+        `Total duration clamped from ${totalRaw} ms to ${sweepDurationMs} ms (allowed ${lim.duration_min_ms}–${maxSweepTotal} ms at ${stepDuration} ms per step).`,
       );
     }
+    const rawCount = Math.max(1, Math.ceil(roundedTotal / stepDuration));
+    sweepStepCount = clamp(rawCount, 1, maxSweepSteps);
+    if (sweepStepCount !== rawCount) {
+      warnings.push(
+        `Step count clamped from ${rawCount} to ${sweepStepCount} (allowed 1–${maxSweepSteps}).`,
+      );
+    }
+    sweepDurations = new Array(sweepStepCount).fill(stepDuration);
+    sweepDurations[sweepStepCount - 1] =
+      sweepDurationMs - stepDuration * (sweepStepCount - 1);
   }
-
-  const minSweepTotal = sweepStepCount * lim.duration_min_ms;
-  const maxSweepTotal = sweepStepCount * lim.duration_max_ms;
-  const sweepDurationMs = clamp(Math.round(totalRaw), minSweepTotal, maxSweepTotal);
-  if (sweepDurationMs !== Math.round(totalRaw)) {
-    warnings.push(
-      `Total duration clamped from ${totalRaw} ms to ${sweepDurationMs} ms for ${sweepStepCount} step(s) (allowed ${minSweepTotal}–${maxSweepTotal} ms).`,
-    );
-  }
-  const sweepDurations = distributeDurations(sweepDurationMs, sweepStepCount);
 
   // --- Other motor parameters ---------------------------------------------
   const amplitudeRaw = parseNumberInput(
@@ -509,18 +545,7 @@ export function generateSweep(rawConfig = {}, limits) {
     );
   }
 
-  const holdRaw = parseOptionalNumberInput(
-    rawConfig.hold_ms ?? SWEEP_DEFAULTS.hold_ms,
-    'hold_ms',
-    'Hold duration',
-    SWEEP_DEFAULTS.hold_ms,
-  );
-  const holdDurationMs = clamp(Math.round(holdRaw), 0, lim.duration_max_ms);
-  if (holdDurationMs !== Math.round(holdRaw)) {
-    warnings.push(
-      `Hold duration clamped from ${holdRaw} ms to ${holdDurationMs} ms (allowed 0–${lim.duration_max_ms} ms).`,
-    );
-  }
+  if (holdWarning) warnings.push(holdWarning);
 
   // --- Frequencies and steps ----------------------------------------------
   const frequencies = computeSweepFrequencies({
@@ -575,7 +600,6 @@ export function generateSweep(rawConfig = {}, limits) {
     steps.push(makeStep(holdDurationMs, holdFrequencyHz));
   }
 
-  const holdStepCount = holdDurationMs > 0 ? 1 : 0;
   return {
     steps,
     frequencies,
