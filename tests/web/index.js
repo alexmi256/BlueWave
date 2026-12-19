@@ -5,5 +5,6 @@ import './motor-panels.test.mjs';
 import './sequence.test.mjs';
 import './sweep.test.mjs';
 import './pattern.test.mjs';
+import './quick-patterns.test.mjs';
 import './preset.test.mjs';
 import './global.test.mjs';

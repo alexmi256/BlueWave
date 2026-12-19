@@ -582,6 +582,7 @@ export function initApp(doc = document) {
       onStop: () => {
         handleSequencePlayback(OPCODE.SEQ_STOP);
       },
+      onQuickPattern: (request) => handleQuickPattern(request),
     });
     presetPanel = mountPresetPanel({
       doc,
@@ -717,20 +718,47 @@ export function initApp(doc = document) {
     }
   }
 
-  async function handleSequenceUpload() {
-    if (uploadToken) return;
+  function sequenceDisconnectedError(opcode) {
+    return new BleTransportError(
+      'disconnected',
+      'The Bluetooth link is disconnected.',
+      { opcode },
+    );
+  }
+
+  async function runSequenceUploadFlow(sequence, options = {}) {
+    const {
+      startAfterCommit = false,
+      patternName = '',
+      patternId = '',
+    } = options;
+    if (uploadToken) return { ok: false, reason: 'busy' };
     const current = session;
-    if (!current || !current.connected) return;
+    if (!current || !current.connected) {
+      return { ok: false, reason: 'disconnected' };
+    }
     const state = store.getState();
-    if (!state.deviceInfo || !state.status) return;
-    if (state.status.mode === MODE.SEQUENCE) return;
+    if (!state.deviceInfo || !state.status) {
+      return { ok: false, reason: 'not-ready' };
+    }
+    if (!startAfterCommit && state.status.mode === MODE.SEQUENCE) {
+      return { ok: false, reason: 'playing' };
+    }
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
-    const uploadedSequence = cloneSequence(state.sequence);
-    const token = { aborted: false, phase: 'prepare' };
+    const uploadedSequence = cloneSequence(sequence);
+    const token = {
+      aborted: false,
+      phase: 'prepare',
+      startAfterCommit,
+      patternName,
+      patternId,
+      stoppedPlaying: false,
+    };
     uploadToken = token;
-    const totalSteps = Array.isArray(state.sequence.steps)
-      ? state.sequence.steps.length
+    const totalSteps = Array.isArray(uploadedSequence.steps)
+      ? uploadedSequence.steps.length
       : 0;
+    const quickLabel = `Quick pattern “${patternName || 'quick pattern'}”`;
     store.setState({
       sequenceUpload: createIdleUploadState({
         active: true,
@@ -740,17 +768,51 @@ export function initApp(doc = document) {
       error: null,
     });
     try {
-      const result = await uploadSequenceToDevice(state.sequence, {
+      // SEQ_COMMIT is rejected while the device is in SEQUENCE mode, so a
+      // confirmed quick-pattern start over a playing sequence stops it first
+      // and waits for a device status readback before staging the new loop.
+      if (startAfterCommit && store.getState().status?.mode === MODE.SEQUENCE) {
+        token.phase = 'stop';
+        store.setState({
+          sequenceUpload: {
+            ...createIdleUploadState(),
+            active: true,
+            phase: 'stop',
+            totalSteps,
+          },
+        });
+        await current.transport.sendCommand(OPCODE.SEQ_STOP);
+        if (session !== current || !current.connected) {
+          throw sequenceDisconnectedError(OPCODE.SEQ_STOP);
+        }
+        token.stoppedPlaying = true;
+        const stoppedStatus = await refreshDeviceStatus();
+        if (session !== current || !current.connected) {
+          throw sequenceDisconnectedError(OPCODE.GET_STATUS);
+        }
+        if (!stoppedStatus) {
+          throw new Error(
+            'The quick pattern was not uploaded because device status could not be read after stopping the playing sequence.',
+          );
+        }
+        token.phase = 'prepare';
+        store.setState({
+          sequenceUpload: {
+            ...createIdleUploadState(),
+            active: true,
+            phase: 'prepare',
+            totalSteps,
+          },
+        });
+      }
+
+      const result = await uploadSequenceToDevice(uploadedSequence, {
         limits,
         signal: token,
         sendCommand: async (opcode, args) => {
           const activeSession = session;
           if (!activeSession || !activeSession.connected) {
-            throw new BleTransportError(
-              'disconnected',
-              'The Bluetooth link is disconnected.',
-              { opcode },
-            );
+            throw sequenceDisconnectedError(opcode);
           }
           return activeSession.transport.sendCommand(opcode, args);
         },
@@ -767,26 +829,103 @@ export function initApp(doc = document) {
           });
         },
       });
-      if (uploadToken !== token) return;
-      uploadToken = null;
+      if (uploadToken !== token) return { ok: false, reason: 'stale' };
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.SEQ_COMMIT);
+      }
       sequenceBaseline = sequenceFingerprint(uploadedSequence);
       const loopLabel =
         LOOP_MODE_LABELS[result.loop_mode] ?? String(result.loop_mode);
+
+      if (!startAfterCommit) {
+        const successMessage = `Uploaded and committed ${result.stepCount} step(s) (${loopLabel}) on the device. The previous active sequence is replaced atomically.`;
+        token.phase = 'committed';
+        store.setState({
+          sequenceUpload: {
+            ...createIdleUploadState({ message: successMessage }),
+            active: true,
+            phase: 'committed',
+          },
+          error: null,
+        });
+        const confirmedStatus = await refreshDeviceStatus();
+        if (uploadToken !== token) return { ok: false, reason: 'stale' };
+        if (session !== current || !current.connected) {
+          throw sequenceDisconnectedError(OPCODE.GET_STATUS);
+        }
+        uploadToken = null;
+        store.setState({
+          sequenceUpload: createIdleUploadState({ message: successMessage }),
+        });
+        return { ok: true, confirmedStatus, result };
+      }
+
+      // The quick-pattern flow only sends SEQ_START after the SEQ_COMMIT ACK
+      // resolved, and only reports running state after the follow-up GET_STATUS.
+      token.phase = 'start';
       store.setState({
-        sequenceUpload: createIdleUploadState({
-          message: `Uploaded and committed ${result.stepCount} step(s) (${loopLabel}) on the device. The previous active sequence is replaced atomically.`,
-        }),
+        sequenceUpload: {
+          ...createIdleUploadState(),
+          active: true,
+          phase: 'start',
+          totalSteps: result.stepCount,
+          totalCommands: result.commandsSent,
+          completedCommands: result.commandsSent,
+          appendedSteps: result.appendedSteps,
+        },
         error: null,
       });
-      await refreshDeviceStatus();
+      await current.transport.sendCommand(OPCODE.SEQ_START);
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.SEQ_START);
+      }
+      token.phase = 'started';
+      if (store.getState().globalNotice) store.setState({ globalNotice: '' });
+      const confirmedStatus = await refreshDeviceStatus();
+      if (uploadToken !== token) return { ok: false, reason: 'stale' };
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.GET_STATUS);
+      }
+      const playing = Boolean(
+        confirmedStatus &&
+          confirmedStatus.mode === MODE.SEQUENCE &&
+          confirmedStatus.seq_step_count >= 1,
+      );
+      const message = playing
+        ? `${quickLabel} is running: uploaded and committed ${result.stepCount} step(s) (${loopLabel}) and started the loop. Refreshed device status reports SEQUENCE mode; stop it with Stop sequence.`
+        : `${quickLabel} was uploaded and committed (${result.stepCount} step(s), ${loopLabel}) and SEQ_START was acknowledged, but refreshed device status did not report SEQUENCE mode — the loop is not confirmed running.`;
+      const mismatchError =
+        !playing && confirmedStatus
+          ? describeError(
+              new Error(
+                `${quickLabel} did not report SEQUENCE mode after SEQ_START; the loop is not confirmed running.`,
+              ),
+            )
+          : store.getState().error;
+      store.setState({
+        sequenceUpload: createIdleUploadState({ message }),
+        error: mismatchError ?? null,
+      });
+      uploadToken = null;
+      return {
+        ok: true,
+        confirmedStatus,
+        result,
+        playing,
+      };
     } catch (error) {
-      if (uploadToken !== token) return;
+      if (uploadToken !== token) return { ok: false, reason: 'stale' };
       uploadToken = null;
       if (error instanceof SequenceUploadCancelledError) {
         store.setState({
           sequenceUpload: createIdleUploadState({
-            message:
-              'Upload cancelled before commit — the previous active sequence on the device is unchanged.',
+            message: startAfterCommit
+              ? `${quickLabel} upload cancelled before commit — the previous active sequence on the device is unchanged; the new loop is not running.${
+                  token.stoppedPlaying
+                    ? ' The previously playing sequence was stopped before upload.'
+                    : ''
+                }`
+              : 'Upload cancelled before commit — the previous active sequence on the device is unchanged.',
           }),
           error: null,
         });
@@ -794,32 +933,86 @@ export function initApp(doc = document) {
       } else if (error instanceof SequenceValidationError) {
         store.setState({
           sequenceUpload: createIdleUploadState({
-            message:
-              'Upload not started — sequence validation failed; nothing was sent to the device.',
+            message: startAfterCommit
+              ? `${quickLabel} was not started — sequence validation failed; nothing was sent to the device.`
+              : 'Upload not started — sequence validation failed; nothing was sent to the device.',
           }),
           error: describeError(error),
         });
       } else {
-        const commitPhase = token.phase === 'commit';
+        let message;
+        if (startAfterCommit) {
+          if (token.phase === 'stop') {
+            message = `${quickLabel} could not stop the currently playing sequence; nothing was uploaded and the new loop is not running.`;
+          } else if (token.phase === 'commit') {
+            message = `${quickLabel} upload failed during atomic commit — the commit result is unconfirmed and the loop is not confirmed running.`;
+          } else if (token.phase === 'start') {
+            message = `${quickLabel} was uploaded and committed, but SEQ_START failed — the loop is not confirmed running.`;
+          } else if (token.phase === 'started') {
+            message = `${quickLabel} was uploaded, committed and SEQ_START was acknowledged, but device status refresh was interrupted — the loop is not confirmed running.`;
+          } else {
+            message = `${quickLabel} upload failed before commit — the previous active sequence on the device is unchanged; the new loop is not running.${
+              token.stoppedPlaying
+                ? ' The previously playing sequence was stopped before upload.'
+                : ''
+            }`;
+          }
+        } else if (token.phase === 'commit') {
+          message =
+            'Upload failed during atomic commit — the commit result is unconfirmed; the new sequence may or may not be active. Re-check device status.';
+        } else if (token.phase === 'committed') {
+          message =
+            'Upload was committed on the device, but refreshing device status was interrupted — re-check device status before assuming playback state.';
+        } else {
+          message =
+            'Upload failed before commit — the previous active sequence on the device is unchanged.';
+        }
         store.setState({
-          sequenceUpload: createIdleUploadState({
-            message: commitPhase
-              ? 'Upload failed during atomic commit — the commit result is unconfirmed; the new sequence may or may not be active. Re-check device status.'
-              : 'Upload failed before commit — the previous active sequence on the device is unchanged.',
-          }),
+          sequenceUpload: createIdleUploadState({ message }),
           error: describeError(error),
         });
-        if (session && session.connected && error && error.kind !== 'disconnected') {
+        if (
+          session &&
+          session.connected &&
+          error &&
+          error.kind !== 'disconnected'
+        ) {
           await refreshDeviceStatus({ silent: true });
         }
       }
+      return { ok: false };
     }
+  }
+
+  async function handleSequenceUpload() {
+    const state = store.getState();
+    return runSequenceUploadFlow(state.sequence, { startAfterCommit: false });
+  }
+
+  async function handleQuickPattern(request = {}) {
+    const state = store.getState();
+    if (state.presetLibrary && (state.presetLibrary.busy || state.presetLibrary.loading)) {
+      return { ok: false, reason: 'busy' };
+    }
+    const sequence = request.sequence ?? state.sequence;
+    return runSequenceUploadFlow(sequence, {
+      startAfterCommit: true,
+      patternName: request.name || '',
+      patternId: request.id || '',
+    });
   }
 
   function handleCancelUpload() {
     if (!uploadToken) return;
     const upload = store.getState().sequenceUpload;
-    if (upload && upload.phase === 'commit') return;
+    if (
+      upload &&
+      (upload.phase === 'commit' ||
+        upload.phase === 'start' ||
+        upload.phase === 'committed')
+    ) {
+      return;
+    }
     uploadToken.aborted = true;
     store.setState({
       sequenceUpload: {

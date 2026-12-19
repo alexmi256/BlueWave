@@ -611,6 +611,78 @@ input:disabled {
   }
 }
 
+/* Quick looping patterns (issue #70) */
+.quick-patterns-section {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.quick-patterns-section h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.quick-patterns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 0.65rem;
+}
+
+.quick-pattern-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  min-width: 0;
+}
+
+.quick-pattern-card h4 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.quick-pattern-card .hint {
+  margin: 0;
+}
+
+.quick-pattern-card button {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.quick-pattern-card button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.quick-pattern-hint:empty {
+  display: none;
+}
+
+.quick-pattern-result {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.quick-pattern-dialog {
+  width: min(560px, calc(100vw - 1.5rem));
+}
+
+@media (max-width: 520px) {
+  .quick-pattern-card button {
+    width: 100%;
+  }
+}
+
 /* Sweep generator dialog (W7c) */
 .sweep-result {
   display: grid;
