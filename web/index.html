@@ -583,6 +583,108 @@
         </dialog>
       </section>
 
+      <section class="card wide preset-card" aria-labelledby="preset-heading">
+        <h2 id="preset-heading">Preset library &amp; autoplay</h2>
+        <p class="hint intro">
+          Named presets are stored in the device’s NVS flash, not browser
+          storage. This card reads the list from the device after connecting or
+          refreshing and never keeps a cached list across reconnects. Saving
+          stores the device’s committed active sequence from the Sequence
+          editor (upload first); loading replaces the device’s active sequence
+          without starting it and cannot copy preset steps back into this
+          page’s editor. Autoplay starts the named preset automatically at
+          device power-up with no web app connected.
+        </p>
+        <p
+          id="preset-status-summary"
+          class="preset-summary"
+          role="status"
+          aria-live="polite"
+        >
+          Connect to read presets from the device. No browser copy is cached.
+        </p>
+        <p
+          id="preset-autoplay-warning"
+          class="preset-autoplay-status"
+          role="status"
+          aria-live="polite"
+        >
+          Autoplay status unavailable while disconnected.
+        </p>
+        <div class="actions preset-autoplay-actions" role="group" aria-label="Autoplay controls">
+          <button id="preset-autoplay-disable-button" type="button" hidden>
+            Disable autoplay
+          </button>
+        </div>
+        <p
+          id="preset-device-error"
+          class="notice preset-device-error"
+          role="alert"
+          hidden
+        ></p>
+        <p
+          id="preset-library-message"
+          class="hint preset-message"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+        <p
+          id="preset-library-error"
+          class="error preset-error"
+          role="alert"
+          hidden
+        ></p>
+
+        <div class="preset-save-panel">
+          <div class="preset-save-row">
+            <div class="control-row">
+              <label for="preset-name-input">Preset name</label>
+              <input
+                id="preset-name-input"
+                type="text"
+                maxlength="24"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="e.g. slow-swirl"
+                aria-describedby="preset-name-hint"
+              >
+            </div>
+            <button id="preset-save-button" type="button" class="primary" disabled>
+              Save active sequence as preset
+            </button>
+          </div>
+          <p id="preset-name-hint" class="hint" role="status" aria-live="polite"></p>
+          <p id="preset-save-warning" class="hint preset-save-warning" hidden></p>
+        </div>
+
+        <div class="actions preset-toolbar" role="group" aria-label="Preset list controls">
+          <button id="preset-refresh-button" type="button" disabled>
+            Refresh preset list from device
+          </button>
+        </div>
+        <p id="preset-empty" class="hint preset-empty" hidden></p>
+        <ul id="preset-list" class="preset-list" aria-label="Presets stored on the device"></ul>
+
+        <dialog
+          id="preset-confirm-dialog"
+          class="preset-dialog"
+          aria-labelledby="preset-confirm-title"
+          hidden
+        >
+          <div class="preset-dialog-body">
+            <h3 id="preset-confirm-title">Confirm preset action</h3>
+            <p id="preset-confirm-text"></p>
+            <p id="preset-confirm-warning" class="notice preset-confirm-warning" hidden></p>
+            <div class="actions">
+              <button id="preset-confirm-ok" type="button" class="primary">Confirm</button>
+              <button id="preset-confirm-cancel" type="button">Cancel</button>
+            </div>
+          </div>
+        </dialog>
+      </section>
+
       <section class="card" aria-labelledby="safety-heading">
         <h2 id="safety-heading">Notes</h2>
         <p>

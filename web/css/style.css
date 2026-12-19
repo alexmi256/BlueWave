@@ -739,3 +739,243 @@ input:disabled {
     flex: 100%;
   }
 }
+
+/* Preset library and autoplay (W7b) */
+.preset-card {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.preset-card .intro {
+  margin-top: 0.25rem;
+}
+
+.preset-summary {
+  margin: 0;
+  font-weight: 700;
+}
+
+.preset-autoplay-status {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.preset-autoplay-status[data-state="enabled"] {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.preset-device-error {
+  margin: 0;
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-bg);
+  font-weight: 600;
+}
+
+.preset-message {
+  margin: 0;
+}
+
+.preset-error {
+  margin: 0;
+}
+
+.preset-save-panel {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.preset-save-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.preset-save-row .control-row > label {
+  font-weight: 600;
+}
+
+.preset-save-row input[type="text"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  min-height: 2.5rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.preset-save-row input[type="text"]:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.preset-save-row input[type="text"]:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+#preset-name-hint[data-state="invalid"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+#preset-name-hint[data-state="valid"] {
+  color: var(--ready-border);
+}
+
+.preset-save-warning[data-state="warn"] {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--warn-border);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--text);
+}
+
+.preset-toolbar {
+  margin: 0;
+}
+
+.preset-empty {
+  margin: 0;
+}
+
+.preset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.preset-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  min-width: 0;
+}
+
+.preset-item.is-autoplay {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.preset-item-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  min-width: 0;
+}
+
+.preset-item-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.preset-badge {
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--warn-border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.preset-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.preset-item-actions button {
+  padding: 0.4rem 0.65rem;
+  min-height: 2.3rem;
+}
+
+.preset-dialog {
+  width: min(560px, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 1.5rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  overflow: auto;
+}
+
+.preset-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.preset-dialog-body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  min-width: 0;
+}
+
+.preset-dialog-body h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.preset-dialog-body p {
+  margin: 0;
+}
+
+.preset-confirm-warning {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  .preset-save-row {
+    grid-template-columns: 1fr;
+  }
+
+  .preset-save-row button,
+  .preset-toolbar button,
+  .preset-item-actions,
+  .preset-item-actions button,
+  .preset-dialog .actions,
+  .preset-dialog .actions button {
+    width: 100%;
+    flex: 100%;
+  }
+}
+
+/* Autoplay controls (W7b) */
+.preset-autoplay-actions {
+  margin: 0;
+}
+
+.preset-dialog-body .actions {
+  margin: 0;
+}
+
+@media (max-width: 520px) {
+  .preset-autoplay-actions button {
+    width: 100%;
+  }
+}

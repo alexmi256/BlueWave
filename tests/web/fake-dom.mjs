@@ -120,6 +120,12 @@ export class FakeElement {
   }
 
   matches(selector) {
+    if (/^\.[A-Za-z0-9_-]+$/.test(selector)) {
+      const name = selector.slice(1);
+      return String(this.attrs.class ?? '')
+        .split(/\s+/)
+        .includes(name);
+    }
     const tagMatch = selector.match(/^[a-z][a-z0-9-]*/i);
     if (tagMatch && this.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) {
       return false;

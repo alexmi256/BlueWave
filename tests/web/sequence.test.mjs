@@ -1192,6 +1192,14 @@ function makeFakeSequenceGatt() {
         case OPCODE.GET_STATUS:
           respond(p.ERR_OK, state.status);
           return;
+        case OPCODE.LIST_PRESETS:
+          respond(p.ERR_OK, {
+            count: 0,
+            autoplay_enabled: 0,
+            autoplay_name: '',
+            names: [],
+          });
+          return;
         case OPCODE.SEQ_CLEAR:
           state.staging = [];
           respond(p.ERR_OK);

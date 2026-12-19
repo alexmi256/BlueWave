@@ -8,7 +8,7 @@ as committed.
 
 | Path | Purpose |
 |---|---|
-| `index.html` | Semantic page: connection/status header, device info and state, reusable motor panel template, sequence editor/playback card and template, and notes. |
+| `index.html` | Semantic page: connection/status header, device info and state, reusable motor panel template, sequence editor/playback card and template, preset library & autoplay card with confirmation dialog, and notes. |
 | `css/style.css` | Plain CSS (light/dark scheme, responsive cards, motor controls, visible focus styles). |
 | `js/protocol.js` | Protocol v1 codec (frames, chunks, CRC-16, commands, responses, notifications, limits). Zero-dependency ES module shared with Node tests. |
 | `js/ble.js` | Web Bluetooth connect flow and chunked GATT transport: service-UUID filter, GATT discovery, Status TX notifications, ≤20-byte chunked writes with Write With Response, bounded retries/timeouts, heartbeat/lease cadence, typed errors. |
@@ -20,7 +20,9 @@ as committed.
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
 | `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" dialog with live step-frequency/duration preview and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
-| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS` into the 3-motor store, mounts the motor panel and sequence editor, sends coalesced live updates and sequence commands, re-reads status after sequence actions, and shows mapped device errors. |
+| `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
+| `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
+| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panel, sequence editor and preset panel, sends coalesced live updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
 
 ## Run locally
 
@@ -126,6 +128,42 @@ all three motors; the same component accepts any index for the later 3-motor lay
   protocol defaults), canonicalises protocol normalisation (e.g. phase 360 → 0, ramp <20 → 20) and
   rejects extra/missing fields with a plain error without changing the current editor sequence.
 
+## Preset library and autoplay
+
+- **Device storage only.** The preset list is read from the device with `LIST_PRESETS` after every
+  connect and on every Refresh; nothing is read from or written to `localStorage`/`sessionStorage`.
+  Disconnect clears the cached list and reconnect starts with an empty list until the device replies,
+  so a stale list is never rendered.
+- **Save.** The name field validates protocol §7.4 rules (1..`DeviceInfo.max_preset_name_len`, default
+  24, printable ASCII `0x20..0x7E`, case-sensitive, no NUL, never trimmed). `SAVE_PRESET` is disabled
+  with a visible reason when disconnected, while another upload/preset operation is busy, or when
+  the device reports no committed active sequence (save stores the device's active sequence, not local
+  editor edits — upload first). Full storage is explained before sending and device errors such as
+  `ERR_STORAGE_FULL`/`ERR_STORAGE_IO` are shown with code and plain language. The list is refreshed
+  from the device only after the `SAVE_PRESET` ACK and is never updated optimistically; the name field
+  clears only after a confirmed readback returns the saved preset.
+- **Load, delete and autoplay confirmations.** Load always opens an accessible `<dialog>` showing the
+  preset name, current device step count and that playback does not start; when the local editor has
+  unsaved edits the dialog warns explicitly. Delete names the preset and warns when it is the autoplay
+  preset (the device disables autoplay when it is deleted). Enabling autoplay warns that the named
+  preset will start by itself at the next power-up with no web app or Bluetooth connection; disabling
+  warns that boot will become silent. Cancel/Escape and the buttons are keyboard/touch accessible;
+  no command is sent until confirmed.
+- **ACK/readback truthfulness.** Load, delete and autoplay wait for the device RESPONSE, then re-read
+  `LIST_PRESETS`/`GET_STATUS` before updating list/flags/status. A disconnect or timeout during save,
+  load, delete or autoplay clears the list, shows an explicit interrupted/unconfirmed error and never
+  claims the mutation succeeded. `LOAD_PRESET` refreshes status (active step count/loop), keeps the
+  local editor steps unchanged because protocol v1 cannot read preset steps back, and marks the
+  editor as differing from the device table; `LOAD_PRESET` stays disabled while a sequence is playing.
+- **Device error/corruption states.** Latched `Status.error_code` values (`ERR_PRESET_INVALID` 0x0C
+  for corrupt/wrong-version/CRC/invalid autoplay blob, `ERR_PRESET_NOT_FOUND` 0x0B for a missing
+  autoplay/load/delete name, `ERR_STORAGE_IO`, etc.) are rendered in plain language in the preset card
+  alongside the device list, without breaking the page; a missing autoplay preset is called out and
+  can still be disabled. Operation/list errors carry the protocol code/name and context.
+- Styling is plain CSS, responsive down to narrow mobile widths, with light/dark support and visible
+  focus states. No firmware or protocol-wire changes were needed; `protocol.js`'s `validatePresetName`
+  helper wraps the existing §7.4 validation for UI/tests.
+
 ## Deploy to GitHub Pages
 
 The live site is `https://alexmi256.github.io/BlueWave/`, served from the `web/` directory unchanged
@@ -215,4 +253,12 @@ selection, malformed config errors, 128-step cap, insertion/removal without muta
 generated steps through the protocol codec and upload planner, and mounts the dialog DOM to test
 defaults, live preview, custom inputs, insert at chosen index, full-sequence refusal, removal/undo,
 timing-basis switching, upload lock and invalid-input messages.
+`tests/web/preset.test.mjs` covers preset limits and name validation, protocol-only preset command
+ops, `LIST_PRESETS` normalization/parser errors, device-derived view model disabling and plain-language
+latched/operation errors, confirmation dialog logic (load/delete/autoplay/unsaved edits/cancel),
+mounted panel DOM (device list rendering, validation, save clear-on-success, refresh, disconnect
+clearing, corruption/missing states), and `initApp` end-to-end over a fake GATT responder for connect
+readback, save ACK+LIST+status ordering, save failure, interrupted save/load disconnect, corrupt and
+missing load errors, delete/autoplay ACK+readback, reconnect with no stale list, refresh failure and
+boot corruption states.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.
