@@ -20,12 +20,20 @@
 #define BW_FREQ_MIN_HZ 20u
 #define BW_FREQ_MAX_HZ_DEFAULT 1000u
 
-/* Amplitude range and provisional drive ceiling. The ceiling is applied after
- * all scaling (motor target * master gain, mute) and stays at <= 10 % full
- * scale until H5 records motor temperature checks (docs/protocol.md sections 3
- * and 5.3, docs/05 section 4.1). */
+/* Amplitude range and production drive ceiling. The ceiling is applied after
+ * all scaling (motor target * master gain, mute, pattern envelope/mix) and is
+ * 100 % after the H5 bench data recorded in docs/05 section 4.1. The
+ * per-motor continuous high-amplitude limits below are the thermal protection:
+ * > 50 % for at most 5 s (then <= 50 %) and > 75 % for at most 2.5 s (then
+ * <= 75 %). The de-click ramp pre-ramps the cap so it reaches the limit by the
+ * deadline without a sample step (docs/protocol.md sections 3 and 5.3). */
 #define BW_AMPLITUDE_MAX_PCT 100u
-#define BW_AMPLITUDE_CEILING_DEFAULT_PCT 10u
+#define BW_AMPLITUDE_CEILING_DEFAULT_PCT 100u
+#define BW_HIGH_AMP_LIMIT_PCT 50u
+#define BW_HIGH_AMP_MAX_MS 5000u
+#define BW_PEAK_AMP_LIMIT_PCT 75u
+#define BW_PEAK_AMP_MAX_MS 2500u
+#define BW_LIMIT_RAMP_MS 20u
 
 /* Phase offset range in degrees; 360 normalises to 0 (docs/protocol.md section 5.1). */
 #define BW_PHASE_MAX_DEG 360u

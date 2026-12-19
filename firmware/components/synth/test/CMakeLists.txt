@@ -39,6 +39,10 @@ set(SYNTH_TESTS
     synth_pattern_stop_no_live_leak
     synth_pattern_amplitude_switch
     synth_pattern_restart_during_stop_ramp
+    synth_limiter_live_timing_and_click
+    synth_limiter_threshold_variants
+    synth_limiter_independence_and_reset
+    synth_limiter_pattern_envelope_interaction
 )
 
 foreach(test_name ${SYNTH_TESTS})

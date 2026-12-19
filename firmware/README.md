@@ -20,10 +20,24 @@ self-running sine-sweep bring-up app remains available with `-DBW_APP_MODE=std_b
 engine (F3), and protocol/executor modules are implemented, including sequence
 upload/commit/start/stop/status and autonomous playback wired through the ble_srv executor
 (`docs/protocol.md` sections 6.3 and 7.3), and NVS preset persistence plus validated power-up
-autoplay (`docs/protocol.md` section 7.4, issue #18). The NVS partition is 256 KiB (see
+autoplay (`docs/protocol.md` section 7.4, issue #18). The production drive ceiling is 100 %
+(`INFO.max_amplitude_pct=100`, no bench override) with the per-motor continuous time limiter
+(>50 % for 5 s, >75 % for 2.5 s, 20 ms click-free clamp; `docs/05-hardware.md` §4.1, issue #10). The NVS partition is 256 KiB (see
 `partitions.csv`) and the dedicated namespace is `bw_presets`.
 Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
 and `docs/05-hardware.md`).
+
+## Drive limits (H5, issue #10)
+
+The production amplitude ceiling is **100 %** (`INFO.max_amplitude_pct = 100`,
+`BW_AMPLITUDE_CEILING_DEFAULT_PCT`). Continuous thermal protection is a per-motor firmware limiter in
+`components/synth/include/safety_limits.h`: requested/effective amplitude above **50 %** is capped to
+≤ 50 % after **5 s**, above **75 %** is capped to ≤ 75 % after **2.5 s** and ≤ 50 % at 5 s, with a
+20 ms de-click ramp reaching each cap by the deadline. Timers reset per threshold rules (≤ 50 % both,
+≤ 75 % only the > 75 % timer, off/silent/unfitted both), stored targets/status are unchanged, and
+the limiter applies uniformly to live control, firmware patterns, sequences and autoplay. Measured
+owner data, caveats, duty/failure guidance and 20–250 Hz tactile / 20–1000 Hz valid frequency notes
+are in `docs/05-hardware.md` §4.1 and `docs/protocol.md` §5.3; host CTest covers the limits.
 
 ## Toolchain pin
 

@@ -558,7 +558,7 @@ static void test_status_info_fixtures(void)
     assert_bytes_hex(
         info_bytes, sizeof(info_bytes),
         "01 00 01 00 42 6c 75 65 57 61 76 65 00 00 00 00 00 00 00 00 "
-        "80 3e 00 00 07 0a 14 00 e8 03 14 00 88 13 80 00 10 18 b8 0b "
+        "80 3e 00 00 07 64 14 00 e8 03 14 00 88 13 80 00 10 18 b8 0b "
         "2c 01");
 
     bw_proto_status_t status;
@@ -617,7 +617,7 @@ static void test_live_commands(void)
 
     render_into_global(&exec, 1600u);
     int16_t playing_peak = peak_abs(&g_ch[0][800], 800u);
-    BW_TEST_ASSERT(playing_peak >= 3200 && playing_peak <= 3277);
+    BW_TEST_ASSERT(playing_peak >= 6450 && playing_peak <= 6554);
 
     /* F5 SET_RUN(1, 100 ms). */
     BW_TEST_ASSERT(decode_command_hex(
@@ -635,9 +635,10 @@ static void test_live_commands(void)
     BW_TEST_ASSERT(status.master_amplitude_pct == 80u);
     BW_TEST_ASSERT((status.flags & BW_STATUS_FLAG_MUTE) == 0u);
     render_into_global(&exec, 1600u);
-    /* Motor target 20% * master 80% is still above the 10% safety ceiling. */
+    render_into_global(&exec, 1600u);
+    /* Motor target 20% * master 80% = 16% effective (ceiling is 100%). */
     playing_peak = peak_abs(&g_ch[0][800], 800u);
-    BW_TEST_ASSERT(playing_peak >= 3200 && playing_peak <= 3277);
+    BW_TEST_ASSERT(playing_peak >= 5150 && playing_peak <= 5250);
 
     /* F7 ALL_STOP ramp 300 ms latches STOPPED and preserves targets. */
     BW_TEST_ASSERT(decode_command_hex(
@@ -1065,7 +1066,7 @@ static void test_lease_and_disconnect(void)
             max_step = step;
         }
     }
-    BW_TEST_ASSERT(max_step <= 500);
+    BW_TEST_ASSERT(max_step <= 600);
     BW_TEST_ASSERT(all_zero(g_ch[0], 160u));
 
     bw_proto_status_t status;
@@ -2022,6 +2023,105 @@ static void test_pattern_preemption_state_machine(void)
     BW_TEST_PASS("pattern preemption by SEQ_START/live commands/ALL_STOP");
 }
 
+
+static void render_one_second_peak(bw_exec_t *exec, int16_t *peak_out)
+{
+    memset(g_ch, 0, sizeof(g_ch));
+    render_into_global(exec, TEST_RENDER_MAX);
+    *peak_out = peak_abs(g_ch[0], TEST_RENDER_MAX);
+}
+
+static void assert_limiter_peaks(const int16_t peaks[8])
+{
+    int16_t expected50 = (int16_t)((BW_SYNTH_PCM_MAX * 50 + 50) / 100);
+    int16_t expected75 = (int16_t)((BW_SYNTH_PCM_MAX * 75 + 50) / 100);
+    /* 1-2 s above 75%, 3-4 s capped to 75%, 5-6 s capped to 50%. */
+    BW_TEST_ASSERT(peaks[1] > expected75 + 100);
+    BW_TEST_ASSERT(peaks[3] <= expected75 + 40);
+    BW_TEST_ASSERT(peaks[3] >= expected75 - 100);
+    BW_TEST_ASSERT(peaks[5] <= expected50 + 40);
+    BW_TEST_ASSERT(peaks[5] >= expected50 - 100);
+}
+
+static void test_limiter_live_sequence_pattern_autoplay(void)
+{
+    bw_exec_config_t cfg = fixture_config();
+    bw_exec_t exec;
+    int16_t peaks[8];
+
+    /* Live path: 100% requests the full ceiling then eases to 75%/50%. */
+    bw_exec_init(&exec, &cfg);
+    BW_TEST_ASSERT(run_set_motor(&exec, 1u,
+                                 ble_motor(BW_WAVEFORM_SINE, 200u, 100u, 45u,
+                                           20u)).result == BW_ERR_OK);
+    for (unsigned i = 0u; i < 6u; i++) {
+        render_one_second_peak(&exec, &peaks[i]);
+    }
+    assert_limiter_peaks(peaks);
+    bw_proto_status_t status;
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT(status.motors[0].amplitude_pct == 100u);
+
+    /* Sequence path: a 7 s 100% step is limited on the sample clock. */
+    bw_exec_init(&exec, &cfg);
+    bw_sequencer_step_t step = ble_step(
+        7000u, ble_motor(BW_WAVEFORM_SINE, 200u, 100u, 45u, 20u),
+        ble_off(20u), ble_off(20u));
+    load_playing_sequence(&exec, &step, 1u, BW_SEQ_LOOP_FOREVER, 0u);
+    for (unsigned i = 0u; i < 6u; i++) {
+        render_one_second_peak(&exec, &peaks[i]);
+    }
+    assert_limiter_peaks(peaks);
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT(status.motors[0].amplitude_pct == 0u);
+
+    /* Firmware pattern path: continuous 100% SWELL depth 0. */
+    bw_exec_init(&exec, &cfg);
+    bw_proto_pattern_params_t swell;
+    memset(&swell, 0, sizeof(swell));
+    swell.kind = BW_PROTO_PATTERN_KIND_SWELL;
+    swell.motor_mask = 0x07u;
+    swell.waveform = BW_WAVE_SINE;
+    swell.frequency_a_hz = 200u;
+    swell.rate_mhz = 1000u;
+    swell.envelope_shape = BW_PROTO_PATTERN_ENV_SINE;
+    swell.depth_pct = 0u;
+    swell.amplitude_pct = 100u;
+    swell.ramp_ms = 20u;
+    BW_TEST_ASSERT(run_set_pattern_raw(&exec, &swell).result == BW_ERR_OK);
+    for (unsigned i = 0u; i < 6u; i++) {
+        render_one_second_peak(&exec, &peaks[i]);
+    }
+    assert_limiter_peaks(peaks);
+
+    /* Boot autoplay path: same sequence limiter applies without BLE. */
+    bw_fake_presets_t fake;
+    bw_fake_presets_init(&fake);
+    const bw_preset_backend_t *backend = bw_fake_presets_backend(&fake);
+    bw_preset_store_t seed;
+    bw_preset_store_init(&seed, backend);
+    bw_seq_table_t table;
+    memset(&table, 0, sizeof(table));
+    table.step_count = 1u;
+    table.loop_mode = (uint8_t)BW_SEQ_LOOP_FOREVER;
+    table.loop_count = 0u;
+    table.steps[0] = step;
+    BW_TEST_ASSERT(bw_preset_store_save(&seed, "hot", 3u, &table) ==
+                   BW_PRESET_OK);
+    BW_TEST_ASSERT(bw_preset_store_set_autoplay(&seed, 1u, "hot", 3u) ==
+                   BW_PRESET_OK);
+    cfg.preset_backend = backend;
+    bw_exec_init(&exec, &cfg);
+    BW_TEST_ASSERT(bw_exec_boot(&exec));
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_SEQUENCE);
+    for (unsigned i = 0u; i < 6u; i++) {
+        render_one_second_peak(&exec, &peaks[i]);
+    }
+    assert_limiter_peaks(peaks);
+
+    BW_TEST_PASS("limiter applies uniformly to live/sequence/pattern/autoplay");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -2048,6 +2148,8 @@ static const test_case_t tests[] = {
      test_pattern_preemption_state_machine},
     {"ble_exec_lease_and_disconnect", test_lease_and_disconnect},
     {"ble_exec_no_dynamic_allocation", test_no_dynamic_allocation},
+    {"ble_exec_limiter_live_sequence_pattern_autoplay",
+     test_limiter_live_sequence_pattern_autoplay},
 };
 
 int main(int argc, char **argv)

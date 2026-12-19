@@ -42,6 +42,7 @@ set(BLE_EXEC_TESTS
     ble_exec_pattern_preemption_state_machine
     ble_exec_lease_and_disconnect
     ble_exec_no_dynamic_allocation
+    ble_exec_limiter_live_sequence_pattern_autoplay
 )
 
 foreach(test_name ${BLE_EXEC_TESTS})

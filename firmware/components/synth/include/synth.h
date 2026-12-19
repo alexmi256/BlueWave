@@ -70,6 +70,20 @@ typedef struct {
     uint32_t remaining;
 } bw_synth_glide_t;
 
+/*
+ * Per-motor continuous high-amplitude limiter state. Timers count 16 kHz
+ * samples while the pre-limiter effective amplitude is continuously above the
+ * thresholds in safety_limits.h (docs/05 section 4.1, docs/protocol.md 5.3).
+ * cap_q16 is the absolute effective-amplitude cap in Q16 percent; it ramps
+ * over BW_LIMIT_RAMP_MS so the clamp reaches its target by the deadline
+ * without a sample step.
+ */
+typedef struct {
+    uint32_t above_high_samples; /* continuous samples above 50 % */
+    uint32_t above_peak_samples; /* continuous samples above 75 % */
+    bw_synth_glide_t cap_q16;    /* Q16 percent, 50..100 */
+} bw_synth_limiter_t;
+
 typedef struct {
     bw_motor_params_t params;          /* stored normalised target */
     uint32_t phase;                    /* 32-bit phase accumulator */
@@ -77,6 +91,7 @@ typedef struct {
     bw_synth_glide_t amp_q16;          /* Q16 percent */
     bw_synth_glide_t phase_q16;        /* Q16 degrees */
     bw_synth_glide_t wave_q16[3];      /* Q16 weights: sine, triangle, pulse */
+    bw_synth_limiter_t limiter;        /* per-motor continuous drive limiter */
 } bw_synth_voice_t;
 
 /*
@@ -87,6 +102,7 @@ typedef struct {
 typedef struct {
     bw_synth_voice_t voices[BW_SYNTH_VOICES];
     bw_global_params_t global;
+    uint8_t active_mask;               /* fitted motors; unfitted reset limiter */
     bw_synth_glide_t master_gain_q16;  /* 0..100 % Q16, mute folded into target */
     bw_synth_glide_t output_gate_q16;  /* 0..1 Q16, run latch soft stop/start */
 
@@ -120,6 +136,13 @@ bool bw_synth_normalize_motor_params(bw_motor_params_t *params);
  * master 100 %, unmuted, run latch 1, phase accumulators at 0.
  */
 void bw_synth_init(bw_synth_t *synth);
+
+/*
+ * Set the fitted-motor mask (bits 0..2, default 0x07). Unfitted motors are
+ * still rendered by the pure engine but their limiter timers reset as
+ * off/silent hardware (I3; backend emits exact zero for their slot).
+ */
+void bw_synth_set_active_mask(bw_synth_t *synth, uint8_t active_mask);
 
 /*
  * Apply a new stored live target for voice 0..2. Under a running latch the
