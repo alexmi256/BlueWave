@@ -39,6 +39,8 @@ void bw_control_init(bw_control_t *ctrl, const bw_control_config_t *cfg)
         .fw_patch = cfg != NULL ? cfg->fw_patch : 0u,
         .autoplay_enabled = 0u,
         .preset_backend = cfg != NULL ? cfg->preset_backend : NULL,
+        .random_seed = cfg != NULL ? cfg->random_seed : NULL,
+        .random_seed_ctx = cfg != NULL ? cfg->random_seed_ctx : NULL,
     };
     bw_exec_init(&ctrl->exec, &exec_cfg);
     if (cfg != NULL) {

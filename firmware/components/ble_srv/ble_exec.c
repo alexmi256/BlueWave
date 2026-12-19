@@ -79,6 +79,67 @@ static bw_proto_pattern_params_t from_synth_pattern(
     return out;
 }
 
+static bw_random_params_t to_synth_random(
+    const bw_proto_random_params_t *in)
+{
+    bw_random_params_t out;
+    memset(&out, 0, sizeof(out));
+    out.kind = in->kind;
+    out.motor_mask = in->motor_mask;
+    out.kind_mask = in->kind_mask;
+    out.waveform_mask = in->waveform_mask;
+    out.envelope_mask = in->envelope_mask;
+    out.duration_min_s = in->duration_min_s;
+    out.duration_max_s = in->duration_max_s;
+    out.frequency_min_10hz = in->frequency_min_10hz;
+    out.frequency_max_10hz = in->frequency_max_10hz;
+    out.rate_min_half_hz = in->rate_min_half_hz;
+    out.rate_max_half_hz = in->rate_max_half_hz;
+    out.duty_min_pct = in->duty_min_pct;
+    out.duty_max_pct = in->duty_max_pct;
+    out.depth_min_pct = in->depth_min_pct;
+    out.depth_max_pct = in->depth_max_pct;
+    out.amplitude_min_pct = in->amplitude_min_pct;
+    out.amplitude_max_pct = in->amplitude_max_pct;
+    return out;
+}
+
+static bw_proto_random_params_t from_synth_random(
+    const bw_random_params_t *in)
+{
+    bw_proto_random_params_t out;
+    memset(&out, 0, sizeof(out));
+    out.kind = in->kind;
+    out.motor_mask = in->motor_mask;
+    out.kind_mask = in->kind_mask;
+    out.waveform_mask = in->waveform_mask;
+    out.envelope_mask = in->envelope_mask;
+    out.duration_min_s = in->duration_min_s;
+    out.duration_max_s = in->duration_max_s;
+    out.frequency_min_10hz = in->frequency_min_10hz;
+    out.frequency_max_10hz = in->frequency_max_10hz;
+    out.rate_min_half_hz = in->rate_min_half_hz;
+    out.rate_max_half_hz = in->rate_max_half_hz;
+    out.duty_min_pct = in->duty_min_pct;
+    out.duty_max_pct = in->duty_max_pct;
+    out.depth_min_pct = in->depth_min_pct;
+    out.depth_max_pct = in->depth_max_pct;
+    out.amplitude_min_pct = in->amplitude_min_pct;
+    out.amplitude_max_pct = in->amplitude_max_pct;
+    return out;
+}
+
+/* Deterministic fallback when no seed hook is configured (host tests). */
+#define BW_EXEC_DEFAULT_RANDOM_SEED 0xC0FFEEu
+
+static uint32_t next_random_seed(const bw_exec_t *exec)
+{
+    if (exec->config.random_seed != NULL) {
+        return exec->config.random_seed(exec->config.random_seed_ctx);
+    }
+    return BW_EXEC_DEFAULT_RANDOM_SEED;
+}
+
 static void write_le32(uint8_t *p, uint32_t value)
 {
     p[0] = (uint8_t)(value & 0xFFu);
@@ -430,6 +491,24 @@ static void fill_proto_sequence_status(
 static bool apply_set_pattern(bw_exec_t *exec,
                               const bw_proto_command_t *command)
 {
+    if (command->args.set_pattern.params.kind ==
+        (uint8_t)BW_PROTO_PATTERN_KIND_RANDOM) {
+        bw_random_params_t params =
+            to_synth_random(&command->args.set_pattern.random_params);
+        bw_random_params_t checked = params;
+        if (!bw_random_normalize_params(&checked)) {
+            return false;
+        }
+        if (exec->mode == BW_MODE_SEQUENCE) {
+            preempt_sequence_if_playing(exec);
+        }
+        if (!bw_synth_set_random(&exec->synth, &checked,
+                                 next_random_seed(exec))) {
+            return false;
+        }
+        exec->mode = BW_MODE_LIVE;
+        return true;
+    }
     bw_pattern_params_t params =
         to_synth_pattern(&command->args.set_pattern.params);
     if (exec->mode == BW_MODE_SEQUENCE) {
@@ -895,11 +974,16 @@ bool bw_exec_handle_command(bw_exec_t *exec,
     case BW_OP_GET_PATTERN: {
         bw_proto_pattern_status_t ps;
         memset(&ps, 0, sizeof(ps));
+        const bw_random_params_t *random_params =
+            bw_synth_random_params(&exec->synth);
         const bw_pattern_params_t *active =
             bw_synth_pattern_params(&exec->synth);
         ps.active = active != NULL ? 1u : 0u;
         ps.mode = exec->mode;
-        if (active != NULL) {
+        if (random_params != NULL) {
+            ps.params.kind = (uint8_t)BW_PROTO_PATTERN_KIND_RANDOM;
+            ps.random_params = from_synth_random(random_params);
+        } else if (active != NULL) {
             ps.params = from_synth_pattern(active);
         }
         if (!bw_proto_encode_pattern_status(&ps, out->data)) {
@@ -911,6 +995,12 @@ bool bw_exec_handle_command(bw_exec_t *exec,
         out->result = BW_ERR_OK;
         return true;
     }
+
+    case BW_OP_GET_FEATURES:
+        write_le32(out->data, BW_PROTO_FEATURE_RANDOM_PATTERN);
+        out->data_len = BW_PROTO_FEATURES_LEN;
+        out->result = BW_ERR_OK;
+        return true;
 
     case BW_OP_SEQ_CLEAR:
     case BW_OP_SEQ_APPEND:

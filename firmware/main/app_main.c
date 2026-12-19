@@ -13,6 +13,7 @@
 #ifdef BW_APP_MODE_BLE
 #include "ble_srv.h"
 #include "control.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "preset_worker.h"
@@ -36,6 +37,12 @@ static bw_preset_worker_t s_preset_worker;
 static uint32_t app_now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static uint32_t app_random_seed(void *ctx)
+{
+    (void)ctx;
+    return esp_random();
 }
 
 static void render_task(void *arg)
@@ -181,6 +188,8 @@ void app_main(void)
         .preset_ctx = &s_preset_worker,
         .preset_submit = bw_preset_worker_submit,
         .preset_poll = bw_preset_worker_poll,
+        .random_seed = app_random_seed,
+        .random_seed_ctx = NULL,
     };
     bw_control_init(&s_control, &cfg);
     (void)bw_control_boot(&s_control);

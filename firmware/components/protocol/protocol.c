@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "pattern.h"
+#include "pattern_random.h"
 
 #define BW_PROTO_MAX_DATA_IN_RESPONSE (BW_MAX_PAYLOAD_LEN - 2u)
 
@@ -259,11 +260,144 @@ bool bw_proto_encode_pattern_status(
     if (status->mode != BW_MODE_LIVE) {
         return false;
     }
+    if (status->params.kind == (uint8_t)BW_PROTO_PATTERN_KIND_RANDOM) {
+        bw_proto_random_params_t random_params = status->random_params;
+        if (!bw_proto_normalize_random_params(&random_params)) {
+            return false;
+        }
+        bw_proto_encode_random_params(&random_params, out + 2u);
+        return true;
+    }
     bw_proto_pattern_params_t params = status->params;
     if (!bw_proto_normalize_pattern_params(&params)) {
         return false;
     }
     bw_proto_encode_pattern_params(&params, out + 2u);
+    return true;
+}
+
+static void to_random_params(const bw_proto_random_params_t *in,
+                             bw_random_params_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->kind = in->kind;
+    out->motor_mask = in->motor_mask;
+    out->kind_mask = in->kind_mask;
+    out->waveform_mask = in->waveform_mask;
+    out->envelope_mask = in->envelope_mask;
+    out->duration_min_s = in->duration_min_s;
+    out->duration_max_s = in->duration_max_s;
+    out->frequency_min_10hz = in->frequency_min_10hz;
+    out->frequency_max_10hz = in->frequency_max_10hz;
+    out->rate_min_half_hz = in->rate_min_half_hz;
+    out->rate_max_half_hz = in->rate_max_half_hz;
+    out->duty_min_pct = in->duty_min_pct;
+    out->duty_max_pct = in->duty_max_pct;
+    out->depth_min_pct = in->depth_min_pct;
+    out->depth_max_pct = in->depth_max_pct;
+    out->amplitude_min_pct = in->amplitude_min_pct;
+    out->amplitude_max_pct = in->amplitude_max_pct;
+}
+
+static void from_random_params(const bw_random_params_t *in,
+                               bw_proto_random_params_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->kind = in->kind;
+    out->motor_mask = in->motor_mask;
+    out->kind_mask = in->kind_mask;
+    out->waveform_mask = in->waveform_mask;
+    out->envelope_mask = in->envelope_mask;
+    out->duration_min_s = in->duration_min_s;
+    out->duration_max_s = in->duration_max_s;
+    out->frequency_min_10hz = in->frequency_min_10hz;
+    out->frequency_max_10hz = in->frequency_max_10hz;
+    out->rate_min_half_hz = in->rate_min_half_hz;
+    out->rate_max_half_hz = in->rate_max_half_hz;
+    out->duty_min_pct = in->duty_min_pct;
+    out->duty_max_pct = in->duty_max_pct;
+    out->depth_min_pct = in->depth_min_pct;
+    out->depth_max_pct = in->depth_max_pct;
+    out->amplitude_min_pct = in->amplitude_min_pct;
+    out->amplitude_max_pct = in->amplitude_max_pct;
+}
+
+bool bw_proto_normalize_random_params(bw_proto_random_params_t *params)
+{
+    if (params == NULL) {
+        return false;
+    }
+    bw_random_params_t internal;
+    to_random_params(params, &internal);
+    if (!bw_random_normalize_params(&internal)) {
+        return false;
+    }
+    from_random_params(&internal, params);
+    return true;
+}
+
+void bw_proto_encode_random_params(
+    const bw_proto_random_params_t *params,
+    uint8_t out[BW_PROTO_RANDOM_PARAMS_LEN])
+{
+    if (params == NULL || out == NULL) {
+        return;
+    }
+    memset(out, 0, BW_PROTO_RANDOM_PARAMS_LEN);
+    out[0] = params->kind;
+    out[1] = params->motor_mask;
+    out[2] = params->kind_mask;
+    out[3] = params->waveform_mask;
+    out[4] = params->envelope_mask;
+    out[5] = params->duration_min_s;
+    out[6] = params->duration_max_s;
+    out[7] = params->frequency_min_10hz;
+    out[8] = params->frequency_max_10hz;
+    out[9] = params->rate_min_half_hz;
+    out[10] = params->rate_max_half_hz;
+    out[11] = params->duty_min_pct;
+    out[12] = params->duty_max_pct;
+    out[13] = params->depth_min_pct;
+    out[14] = params->depth_max_pct;
+    out[15] = params->amplitude_min_pct;
+    out[16] = params->amplitude_max_pct;
+}
+
+bool bw_proto_decode_random_params(
+    const uint8_t in[BW_PROTO_RANDOM_PARAMS_LEN],
+    bw_proto_random_params_t *out)
+{
+    if (in == NULL || out == NULL) {
+        return false;
+    }
+    for (uint8_t i = 17u; i < BW_PROTO_RANDOM_PARAMS_LEN; i++) {
+        if (in[i] != 0u) {
+            return false;
+        }
+    }
+    bw_proto_random_params_t params = {
+        .kind = in[0],
+        .motor_mask = in[1],
+        .kind_mask = in[2],
+        .waveform_mask = in[3],
+        .envelope_mask = in[4],
+        .duration_min_s = in[5],
+        .duration_max_s = in[6],
+        .frequency_min_10hz = in[7],
+        .frequency_max_10hz = in[8],
+        .rate_min_half_hz = in[9],
+        .rate_max_half_hz = in[10],
+        .duty_min_pct = in[11],
+        .duty_max_pct = in[12],
+        .depth_min_pct = in[13],
+        .depth_max_pct = in[14],
+        .amplitude_min_pct = in[15],
+        .amplitude_max_pct = in[16],
+    };
+    if (!bw_proto_normalize_random_params(&params)) {
+        return false;
+    }
+    *out = params;
     return true;
 }
 
@@ -786,6 +920,7 @@ static bool opcode_is_known(uint8_t opcode)
     case BW_OP_SET_PATTERN:
     case BW_OP_PATTERN_OFF:
     case BW_OP_GET_PATTERN:
+    case BW_OP_GET_FEATURES:
     case BW_OP_SEQ_CLEAR:
     case BW_OP_SEQ_APPEND:
     case BW_OP_SEQ_COMMIT:
@@ -829,6 +964,7 @@ bool bw_proto_command_length_ok(const uint8_t *payload, uint16_t payload_len,
     case BW_OP_SEQ_STOP:
     case BW_OP_SEQ_STATUS:
     case BW_OP_GET_PATTERN:
+    case BW_OP_GET_FEATURES:
     case BW_OP_LIST_PRESETS:
         ok = (payload_len == 1u);
         break;
@@ -1022,12 +1158,23 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
     }
 
     case BW_OP_SET_PATTERN: {
-        bw_proto_pattern_params_t params;
-        if (!bw_proto_decode_pattern_params(body, &params)) {
-            *error = BW_ERR_OUT_OF_RANGE;
-            return false;
+        if (body[0] == (uint8_t)BW_PROTO_PATTERN_KIND_RANDOM) {
+            bw_proto_random_params_t random_params;
+            if (!bw_proto_decode_random_params(body, &random_params)) {
+                *error = BW_ERR_OUT_OF_RANGE;
+                return false;
+            }
+            cmd.args.set_pattern.params.kind =
+                (uint8_t)BW_PROTO_PATTERN_KIND_RANDOM;
+            cmd.args.set_pattern.random_params = random_params;
+        } else {
+            bw_proto_pattern_params_t params;
+            if (!bw_proto_decode_pattern_params(body, &params)) {
+                *error = BW_ERR_OUT_OF_RANGE;
+                return false;
+            }
+            cmd.args.set_pattern.params = params;
         }
-        cmd.args.set_pattern.params = params;
         break;
     }
 
@@ -1113,6 +1260,7 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
     case BW_OP_SEQ_STOP:
     case BW_OP_SEQ_STATUS:
     case BW_OP_GET_PATTERN:
+    case BW_OP_GET_FEATURES:
     case BW_OP_LIST_PRESETS:
         break;
 

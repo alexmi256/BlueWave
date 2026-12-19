@@ -2,6 +2,7 @@ add_executable(test_synth
     test_synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../waveform.c
 )
 
@@ -43,6 +44,8 @@ set(SYNTH_TESTS
     synth_limiter_threshold_variants
     synth_limiter_independence_and_reset
     synth_limiter_pattern_envelope_interaction
+    synth_random_pattern_lifecycle
+    synth_random_safety_limiter
 )
 
 foreach(test_name ${SYNTH_TESTS})
@@ -52,6 +55,7 @@ endforeach()
 add_executable(test_pattern
     test_pattern.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../waveform.c
 )
 
@@ -79,6 +83,9 @@ set(PATTERN_TESTS
     pattern_phase_mask_continuity
     pattern_safety_bounds
     pattern_no_dynamic_allocation
+    pattern_random_validation
+    pattern_random_generation_bounds_distribution
+    pattern_random_ping_beat_gate_edges
 )
 
 foreach(test_name ${PATTERN_TESTS})

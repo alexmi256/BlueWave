@@ -248,6 +248,9 @@ void bw_synth_init(bw_synth_t *synth)
     synth->pattern_has_prev = false;
     synth->output_gate_cleanup_pending = false;
     synth->output_gate_auto_reopen = false;
+    synth->pattern_is_random = false;
+    synth->random_has_prev = false;
+    synth->random_segment_remaining = 0u;
 }
 
 void bw_synth_set_active_mask(bw_synth_t *synth, uint8_t active_mask)
@@ -329,6 +332,8 @@ bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms)
          * output gate; pattern presence is held until gate==0 so hidden live
          * targets cannot leak during the ramp. */
         synth->pattern_on = false;
+        synth->pattern_is_random = false;
+        synth->random_segment_remaining = 0u;
         synth->output_gate_cleanup_pending = true;
         synth->output_gate_auto_reopen = false;
         glide_start(&synth->output_gate_q16, 0, samples);
@@ -378,17 +383,8 @@ static void silence_live_glides(bw_synth_t *synth, uint32_t samples)
     }
 }
 
-bool bw_synth_set_pattern(bw_synth_t *synth,
-                          const bw_pattern_params_t *params)
+static void prepare_pattern_gate(bw_synth_t *synth, uint32_t samples)
 {
-    if (synth == NULL || params == NULL) {
-        return false;
-    }
-    bw_pattern_params_t target = *params;
-    if (!bw_pattern_normalize_params(&target)) {
-        return false;
-    }
-    uint32_t samples = ramp_samples(target.ramp_ms);
     bool gate_zero = synth->output_gate_q16.current == 0;
     bool was_cleanup = synth->output_gate_cleanup_pending;
 
@@ -417,25 +413,78 @@ bool bw_synth_set_pattern(bw_synth_t *synth,
         }
         glide_start(&synth->output_gate_q16, Q16_ONE, samples);
     }
+}
 
+static void install_pattern_state(bw_synth_t *synth,
+                                  const bw_pattern_params_t *target,
+                                  uint16_t ramp_ms)
+{
+    uint32_t samples = ramp_samples(ramp_ms);
     bool had_pattern = synth->pattern_on ||
                        synth->pattern_presence_q16.current > 0 ||
                        synth->pattern_presence_q16.remaining != 0u;
     if (had_pattern) {
         synth->pattern_prev = synth->pattern_cur;
         synth->pattern_has_prev = true;
-        bw_pattern_state_continue(&synth->pattern_cur, &target,
+        bw_pattern_state_continue(&synth->pattern_cur, target,
                                   &synth->pattern_prev);
         glide_init(&synth->pattern_blend_q16, 0);
         glide_start(&synth->pattern_blend_q16, Q16_ONE, samples);
         glide_start(&synth->pattern_presence_q16, Q16_ONE, samples);
     } else {
         synth->pattern_has_prev = false;
-        bw_pattern_state_init(&synth->pattern_cur, &target);
+        bw_pattern_state_init(&synth->pattern_cur, target);
         glide_init(&synth->pattern_blend_q16, Q16_ONE);
         glide_start(&synth->pattern_presence_q16, Q16_ONE, samples);
     }
     synth->pattern_on = true;
+}
+
+bool bw_synth_set_pattern(bw_synth_t *synth,
+                          const bw_pattern_params_t *params)
+{
+    if (synth == NULL || params == NULL) {
+        return false;
+    }
+    bw_pattern_params_t target = *params;
+    if (!bw_pattern_normalize_params(&target)) {
+        return false;
+    }
+    prepare_pattern_gate(synth, ramp_samples(target.ramp_ms));
+    synth->pattern_is_random = false;
+    synth->random_segment_remaining = 0u;
+    synth->random_has_prev = false;
+    install_pattern_state(synth, &target, target.ramp_ms);
+    return true;
+}
+
+bool bw_synth_set_random(bw_synth_t *synth,
+                         const bw_random_params_t *params, uint32_t seed)
+{
+    if (synth == NULL || params == NULL) {
+        return false;
+    }
+    bw_random_params_t target = *params;
+    if (!bw_random_normalize_params(&target)) {
+        return false;
+    }
+    bw_random_rng_t rng;
+    bw_random_rng_init(&rng, seed);
+    bw_pattern_params_t segment = {0};
+    uint8_t duration_s = 0u;
+    if (!bw_random_generate_segment(&target, NULL, false, &rng, &segment,
+                                    &duration_s)) {
+        return false;
+    }
+    prepare_pattern_gate(synth, ramp_samples(segment.ramp_ms));
+    install_pattern_state(synth, &segment, segment.ramp_ms);
+    synth->pattern_is_random = true;
+    synth->random_params = target;
+    synth->random_rng = rng;
+    synth->random_prev = segment;
+    synth->random_has_prev = true;
+    synth->random_segment_remaining =
+        (uint32_t)duration_s * BW_SAMPLE_RATE_HZ;
     return true;
 }
 
@@ -446,6 +495,8 @@ bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms)
     }
     bool was_on = synth->pattern_on;
     synth->pattern_on = false;
+    synth->pattern_is_random = false;
+    synth->random_segment_remaining = 0u;
     glide_start(&synth->pattern_presence_q16, 0, ramp_samples(ramp_ms));
     return was_on;
 }
@@ -456,6 +507,8 @@ bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms)
         return false;
     }
     synth->pattern_on = false;
+    synth->pattern_is_random = false;
+    synth->random_segment_remaining = 0u;
     synth->output_gate_cleanup_pending = true;
     synth->output_gate_auto_reopen = true;
     glide_start(&synth->output_gate_q16, 0, ramp_samples(ramp_ms));
@@ -473,6 +526,19 @@ const bw_pattern_params_t *bw_synth_pattern_params(const bw_synth_t *synth)
         return NULL;
     }
     return &synth->pattern_cur.params;
+}
+
+bool bw_synth_pattern_is_random(const bw_synth_t *synth)
+{
+    return synth != NULL && synth->pattern_on && synth->pattern_is_random;
+}
+
+const bw_random_params_t *bw_synth_random_params(const bw_synth_t *synth)
+{
+    if (synth == NULL || !synth->pattern_on || !synth->pattern_is_random) {
+        return NULL;
+    }
+    return &synth->random_params;
 }
 
 static uint32_t phase_increment(int32_t freq_q16)
@@ -626,12 +692,34 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             synth->output_gate_auto_reopen = false;
             synth->pattern_on = false;
             synth->pattern_has_prev = false;
+            synth->pattern_is_random = false;
+            synth->random_segment_remaining = 0u;
             glide_init(&synth->pattern_presence_q16, 0);
             glide_init(&synth->pattern_blend_q16, Q16_ONE);
             if (reopen) {
                 silence_live_glides(synth, 0u);
                 glide_init(&synth->output_gate_q16, Q16_ONE);
                 gate_q16 = Q16_ONE;
+            }
+        }
+
+        if (synth->pattern_on && synth->pattern_is_random &&
+            synth->random_segment_remaining == 0u) {
+            bw_pattern_params_t next_segment = {0};
+            uint8_t duration_s = 0u;
+            if (bw_random_generate_segment(
+                    &synth->random_params, &synth->random_prev,
+                    synth->random_has_prev, &synth->random_rng,
+                    &next_segment, &duration_s)) {
+                install_pattern_state(synth, &next_segment,
+                                      next_segment.ramp_ms);
+                synth->random_prev = next_segment;
+                synth->random_has_prev = true;
+                synth->random_segment_remaining =
+                    (uint32_t)duration_s * BW_SAMPLE_RATE_HZ;
+            } else {
+                /* Defensive: valid configs always generate; retry after 1 s. */
+                synth->random_segment_remaining = BW_SAMPLE_RATE_HZ;
             }
         }
 
@@ -872,6 +960,10 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             if (synth->pattern_has_prev) {
                 bw_pattern_state_advance(&synth->pattern_prev);
             }
+        }
+        if (synth->pattern_on && synth->pattern_is_random &&
+            synth->random_segment_remaining > 0u) {
+            synth->random_segment_remaining--;
         }
         if (!synth->pattern_on && presence_q16 == 0) {
             synth->pattern_has_prev = false;

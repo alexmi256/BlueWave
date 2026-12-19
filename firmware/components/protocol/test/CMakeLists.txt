@@ -2,6 +2,7 @@ add_executable(test_protocol
     test_protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/waveform.c
 )
 
@@ -29,6 +30,7 @@ set(PROTOCOL_TESTS
     protocol_lengths_and_commands
     protocol_sequence_status_encoding
     protocol_pattern_commands_and_fixtures
+    protocol_random_pattern_and_features
     protocol_fuzz_lengths
     protocol_no_dynamic_allocation
 )

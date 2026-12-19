@@ -39,6 +39,12 @@ the limiter applies uniformly to live control, firmware patterns, sequences and 
 owner data, caveats, duty/failure guidance and 20–250 Hz tactile / 20–1000 Hz valid frequency notes
 are in `docs/05-hardware.md` §4.1 and `docs/protocol.md` §5.3; host CTest covers the limits.
 
+Firmware pattern primitives (`docs/protocol.md` §7.6) support kinds 1–4 plus the Random Sequence
+kind 5 stepped generator (`components/synth/pattern_random.c`, 26-byte `RandomParams` envelope,
+segments generated on the 16 kHz clock with a phase-continuous 50 ms crossfade). `GET_FEATURES`
+(opcode `0x17`) reports bit0 `RANDOM_PATTERN`; real firmware seeds the pure generator from
+`esp_random()` at pattern start while host tests inject deterministic RNG streams.
+
 ## Toolchain pin
 
 - ESP-IDF **v6.1.1**, recorded in [`idf-version.txt`](idf-version.txt).

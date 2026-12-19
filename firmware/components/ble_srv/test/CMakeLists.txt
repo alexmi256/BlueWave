@@ -4,6 +4,7 @@ add_executable(test_ble_exec
     ${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/waveform.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../sequencer/sequencer.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../presets/presets.c
@@ -40,6 +41,7 @@ set(BLE_EXEC_TESTS
     ble_exec_sequence_lease_exemption_executor
     ble_exec_pattern_commands_and_lease
     ble_exec_pattern_preemption_state_machine
+    ble_exec_random_pattern_and_features
     ble_exec_lease_and_disconnect
     ble_exec_no_dynamic_allocation
     ble_exec_limiter_live_sequence_pattern_autoplay
