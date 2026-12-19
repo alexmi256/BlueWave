@@ -924,6 +924,9 @@ function makeFakeGatt(initial = {}) {
     status: makeStatus(initial.status ?? {}),
     commands: [],
     failGlobal: false,
+    failAllStop: false,
+    failRestart: false,
+    beforeCommand: null,
   };
   const txListeners = new Map();
   const deviceListeners = new Map();
@@ -969,6 +972,9 @@ function makeFakeGatt(initial = {}) {
       if (!frame) return;
       const command = p.decodeCommandFrame(frame);
       state.commands.push(command);
+      if (typeof state.beforeCommand === 'function') {
+        await state.beforeCommand(command);
+      }
       switch (command.opcode) {
         case OPCODE.INFO:
           emitResponse(command, state.info);
@@ -1008,6 +1014,10 @@ function makeFakeGatt(initial = {}) {
           return;
         }
         case OPCODE.SET_RUN:
+          if (command.args.run === 1 && state.failRestart) {
+            emitResponse(command, undefined, ERR_OUT_OF_RANGE);
+            return;
+          }
           if (command.args.run === 0) {
             state.status = {
               ...state.status,
@@ -1042,6 +1052,10 @@ function makeFakeGatt(initial = {}) {
           emitResponse(command, undefined, ERR_OK);
           return;
         case OPCODE.ALL_STOP:
+          if (state.failAllStop) {
+            emitResponse(command, undefined, ERR_OUT_OF_RANGE);
+            return;
+          }
           state.status = {
             ...state.status,
             mode: MODE.STOPPED,
@@ -1106,7 +1120,11 @@ function makeFakeGatt(initial = {}) {
       },
     },
   };
-  return { state, navigatorObj };
+  return {
+    state,
+    navigatorObj,
+    disconnect: () => gatt.disconnect(),
+  };
 }
 
 function makeAppDocument(navigatorObj) {
@@ -1538,6 +1556,292 @@ test('initApp reports global errors, rolls back optimistic global state and reac
     );
     await flush();
     assert.equal(app.store.getState().status.master_amplitude_pct, 50);
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
+});
+
+test('all-stop notice is cleared when a motor-panel restart or non-stopped status takes over', async () => {
+  const fake = makeFakeGatt();
+  const { doc, elements } = makeAppDocument(fake.navigatorObj);
+  const app = await connectAppWithDoc(fake, doc, elements);
+  try {
+    elements.get('all-stop-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status?.mode === MODE.STOPPED &&
+        /STOPPED/.test(app.store.getState().globalNotice),
+      'all-stop notice',
+    );
+
+    // Enabling a motor panel from STOPPED sends SET_MOTOR + SET_RUN(1); the
+    // stale all-stop latch notice must not persist after that explicit restart.
+    const enabled = app.panels[0].root.querySelector(
+      '[data-control="enabled"]',
+    );
+    enabled.checked = true;
+    enabled.dispatch('change');
+    await waitUntil(
+      () =>
+        fake.state.commands.some(
+          (c) => c.opcode === OPCODE.SET_RUN && c.args.run === 1,
+        ) && app.store.getState().globalNotice === '',
+      'motor-panel restart clears notice',
+    );
+    assert.equal(app.store.getState().globalNotice, '');
+    assert.equal(elements.get('global-notice').hidden, true);
+
+    // A refreshed status that is no longer STOPPED also clears any stop notice.
+    app.store.setState({ globalNotice: 'stale notice' });
+    fake.state.status = makeStatus({ mode: MODE.LIVE });
+    const master = elements.get('global-master-amplitude-slider');
+    master.value = '45';
+    master.dispatch('input');
+    await waitUntil(
+      () =>
+        app.store.getState().status?.mode === MODE.LIVE &&
+        app.store.getState().globalNotice === '',
+      'LIVE status clears stale notice',
+    );
+    assert.equal(app.store.getState().globalNotice, '');
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
+});
+
+test('in-flight motor enable does not send SET_RUN(1) after ALL_STOP latches stopped', async () => {
+  const fake = makeFakeGatt();
+  const { doc, elements } = makeAppDocument(fake.navigatorObj);
+  const app = await connectAppWithDoc(fake, doc, elements);
+  try {
+    let releaseMotor;
+    const motorGate = new Promise((resolve) => {
+      releaseMotor = resolve;
+    });
+    let motorArrivedResolve;
+    const motorArrived = new Promise((resolve) => {
+      motorArrivedResolve = resolve;
+    });
+    let held = false;
+    fake.state.beforeCommand = async (command) => {
+      if (command.opcode === OPCODE.SET_MOTOR && !held) {
+        held = true;
+        motorArrivedResolve();
+        await motorGate;
+      }
+    };
+
+    const waveform = app.panels[0].root.querySelector(
+      '[data-control="waveform"]',
+    );
+    waveform.value = String(WAVEFORM.TRIANGLE);
+    waveform.dispatch('change');
+    await motorArrived;
+
+    // All-stop is requested while the ensure-run SET_MOTOR is in flight.
+    elements.get('all-stop-button').dispatch('click');
+    releaseMotor();
+    await waitUntil(
+      () =>
+        app.store.getState().status?.mode === MODE.STOPPED &&
+        fake.state.commands.some((c) => c.opcode === OPCODE.ALL_STOP),
+      'ALL_STOP after delayed SET_MOTOR',
+    );
+    await flush();
+
+    assert.equal(
+      fake.state.commands.some((c) => c.opcode === OPCODE.SET_RUN),
+      false,
+    );
+    const order = fake.state.commands
+      .filter(
+        (c) =>
+          c.opcode === OPCODE.SET_MOTOR || c.opcode === OPCODE.ALL_STOP,
+      )
+      .map((c) => c.opcode);
+    assert.deepEqual(order, [OPCODE.SET_MOTOR, OPCODE.ALL_STOP]);
+    assert.equal(app.store.getState().status.mode, MODE.STOPPED);
+    assert.equal(
+      (app.store.getState().status.flags & STATUS_FLAG.RUN_LATCH) !== 0,
+      false,
+    );
+    assert.match(elements.get('global-notice').textContent, /STOPPED/);
+    assert.equal(elements.get('restart-live-button').disabled, false);
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
+});
+
+test('rejected ALL_STOP and restart surface errors and leave latch state truthful', async () => {
+  const fake = makeFakeGatt();
+  const { doc, elements } = makeAppDocument(fake.navigatorObj);
+  const app = await connectAppWithDoc(fake, doc, elements);
+  try {
+    fake.state.failAllStop = true;
+    elements.get('all-stop-button').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().error?.code === ERR_OUT_OF_RANGE,
+      'rejected ALL_STOP error',
+    );
+    await waitUntil(
+      () => elements.get('all-stop-button').disabled === false,
+      'all-stop re-enabled after rejection',
+    );
+    assert.equal(app.store.getState().status.mode, MODE.LIVE);
+    assert.equal(
+      (app.store.getState().status.flags & STATUS_FLAG.RUN_LATCH) !== 0,
+      true,
+    );
+    assert.equal(app.store.getState().globalNotice, '');
+    assert.equal(elements.get('restart-live-button').disabled, true);
+    assert.equal(elements.get('error-message').hidden, false);
+    assert.match(elements.get('error-message').textContent, /ERR_OUT_OF_RANGE/);
+
+    // Retrying after the rejection succeeds and latches stopped.
+    fake.state.failAllStop = false;
+    elements.get('all-stop-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status?.mode === MODE.STOPPED &&
+        app.store.getState().error === null,
+      'ALL_STOP retry succeeds',
+    );
+    assert.match(elements.get('global-notice').textContent, /STOPPED/);
+
+    fake.state.failRestart = true;
+    await waitUntil(
+      () => elements.get('restart-live-button').disabled === false,
+      'restart enabled while stopped',
+    );
+    elements.get('restart-live-button').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().error?.code === ERR_OUT_OF_RANGE,
+      'rejected restart error',
+    );
+    await waitUntil(
+      () => elements.get('restart-live-button').disabled === false,
+      'restart re-enabled after rejection',
+    );
+    assert.equal(
+      app.store.getState().status.mode === MODE.STOPPED ||
+        (app.store.getState().status.flags & STATUS_FLAG.RUN_LATCH) === 0,
+      true,
+    );
+    assert.equal(app.store.getState().globalNotice, '');
+    assert.equal(elements.get('all-stop-button').disabled, true);
+
+    // Retrying restart succeeds and clears the error.
+    fake.state.failRestart = false;
+    elements.get('restart-live-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status?.mode === MODE.LIVE &&
+        app.store.getState().error === null,
+      'restart retry succeeds',
+    );
+    assert.match(elements.get('global-notice').textContent, /Restart/);
+  } finally {
+    const session = app.getSession();
+    if (session) await session.disconnect();
+    await flush();
+  }
+});
+
+test('disconnect during in-flight ALL_STOP and restart leaves no phantom errors or latch state', async () => {
+  const fake = makeFakeGatt();
+  const { doc, elements } = makeAppDocument(fake.navigatorObj);
+  let app = await connectAppWithDoc(fake, doc, elements);
+  try {
+    let releaseStop;
+    const stopGate = new Promise((resolve) => {
+      releaseStop = resolve;
+    });
+    let stopArrivedResolve;
+    const stopArrived = new Promise((resolve) => {
+      stopArrivedResolve = resolve;
+    });
+    let heldStop = false;
+    fake.state.beforeCommand = async (command) => {
+      if (command.opcode === OPCODE.ALL_STOP && !heldStop) {
+        heldStop = true;
+        stopArrivedResolve();
+        await stopGate;
+      }
+    };
+    elements.get('all-stop-button').dispatch('click');
+    await stopArrived;
+    fake.disconnect();
+    await waitUntil(
+      () => app.store.getState().connection === 'disconnected',
+      'disconnected during ALL_STOP',
+    );
+    releaseStop();
+    await flush();
+
+    assert.equal(app.store.getState().status, null);
+    assert.equal(app.store.getState().error, null);
+    assert.equal(app.store.getState().globalNotice, '');
+    assert.equal(elements.get('all-stop-button').disabled, true);
+    assert.equal(elements.get('restart-live-button').disabled, true);
+
+    // Reconnect and stop normally, then disconnect while explicit restart is in flight.
+    fake.state.beforeCommand = null;
+    fake.state.status = makeStatus({ mode: MODE.LIVE });
+    elements.get('connect-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().connection === 'connected' &&
+        app.store.getState().status?.mode === MODE.LIVE,
+      'reconnected after ALL_STOP disconnect',
+    );
+    elements.get('all-stop-button').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().status?.mode === MODE.STOPPED,
+      'stopped before restart disconnect',
+    );
+    await waitUntil(
+      () => elements.get('restart-live-button').disabled === false,
+      'restart enabled before disconnect',
+    );
+
+    let releaseRun;
+    const runGate = new Promise((resolve) => {
+      releaseRun = resolve;
+    });
+    let runArrivedResolve;
+    const runArrived = new Promise((resolve) => {
+      runArrivedResolve = resolve;
+    });
+    let heldRun = false;
+    fake.state.beforeCommand = async (command) => {
+      if (command.opcode === OPCODE.SET_RUN && !heldRun) {
+        heldRun = true;
+        runArrivedResolve();
+        await runGate;
+      }
+    };
+    elements.get('restart-live-button').dispatch('click');
+    await runArrived;
+    fake.disconnect();
+    await waitUntil(
+      () => app.store.getState().connection === 'disconnected',
+      'disconnected during restart',
+    );
+    releaseRun();
+    await flush();
+
+    assert.equal(app.store.getState().status, null);
+    assert.equal(app.store.getState().error, null);
+    assert.equal(app.store.getState().globalNotice, '');
+    assert.equal(elements.get('all-stop-button').disabled, true);
+    assert.equal(elements.get('restart-live-button').disabled, true);
+    assert.equal(elements.get('error-message').hidden, true);
   } finally {
     const session = app.getSession();
     if (session) await session.disconnect();

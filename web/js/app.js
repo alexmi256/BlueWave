@@ -386,6 +386,12 @@ export function initApp(doc = document) {
       patch.global = syncedGlobal;
       confirmedGlobal = { ...syncedGlobal };
     }
+    const statusStopped =
+      status.mode === MODE.STOPPED ||
+      (status.flags & STATUS_FLAG.RUN_LATCH) === 0;
+    if (!statusStopped && state.globalNotice) {
+      patch.globalNotice = '';
+    }
     store.setState(patch);
   }
 
@@ -429,6 +435,7 @@ export function initApp(doc = document) {
           ? normalizePanelMotor(update.motor, limits)
           : motor,
       );
+      let sentRun = false;
       if (
         update.ensureRun &&
         update.motor.waveform !== WAVEFORM.OFF &&
@@ -445,8 +452,12 @@ export function initApp(doc = document) {
           runCommand.opcode,
           runCommand.args,
         );
+        sentRun = true;
       }
       if (store.getState().error) store.setState({ error: null });
+      if (sentRun && store.getState().globalNotice) {
+        store.setState({ globalNotice: '' });
+      }
     },
     onError: (error, motorIndex) => {
       const patch = { error: describeError(error) };
@@ -824,6 +835,9 @@ export function initApp(doc = document) {
     try {
       await current.transport.sendCommand(opcode);
       if (session !== current) return;
+      if (opcode === OPCODE.SEQ_START && store.getState().globalNotice) {
+        store.setState({ globalNotice: '' });
+      }
       if (store.getState().error) store.setState({ error: null });
       await refreshDeviceStatus();
     } catch (error) {

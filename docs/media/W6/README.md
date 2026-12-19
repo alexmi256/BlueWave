@@ -44,14 +44,16 @@
 
 ## Automated coverage (Node, no npm dependencies)
 
-`node --test tests/web/` → **163 tests passing** (151 existing + 12 new in
+`node --test tests/web/` → **167 tests passing** (151 existing + 16 new in
 `tests/web/global.test.mjs`). New coverage includes master scaling/effective display/ceiling+mute
 interaction without mutating stored targets, global state normalisation/status mapping, documented
 command payload round-trips, phase-link delta/wrap/offset-preserving math, unlock, rotate-all,
 single-motor/two-motor mask handling, ≤20 Hz latest-wins global coalescing, global-bar DOM
 rendering/events, linked motor-panel phase edits, and `initApp` end-to-end over a mock GATT
 responder for connect, master readback/restore, mute, all-stop latch/restart, linked/unlocked/
-rotate-all phase commands, global error rollback, disconnect and single-motor reconnect.
+rotate-all phase commands, global error rollback, disconnect and single-motor reconnect, plus
+stop-epoch suppression of stale `SET_RUN(1)` after `ALL_STOP`, notice clearing on restart/status
+changes, and rejected/disconnected all-stop/restart failure paths.
 
 ## Pending hardware verification (owner/orchestrator; not run by implementer)
 
