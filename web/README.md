@@ -24,9 +24,49 @@ Web Bluetooth requires a secure context. `localhost` counts as secure, so from t
 python3 -m http.server 8000 --directory web
 ```
 
+Or from inside `web/`:
+
+```sh
+python -m http.server 8000
+```
+
 Open `http://localhost:8000/` in Chrome or Edge, then click **Connect** and choose the `BlueWave`
-device. The GitHub Pages URL is `https://alexmi256.github.io/BlueWave/` once the Pages deploy
-workflow (separate deployment issue) is enabled; the same files are uploaded unchanged.
+device.
+
+## Deploy to GitHub Pages
+
+The live site is `https://alexmi256.github.io/BlueWave/`, served from the `web/` directory unchanged
+by [`.github/workflows/pages.yml`](../.github/workflows/pages.yml). The workflow runs on every push
+to `main` and on manual `workflow_dispatch`; it checks out the repository, runs
+`actions/configure-pages`, uploads `web/` with `actions/upload-pages-artifact`
+(`path: web/`), and deploys with `actions/deploy-pages` into the `github-pages` environment. There is
+no install, build, or bundle step and no secrets are stored or used.
+
+Permissions are least-privilege (`contents: read`, `pages: write`, `id-token: write`) and the
+`pages` concurrency group uses `cancel-in-progress: false` so an in-flight deployment is never
+cancelled.
+
+### Required one-time repository settings
+
+- **Settings → Pages → Build and deployment → Source:** `GitHub Actions` (the Pages API reports
+  `"build_type": "workflow"` for `GET /repos/alexmi256/BlueWave/pages`).
+- **Settings → Pages:** the custom domain and HTTPS enforcement stay at the defaults
+  (`https_enforced: true`, no custom domain).
+- **Settings → Environments → `github-pages`:** the deployment branch policy is a custom branch
+  policy allowing only `main`; `actions/deploy-pages` in the workflow above is the sole deploy path.
+  The workflow requests `id-token: write` only for that OIDC-authenticated deployment. No required
+  reviewers are configured, so a push to `main` deploys without manual approval (add a reviewer or
+  wait timer in this environment if approval is ever wanted).
+- **Repository homepage:** set to `https://alexmi256.github.io/BlueWave/`.
+- No repository secrets, variables, or tokens are required.
+
+To redeploy without a new commit, open **Actions → Deploy Pages → Run workflow** on `main` (or run
+`gh workflow run pages.yml --ref main`). The run's deploy step exposes the page URL, and the site
+can be checked anonymously with:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://alexmi256.github.io/BlueWave/
+```
 
 Unsupported browsers (for example Firefox or Safari, which lack Web Bluetooth) and insecure
 contexts (plain HTTP on a LAN address, `file://`) show a plain-language message, keep **Connect**
