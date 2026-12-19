@@ -10,10 +10,13 @@
 
 import {
   DEFAULT_MOTOR_PARAMS,
+  ERR_NOT_READY,
+  ERR_UNKNOWN_OPCODE,
   LOOP_MODE,
   MOTOR_COUNT,
   MODE,
   OPCODE,
+  RAMP_MIN_MS,
   STATUS_FLAG,
   WAVEFORM,
   errorCodeName,
@@ -80,6 +83,11 @@ import {
   setAutoplayOnDevice,
 } from './preset-library.js';
 import { mountPresetPanel } from './preset-panel.js';
+import {
+  createInactivePatternStatus,
+  normalizeFirmwarePatternEdit,
+  resolveQuickPatternFirmwareParams,
+} from './firmware-patterns.js';
 
 export const DISCONNECT_NOTE =
   'Disconnected. Live output stops on the device; a started sequence keeps playing. Click Connect to reconnect.';
@@ -102,6 +110,12 @@ export const INITIAL_APP_STATE = Object.freeze({
   sequence: Object.freeze(createInitialSequence()),
   sequenceUpload: Object.freeze(createIdleUploadState()),
   presetLibrary: createInitialPresetLibraryState(),
+  patternSupport: 'unknown',
+  patternProbeError: null,
+  patternStatus: Object.freeze(createInactivePatternStatus()),
+  patternBusy: false,
+  patternNotice: '',
+  quickPatternConfigs: Object.freeze({}),
 });
 
 export function createAppStore(initial = {}) {
@@ -133,6 +147,18 @@ export function createAppStore(initial = {}) {
       : {}),
   };
   if (Array.isArray(presetLibrary.names)) presetLibrary.names = [...presetLibrary.names];
+  const patternStatus = {
+    ...createInactivePatternStatus(),
+    ...(initial.patternStatus && typeof initial.patternStatus === 'object'
+      ? initial.patternStatus
+      : {}),
+  };
+  const quickPatternConfigs = {
+    ...(initial.quickPatternConfigs &&
+    typeof initial.quickPatternConfigs === 'object'
+      ? initial.quickPatternConfigs
+      : {}),
+  };
   return createStore({
     ...INITIAL_APP_STATE,
     ...initial,
@@ -141,6 +167,8 @@ export function createAppStore(initial = {}) {
     sequence,
     sequenceUpload,
     presetLibrary,
+    patternStatus,
+    quickPatternConfigs,
   });
 }
 
@@ -332,6 +360,8 @@ export function initApp(doc = document) {
   let uploadToken = null;
   let sequenceBaseline = null;
   let activeQuickOneShot = null;
+  let patternNotificationRefreshRunning = false;
+  let patternNotificationRefreshQueued = false;
 
   function sequenceFingerprint(sequence) {
     try {
@@ -351,9 +381,20 @@ export function initApp(doc = document) {
     return steps > 0;
   }
 
-  function applyDeviceStatus(status, { forceGlobalSync = false } = {}) {
+  function applyDeviceStatus(
+    status,
+    { forceGlobalSync = false, skipPatternRefresh = true } = {},
+  ) {
     const state = store.getState();
     const patch = { status };
+    if (
+      state.patternStatus &&
+      state.patternStatus.active === 1 &&
+      status.mode !== MODE.LIVE
+    ) {
+      patch.patternStatus = createInactivePatternStatus(status.mode);
+      patch.patternNotice = '';
+    }
     if (state.deviceInfo) {
       const limits = controlLimitsFromInfo(state.deviceInfo);
       const synced = motorsFromStatus(status, limits);
@@ -397,6 +438,16 @@ export function initApp(doc = document) {
       patch.globalNotice = '';
     }
     store.setState(patch);
+    if (
+      !skipPatternRefresh &&
+      state.patternSupport === 'supported' &&
+      !store.getState().patternBusy &&
+      status.mode === MODE.LIVE &&
+      store.getState().patternStatus &&
+      store.getState().patternStatus.active === 1
+    ) {
+      schedulePatternRefreshFromNotification();
+    }
     if (
       activeQuickOneShot &&
       !uploadToken &&
@@ -478,6 +529,13 @@ export function initApp(doc = document) {
       if (sentRun && store.getState().globalNotice) {
         store.setState({ globalNotice: '' });
       }
+      if (
+        store.getState().patternSupport === 'supported' &&
+        store.getState().patternStatus?.active === 1 &&
+        !store.getState().patternBusy
+      ) {
+        schedulePatternRefreshFromNotification();
+      }
     },
     onError: (error, motorIndex) => {
       const patch = { error: describeError(error) };
@@ -530,6 +588,13 @@ export function initApp(doc = document) {
       if (store.getState().error) store.setState({ error: null });
       if (session === current && current.connected) {
         await refreshDeviceStatus({ silent: true, forceGlobalSync: true });
+        if (
+          store.getState().patternSupport === 'supported' &&
+          store.getState().patternStatus?.active === 1 &&
+          !store.getState().patternBusy
+        ) {
+          schedulePatternRefreshFromNotification();
+        }
       }
     },
     onError: (error) => {
@@ -601,6 +666,7 @@ export function initApp(doc = document) {
         handleSequencePlayback(OPCODE.SEQ_STOP);
       },
       onQuickPattern: (request) => handleQuickPattern(request),
+      onStopPattern: () => handlePatternStop(),
     });
     presetPanel = mountPresetPanel({
       doc,
@@ -623,13 +689,376 @@ export function initApp(doc = document) {
     try {
       const response = await current.transport.sendCommand(OPCODE.GET_STATUS);
       if (session !== current) return null;
-      applyDeviceStatus(response.value, { forceGlobalSync });
+      applyDeviceStatus(response.value, { forceGlobalSync, skipPatternRefresh: true });
       return response.value;
     } catch (error) {
       if (!silent && session === current) {
         store.setState({ error: describeError(error) });
       }
       return null;
+    }
+  }
+
+  async function probePatternSupport(current) {
+    try {
+      const response = await current.transport.sendCommand(OPCODE.GET_PATTERN);
+      if (session !== current || !current.connected) return null;
+      store.setState({
+        patternSupport: 'supported',
+        patternProbeError: null,
+        patternStatus: response.value,
+        patternNotice: '',
+      });
+      return response.value;
+    } catch (error) {
+      if (session !== current || !current.connected) return null;
+      if (error && error.kind === 'disconnected') return null;
+      if (
+        error &&
+        (error.code === ERR_UNKNOWN_OPCODE || error.code === ERR_NOT_READY)
+      ) {
+        store.setState({
+          patternSupport: 'unsupported',
+          patternProbeError: null,
+          patternStatus: createInactivePatternStatus(
+            store.getState().status?.mode ?? MODE.IDLE,
+          ),
+          patternNotice: '',
+        });
+        return null;
+      }
+      const described = describeError(error);
+      store.setState({
+        patternSupport: 'error',
+        patternProbeError: described,
+        patternStatus: createInactivePatternStatus(
+          store.getState().status?.mode ?? MODE.IDLE,
+        ),
+        patternNotice: `Firmware pattern support probe failed: ${described.message}`,
+        error: described,
+      });
+      return null;
+    }
+  }
+
+  function schedulePatternRefreshFromNotification() {
+    if (patternNotificationRefreshRunning) {
+      patternNotificationRefreshQueued = true;
+      return;
+    }
+    const current = session;
+    if (!current || !current.connected) return;
+    patternNotificationRefreshRunning = true;
+    Promise.resolve()
+      .then(async () => {
+        do {
+          patternNotificationRefreshQueued = false;
+          if (session !== current || !current.connected) break;
+          if (store.getState().patternBusy) break;
+          try {
+            const response = await current.transport.sendCommand(
+              OPCODE.GET_PATTERN,
+            );
+            if (session !== current || !current.connected) break;
+            const nextStatus = response.value;
+            const currentMode = store.getState().status?.mode ?? MODE.IDLE;
+            if (nextStatus.active === 1 && currentMode !== MODE.LIVE) {
+              store.setState({
+                patternStatus: createInactivePatternStatus(currentMode),
+              });
+            } else {
+              store.setState({ patternStatus: nextStatus });
+            }
+          } catch (error) {
+            if (session !== current) break;
+            if (
+              error &&
+              (error.code === ERR_UNKNOWN_OPCODE ||
+                error.code === ERR_NOT_READY)
+            ) {
+              store.setState({
+                patternSupport: 'unsupported',
+                patternStatus: createInactivePatternStatus(
+                  store.getState().status?.mode ?? MODE.IDLE,
+                ),
+              });
+            }
+            break;
+          }
+        } while (patternNotificationRefreshQueued);
+      })
+      .catch(() => {})
+      .finally(() => {
+        patternNotificationRefreshRunning = false;
+        if (patternNotificationRefreshQueued) {
+          schedulePatternRefreshFromNotification();
+        }
+      });
+  }
+
+  function patternDisconnectedMessage(name, phase) {
+    if (phase === 'set') {
+      return `Firmware pattern “${name}” was not confirmed running because the Bluetooth link disconnected during SET_PATTERN.`;
+    }
+    if (phase === 'pattern') {
+      return `SET_PATTERN for “${name}” was acknowledged, but the link disconnected before GET_PATTERN could verify it — the pattern is not confirmed running (live lease silence applies on link loss).`;
+    }
+    if (phase === 'status') {
+      return `SET_PATTERN for “${name}” was acknowledged, but the link disconnected before device status could be refreshed — the pattern is not confirmed running (live lease silence applies on link loss).`;
+    }
+    return `The Bluetooth link disconnected before “${name}” could be confirmed; live output ramps to silence on link loss.`;
+  }
+
+  async function handleFirmwarePattern(request = {}) {
+    const state = store.getState();
+    const id = request.id || '';
+    const name = request.name || 'quick pattern';
+    if (
+      uploadToken ||
+      state.patternBusy ||
+      (state.presetLibrary &&
+        (state.presetLibrary.busy || state.presetLibrary.loading))
+    ) {
+      return { ok: false, reason: 'busy' };
+    }
+    const current = session;
+    if (!current || !current.connected) {
+      return { ok: false, reason: 'disconnected' };
+    }
+    if (!state.deviceInfo || !state.status) {
+      return { ok: false, reason: 'not-ready' };
+    }
+    if (state.patternSupport !== 'supported') {
+      if (state.patternSupport === 'error') {
+        return { ok: false, reason: 'pattern-probe-failed' };
+      }
+      return { ok: false, reason: 'unsupported' };
+    }
+    let params;
+    try {
+      const info = state.deviceInfo;
+      const raw =
+        request.params ??
+        resolveQuickPatternFirmwareParams(id, {
+          deviceInfo: info,
+          status: state.status,
+          override: state.quickPatternConfigs?.[id],
+        });
+      params = normalizeFirmwarePatternEdit(raw, { deviceInfo: info });
+    } catch (error) {
+      const described = describeError(error);
+      const message = `Firmware pattern “${name}” was not sent: ${
+        error && error.message ? error.message : described.message
+      }`;
+      store.setState({
+        error: described,
+        patternNotice: message,
+        patternBusy: false,
+      });
+      return { ok: false, error, message };
+    }
+
+    store.setState({
+      patternBusy: true,
+      error: null,
+      patternNotice: `Sending SET_PATTERN for “${name}”…`,
+    });
+    let phase = 'set';
+    try {
+      await current.transport.sendCommand(OPCODE.SET_PATTERN, { params });
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.SET_PATTERN);
+      }
+      phase = 'pattern';
+      const patternResponse = await current.transport.sendCommand(
+        OPCODE.GET_PATTERN,
+      );
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.GET_PATTERN);
+      }
+      phase = 'status';
+      const statusResponse = await current.transport.sendCommand(
+        OPCODE.GET_STATUS,
+      );
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.GET_STATUS);
+      }
+      const reportedStatus = statusResponse.value;
+      const reportedPattern =
+        reportedStatus.mode === MODE.LIVE
+          ? patternResponse.value
+          : patternResponse.value.active === 1
+            ? createInactivePatternStatus(reportedStatus.mode)
+            : patternResponse.value;
+      store.setState({ patternStatus: reportedPattern });
+      applyDeviceStatus(reportedStatus, {
+        skipPatternRefresh: true,
+      });
+      const confirmed =
+        reportedPattern.active === 1 && reportedStatus.mode === MODE.LIVE;
+      if (confirmed) {
+        const message = `Firmware pattern “${name}” active — runs while connected (live lease); Stop pattern sends PATTERN_OFF.`;
+        store.setState({
+          patternBusy: false,
+          patternNotice: '',
+          error: null,
+        });
+        return {
+          ok: true,
+          confirmed: true,
+          message,
+          patternStatus: reportedPattern,
+          status: reportedStatus,
+        };
+      }
+      const message =
+        reportedPattern.active === 1
+          ? `SET_PATTERN for “${name}” was acknowledged and GET_PATTERN reports active, but GET_STATUS reports ${modeName(reportedStatus.mode)} — not confirmed running as a live pattern.`
+          : `SET_PATTERN for “${name}” was acknowledged, but GET_PATTERN reports inactive — the pattern is not confirmed running.`;
+      store.setState({
+        patternBusy: false,
+        patternNotice: message,
+        error: describeError(new Error(message)),
+      });
+      return {
+        ok: false,
+        confirmed: false,
+        message,
+        patternStatus: reportedPattern,
+        status: reportedStatus,
+      };
+    } catch (error) {
+      if (session !== current || store.getState().connection !== 'connected') {
+        const message = patternDisconnectedMessage(name, phase);
+        if (store.getState().connection === 'connected') {
+          store.setState({
+            patternBusy: false,
+            patternNotice: message,
+            error: describeError(error),
+          });
+        }
+        return { ok: false, reason: 'disconnected', message };
+      }
+      const described = describeError(error);
+      let message;
+      if (phase === 'set') {
+        if (error && typeof error.code === 'number') {
+          message = `Firmware pattern “${name}” was rejected or failed in SET_PATTERN (${error.codeName ?? errorCodeName(error.code)}): the pattern is not confirmed running.`;
+        } else {
+          message = `Firmware pattern “${name}” failed during SET_PATTERN (${
+            error && error.kind ? error.kind : 'error'
+          }): the pattern is not confirmed running.`;
+        }
+      } else if (phase === 'pattern') {
+        message = `SET_PATTERN for “${name}” was acknowledged, but GET_PATTERN failed — the pattern is not confirmed running.`;
+      } else {
+        message = `SET_PATTERN for “${name}” was acknowledged, but the device status refresh failed — the pattern is not confirmed running.`;
+      }
+      store.setState({
+        patternBusy: false,
+        patternNotice: message,
+        error: described,
+      });
+      return { ok: false, error, message };
+    } finally {
+      if (store.getState().patternBusy) {
+        store.setState({ patternBusy: false });
+      }
+    }
+  }
+
+  async function handlePatternStop() {
+    const state = store.getState();
+    if (state.patternBusy) return false;
+    const current = session;
+    if (!current || !current.connected) return false;
+    if (state.patternSupport !== 'supported') return false;
+    if (!state.patternStatus || state.patternStatus.active !== 1) return false;
+    const rampRaw = state.patternStatus.params?.ramp_ms ?? 50;
+    const ramp_ms = Math.max(RAMP_MIN_MS, rampRaw);
+    store.setState({
+      patternBusy: true,
+      error: null,
+      patternNotice: 'Sending PATTERN_OFF…',
+    });
+    let phase = 'off';
+    try {
+      await current.transport.sendCommand(OPCODE.PATTERN_OFF, { ramp_ms });
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.PATTERN_OFF);
+      }
+      phase = 'pattern';
+      const patternResponse = await current.transport.sendCommand(
+        OPCODE.GET_PATTERN,
+      );
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.GET_PATTERN);
+      }
+      phase = 'status';
+      const statusResponse = await current.transport.sendCommand(
+        OPCODE.GET_STATUS,
+      );
+      if (session !== current || !current.connected) {
+        throw sequenceDisconnectedError(OPCODE.GET_STATUS);
+      }
+      const reportedStatus = statusResponse.value;
+      const reportedPattern =
+        reportedStatus.mode === MODE.LIVE
+          ? patternResponse.value
+          : patternResponse.value.active === 1
+            ? createInactivePatternStatus(reportedStatus.mode)
+            : patternResponse.value;
+      store.setState({ patternStatus: reportedPattern });
+      applyDeviceStatus(reportedStatus, { skipPatternRefresh: true });
+      const stopped = reportedPattern.active === 0;
+      const message = stopped
+        ? `Pattern stopped — PATTERN_OFF acknowledged (${ramp_ms} ms ramp) and GET_PATTERN reports inactive. Sequence editor steps are unchanged.`
+        : 'PATTERN_OFF was acknowledged, but GET_PATTERN still reports the firmware pattern active — not confirmed stopped.';
+      store.setState({
+        patternBusy: false,
+        patternNotice: message,
+        error: stopped ? null : describeError(new Error(message)),
+      });
+      return stopped;
+    } catch (error) {
+      if (session !== current || store.getState().connection !== 'connected') {
+        const message =
+          phase === 'off'
+            ? 'PATTERN_OFF was interrupted by a Bluetooth disconnect — the stop is not confirmed; reconnect and re-read GET_PATTERN.'
+            : 'PATTERN_OFF was acknowledged, but the link disconnected before the stop could be confirmed — reconnect and re-read GET_PATTERN.';
+        if (store.getState().connection === 'connected') {
+          store.setState({
+            patternBusy: false,
+            patternNotice: message,
+            error: describeError(error),
+          });
+        }
+        return false;
+      }
+      const described = describeError(error);
+      let message;
+      if (phase === 'off') {
+        message =
+          error && typeof error.code === 'number'
+            ? `PATTERN_OFF was rejected or failed (${error.codeName ?? errorCodeName(error.code)}); the pattern may still be active.`
+            : `PATTERN_OFF failed (${error && error.kind ? error.kind : 'error'}); the pattern may still be active.`;
+      } else if (phase === 'pattern') {
+        message =
+          'PATTERN_OFF was acknowledged, but GET_PATTERN failed — the pattern stop is not confirmed.';
+      } else {
+        message =
+          'PATTERN_OFF was acknowledged, but the device status refresh failed — the pattern stop is not confirmed.';
+      }
+      store.setState({
+        patternBusy: false,
+        patternNotice: message,
+        error: described,
+      });
+      return false;
+    } finally {
+      if (store.getState().patternBusy) {
+        store.setState({ patternBusy: false });
+      }
     }
   }
 
@@ -720,6 +1149,15 @@ export function initApp(doc = document) {
             : 'Restart acknowledged by the device, but refreshed status did not report LIVE; re-read device status before assuming output resumed.'
           : `Restart acknowledged by the device (${command.args.ramp_ms} ms ramp), but the status refresh failed; re-read device status before assuming output resumed.`,
       });
+      if (
+        session === current &&
+        current.connected &&
+        store.getState().patternSupport === 'supported' &&
+        store.getState().patternStatus?.active === 1 &&
+        !store.getState().patternBusy
+      ) {
+        schedulePatternRefreshFromNotification();
+      }
       return true;
     } catch (error) {
       if (session !== current) return false;
@@ -1033,6 +1471,9 @@ export function initApp(doc = document) {
   }
 
   async function handleQuickPattern(request = {}) {
+    if (request.firmwarePattern) {
+      return handleFirmwarePattern(request);
+    }
     const state = store.getState();
     if (state.presetLibrary && (state.presetLibrary.busy || state.presetLibrary.loading)) {
       return { ok: false, reason: 'busy' };
@@ -1780,6 +2221,11 @@ export function initApp(doc = document) {
       error: null,
       globalNotice: '',
       presetLibrary: createInitialPresetLibraryState(),
+      patternSupport: 'unknown',
+      patternProbeError: null,
+      patternStatus: createInactivePatternStatus(),
+      patternBusy: false,
+      patternNotice: '',
     });
 
     try {
@@ -1787,7 +2233,7 @@ export function initApp(doc = document) {
         navigatorObj: view ? view.navigator : undefined,
         isSecureContext: environment.secureContext,
         onStatus: (status) => {
-          applyDeviceStatus(status);
+          applyDeviceStatus(status, { skipPatternRefresh: false });
         },
         onError: (error) => {
           store.setState({ error: describeError(error) });
@@ -1809,6 +2255,11 @@ export function initApp(doc = document) {
             error: null,
             globalNotice: '',
             presetLibrary: createInitialPresetLibraryState(),
+            patternSupport: 'unknown',
+            patternProbeError: null,
+            patternStatus: createInactivePatternStatus(),
+            patternBusy: false,
+            patternNotice: '',
           };
           if (!uploadToken) patch.sequenceUpload = createIdleUploadState();
           store.setState(patch);
@@ -1896,6 +2347,11 @@ export function initApp(doc = document) {
       // Read the preset list from the device on every connect; never reuse a
       // previous session's cached list.
       await refreshPresetListForSession(opened, { userInitiated: false });
+      if (session !== opened || !opened.connected) return;
+      // Feature-detect firmware pattern primitives once per connection. Older
+      // firmware rejects GET_PATTERN with ERR_UNKNOWN_OPCODE/ERR_NOT_READY;
+      // that keeps the sequence-upload Quick pattern fallback.
+      await probePatternSupport(opened);
     } catch (error) {
       const described = describeError(error);
       if (session && session.connected) {
@@ -1917,6 +2373,11 @@ export function initApp(doc = document) {
           error: described,
           globalNotice: '',
           presetLibrary: createInitialPresetLibraryState(),
+          patternSupport: 'unknown',
+          patternProbeError: null,
+          patternStatus: createInactivePatternStatus(),
+          patternBusy: false,
+          patternNotice: '',
         });
       }
     } finally {

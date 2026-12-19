@@ -22,11 +22,12 @@ as committed.
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/pattern-generator.js` | Pure pattern-template generators (no DOM): two-tone beat (alternating A/B frequencies, Δf beat difference and switch rate), ping/tap and pulse-train/throb (shared on/off gate with explicit Off steps), heartbeat (double-tap on/gap/on/rest cycle with explicit Off steps) and swell (amplitude ramp-up/down envelope with optional frequency glide). Clamps frequencies to the 20–250 Hz UI band and device limits, validates every generated step through `protocol.js`, envelopes/cadence are previewed, and insertion/removal is all-or-nothing within the 128-step cap. |
 | `js/quick-patterns.js` | Single source of truth for the one-click Quick patterns: looping presets (Pulse buzz, Two-tone beat, Ping / tap, Pulse train / throb, Slow throb, Heartbeat, Swell) built from the existing pattern generators with FOREVER / loop_count 0, Pulse, 10 % requested amplitude (swell 2→10→2 %), 20–250 Hz and 50 ms ramps; plus the separate Max amplitude test one-shot (ONCE / loop_count 0, 1 step Pulse 65 Hz 1 s) whose amplitude is read dynamically from `INFO.max_amplitude_pct` and disabled when INFO/ceiling is unavailable. Descriptions, Customize… prefill and tests derive from the same configs; everything is validated through `validateSequence`/the protocol codec before upload. |
-| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states including quick-pattern disconnected/uploading/preset-busy reasons and max-amplitude INFO ceiling availability). |
-| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, visible Quick patterns cards with parameter descriptions, Try loop / Run one-shot actions, Customize… prefill into Generate pattern, confirmation/restore, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/firmware-patterns.js` | Maps the seven looping Quick patterns from the `quick-patterns.js` source-of-truth configs (and per-card edits) to normalized `PatternParams` for `SET_PATTERN` (§7.6): Pulse buzz → SWELL depth 0; Two-tone beat → BEAT simultaneous fA/fB; Ping / tap and Heartbeat → PING (single/double tap); Pulse train and Slow throb → GATE; Swell → SWELL triangle depth 80 %. Applies the fitted `active_mask` motor mask, phase spread 0, 20–250 Hz UI limits and protocol validation; Max amplitude test is intentionally excluded and stays a ONCE sequence. Also describes firmware params and supplies the live-lease banner/status strings. |
+| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states including quick-pattern disconnected/uploading/preset-busy/firmware-pattern-busy/probe-failure reasons and max-amplitude INFO ceiling availability; firmware pattern active banner/live-lease wording and Stop pattern state). |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, visible Quick patterns cards with parameter descriptions (sequence semantics on older firmware, firmware PatternParams semantics when supported), Try loop / Run one-shot actions, firmware PatternParams Customize… dialog per kind (freq A/B, rate, duty, depth, envelope shape, waveform, amplitude, phase/spread, edge/attack/sustain/decay, ramp, fitted motor mask, double tap) with live codec validation/apply, fallback Generate pattern prefill on older firmware, confirmation/restore, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop sequence and Stop pattern buttons, and truthful playing/firmware-pattern banner. |
 | `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
 | `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
-| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
+| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS`, `LIST_PRESETS` and probes `GET_PATTERN` (per-session firmware-pattern feature detection; `ERR_UNKNOWN_OPCODE`/`ERR_NOT_READY` = unsupported sequence fallback) into the 3-motor store, tracks active firmware patterns with `GET_PATTERN` + `STATUS` notifications, sends one `SET_PATTERN` for supported Quick patterns and `PATTERN_OFF` from Stop pattern, refreshes state after ACK without optimistic active state, resets pattern state on disconnect/reconnect, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
 
 ## Run locally
 
@@ -283,6 +284,55 @@ columns on medium widths and a single stacked column on mobile.
   edits) as a local edit only — the device's active sequence is not changed; retry is available
   once the device is connected/idle again. Existing Generate sweep/Generate pattern/JSON/preset and
   global controls continue to work unchanged.
+- **Firmware pattern quick patterns (issue #76, firmware #73+).** On connect the app sends
+  `GET_PATTERN` once to feature-detect the additive firmware pattern primitives. An `OK` response
+  with `PatternStatus` marks the session supported; older firmware returning
+  `ERR_UNKNOWN_OPCODE` (or `ERR_NOT_READY`, a build without the extension) marks it unsupported and
+  keeps the sequence-upload Quick pattern path completely unchanged. The probe is cached per
+  session and reset on disconnect/reconnect; no `SET_PATTERN` or `PATTERN_OFF` is ever sent to
+  unsupported firmware. Other probe failures surface the mapped error/status plainly and disable
+  firmware Quick patterns without claiming a pattern is running (Max amplitude test stays an
+  independent ONCE sequence when INFO reports its ceiling).
+  - On supported firmware, **Try loop** on the seven looping presets (not Max amplitude test) sends
+    **one `SET_PATTERN`** through the existing codec/transport — no `SEQ_CLEAR`/`SEQ_APPEND`/
+    `SEQ_COMMIT`/`SEQ_START` and no upload progress. The normalized `PatternParams` derive from the
+    same `quick-patterns.js` configs: Pulse buzz → SWELL depth 0 continuous carrier (65 Hz Pulse,
+    10 %, rate 2000 mHz, ramp 50 ms); Two-tone beat → BEAT simultaneous 50/80 Hz Pulse (true beat
+    Δ30 Hz); Ping / tap → PING single tap 65 Hz, 3333 mHz (300 ms), attack/sustain/decay 5/70/5 ms;
+    Pulse train / throb → GATE 8333 mHz, duty 67 %, edge 5 ms; Slow throb → GATE 2222 mHz, duty 44 %,
+    edge 5 ms; Heartbeat → PING double tap 1818 mHz, attack/sustain/decay 5/50/5 ms; Swell → SWELL
+    triangle 625 mHz, depth 80 % (2→10→2 % at 10 %). All use the fitted `active_mask` motor mask,
+    phase 0°, spread 0°, Pulse waveform, 10 % amplitude, 50 ms ramp and are validated through the
+    codec's `normalizePatternParams` before sending. After the ACK the page reads `GET_PATTERN` and
+    `GET_STATUS`; only those device readbacks drive active state, the banner and Stop pattern enabled
+    state — there is no optimistic activation.
+  - While a firmware pattern is active, `Status.mode` is `LIVE` and the banner says “Firmware pattern
+    active — runs while connected (live lease); Stop pattern sends PATTERN_OFF” (never the sequence
+    “safe to close this page” wording, because disconnect/lease expiry silences the pattern).
+    **Stop pattern** sends `PATTERN_OFF` with the active pattern's `ramp_ms` (minimum 20 ms), then
+    re-reads `GET_PATTERN` + `GET_STATUS`. LED/status notifications drive the same truthful state:
+    a non-LIVE `STATUS` immediately clears an active pattern banner, and a LIVE notification while a
+    pattern is active triggers a coalesced `GET_PATTERN` refresh (e.g. after live-command
+    preemption). The existing heartbeat keeps running and commands refresh the live lease. Clicking
+    Try loop while a sequence is playing opens the confirmation dialog explaining that `SET_PATTERN`
+    preempts the sequence (no `SEQ_STOP`/upload); confirming sends only `SET_PATTERN` + readbacks and
+    leaves the sequence table and editor steps untouched. Disconnect/reconnect resets pattern state
+    and support to unknown, probes again, and never resumes a pattern; the editor steps and preset
+    state stay untouched. Rejections, `ERR_OUT_OF_RANGE`, verification failures, timeouts and
+    disconnects surface the mapped error/plain status and never claim the pattern is running.
+  - **Customize…** on a supported looping card opens a compact `<dialog>` editing the applicable
+    firmware `PatternParams` fields for that kind, prefilled from the preset config (or the card's
+    last applied edit): carriers A/B (BEAT), waveform, amplitude, phase/spread, ramp, rate mHz with
+    period summary, GATE duty/edge, PING attack/sustain/decay/double-tap, SWELL shape/depth, and the
+    fitted motor mask. Inputs show protocol/device bounds and live validation through the codec;
+    invalid values (equal BEAT tones, PING burst longer than its period/half-period, unfitted motor
+    bits, out-of-range values) disable Apply with a plain message. Apply stores the normalized params
+    for that card in page state (no device command yet) and updates the card description; the next
+    Try loop sends those edited params in `SET_PATTERN`. Unsupported firmware keeps the existing
+    Generate pattern Customize dialog/prefill; Max amplitude test also keeps that sequence path.
+    No firmware or protocol-wire changes were made; hardware pattern trial is pending a bench reflash
+    with a #73+ firmware build.
+
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or
@@ -466,4 +516,11 @@ quick-loop start/Stop, replacing a playing sequence (stop → status → upload 
 status), pre-commit/commit/`SEQ_START` failures (including one-shot wording) with truthful errors
 and retry, cancel mid-upload, and disconnect mid-upload leaving no commit/start and allowing
 reconnect+retry.
+`tests/web/firmware-patterns.test.mjs` covers `GET_PATTERN` feature detection (`OK` vs
+`ERR_UNKNOWN_OPCODE`/`ERR_NOT_READY` sequence fallback), all seven quick-preset `PatternParams`
+mappings through the codec/validator with fitted `active_mask`, one-`SET_PATTERN` app flows with no
+sequence upload, `PATTERN_OFF` Stop pattern, GET_PATTERN/STATUS-derived banner/stop truthfulness,
+preemption confirmation, rejection/timeout/disconnect/probe-failure errors, heartbeat continuation,
+reconnect reset, Max amplitude test remaining an ONCE sequence, and the firmware Customize dialog
+per-kind prefill/validation/apply/fallback.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

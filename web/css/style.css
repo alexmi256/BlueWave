@@ -420,6 +420,19 @@ input:disabled {
   font-weight: 700;
 }
 
+.playing-banner[data-state="pattern"] {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.firmware-pattern-status:empty {
+  display: none;
+}
+
+.firmware-pattern-dialog {
+  width: min(720px, calc(100vw - 1.5rem));
+}
+
 .sequence-status-grid {
   display: grid;
   gap: 0.35rem;

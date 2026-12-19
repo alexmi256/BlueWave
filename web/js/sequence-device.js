@@ -21,6 +21,13 @@ import {
   validateSequence,
 } from './sequence-model.js';
 import { reportedMaxAmplitudePct } from './quick-patterns.js';
+import {
+  FIRMWARE_PATTERN_BANNER_TEXT,
+  FIRMWARE_PATTERN_PROBE_FAILED_NOTE,
+  FIRMWARE_PATTERN_UNSUPPORTED_NOTE,
+  createInactivePatternStatus,
+  describeFirmwarePatternParams,
+} from './firmware-patterns.js';
 
 export const PLAYING_BANNER_TEXT =
   'Sequence playing on the device — safe to close this page. Playback is autonomous and continues if this page disconnects or closes.';
@@ -362,27 +369,116 @@ export function buildSequenceViewModel(state) {
   const presetBusy = Boolean(
     safe.presetLibrary && (safe.presetLibrary.busy || safe.presetLibrary.loading),
   );
-  let quickPatternDisabledReason = '';
+  const patternBusy = safe.patternBusy === true;
+  const patternProbePending = Boolean(
+    connected &&
+      info &&
+      status &&
+      Object.prototype.hasOwnProperty.call(safe, 'patternSupport') &&
+      safe.patternSupport === 'unknown',
+  );
+  const patternSupport =
+    safe.patternSupport === 'supported' ||
+    safe.patternSupport === 'unsupported' ||
+    safe.patternSupport === 'error'
+      ? safe.patternSupport
+      : 'unknown';
+  const patternProbeError =
+    isPlainObject(safe.patternProbeError) ? safe.patternProbeError : null;
+  const patternStatus = isPlainObject(safe.patternStatus)
+    ? { ...createInactivePatternStatus(), ...safe.patternStatus }
+    : createInactivePatternStatus();
+  const patternNotice =
+    typeof safe.patternNotice === 'string' ? safe.patternNotice : '';
+  let baseQuickPatternDisabledReason = '';
   if (!connected) {
-    quickPatternDisabledReason =
+    baseQuickPatternDisabledReason =
       'Connect to the device to try a quick pattern loop.';
   } else if (!info || !status) {
-    quickPatternDisabledReason = 'Waiting for device info and status.';
+    baseQuickPatternDisabledReason = 'Waiting for device info and status.';
   } else if (uploading) {
-    quickPatternDisabledReason = 'Wait for the current upload to finish.';
+    baseQuickPatternDisabledReason = 'Wait for the current upload to finish.';
   } else if (presetBusy) {
-    quickPatternDisabledReason =
+    baseQuickPatternDisabledReason =
       'Wait for the current preset operation to finish.';
+  } else if (patternBusy) {
+    baseQuickPatternDisabledReason =
+      'Wait for the current firmware pattern command to finish.';
+  } else if (patternProbePending) {
+    baseQuickPatternDisabledReason = 'Checking firmware pattern support…';
   }
+  const patternProbeFailureReason =
+    patternSupport === 'error'
+      ? `${FIRMWARE_PATTERN_PROBE_FAILED_NOTE}${
+          patternProbeError && patternProbeError.message
+            ? ` ${patternProbeError.message}`
+            : ''
+        }`
+      : '';
+  const quickPatternDisabledReason =
+    baseQuickPatternDisabledReason || patternProbeFailureReason;
   const canRunQuickPattern = quickPatternDisabledReason === '';
   const maxAmplitudeCeilingPct = reportedMaxAmplitudePct(info);
-  let maxAmpTestDisabledReason = quickPatternDisabledReason;
+  let maxAmpTestDisabledReason = baseQuickPatternDisabledReason;
   if (!maxAmpTestDisabledReason && maxAmplitudeCeilingPct === null) {
     maxAmpTestDisabledReason = info
       ? 'Device INFO did not report max_amplitude_pct; max-amplitude test unavailable.'
       : 'Waiting for device INFO.max_amplitude_pct; max-amplitude test unavailable.';
   }
   const canRunMaxAmpTest = maxAmpTestDisabledReason === '';
+  const firmwarePatternActive = Boolean(
+    patternSupport === 'supported' &&
+      patternStatus.active === 1 &&
+      connected &&
+      status &&
+      status.mode === MODE.LIVE,
+  );
+  const firmwarePatternParams = firmwarePatternActive
+    ? patternStatus.params
+    : null;
+  let firmwarePatternDescription = '';
+  if (firmwarePatternParams) {
+    try {
+      firmwarePatternDescription = describeFirmwarePatternParams(
+        firmwarePatternParams,
+      );
+    } catch {
+      firmwarePatternDescription = '';
+    }
+  }
+  let patternStopDisabledReason = '';
+  if (!connected) {
+    patternStopDisabledReason = 'Connect to stop a firmware pattern.';
+  } else if (patternSupport !== 'supported') {
+    patternStopDisabledReason =
+      'Firmware patterns are not supported by this device.';
+  } else if (patternBusy) {
+    patternStopDisabledReason =
+      'Wait for the current firmware pattern command to finish.';
+  } else if (uploading) {
+    patternStopDisabledReason = 'Wait for the current upload to finish.';
+  } else if (!firmwarePatternActive) {
+    patternStopDisabledReason = 'No firmware pattern is active.';
+  }
+  const canStopPattern = patternStopDisabledReason === '';
+  let patternStatusText = '';
+  if (connected && patternSupport === 'supported') {
+    if (firmwarePatternActive) {
+      patternStatusText = firmwarePatternDescription
+        ? `Firmware pattern active (${firmwarePatternDescription}) — runs while connected (live lease); Stop pattern sends PATTERN_OFF.`
+        : FIRMWARE_PATTERN_BANNER_TEXT;
+    } else {
+      patternStatusText = patternNotice;
+    }
+  } else if (connected && patternSupport === 'unsupported') {
+    patternStatusText = FIRMWARE_PATTERN_UNSUPPORTED_NOTE;
+  } else if (connected && patternSupport === 'error') {
+    patternStatusText = `${FIRMWARE_PATTERN_PROBE_FAILED_NOTE}${
+      patternProbeError && patternProbeError.message
+        ? ` ${patternProbeError.message}`
+        : ''
+    }`;
+  }
   const canPlay =
     connected &&
     Boolean(status) &&
@@ -451,11 +547,29 @@ export function buildSequenceViewModel(state) {
     mode: modeInfo.mode,
     modeKind: modeInfo.modeKind,
     modeLabel: modeInfo.modeLabel,
-    liveVsSequenceText: modeInfo.liveVsSequenceText,
+    liveVsSequenceText: firmwarePatternActive
+      ? 'Live mode — firmware pattern active; runs while connected under the live lease (PATTERN_OFF or disconnect ramps to silence).'
+      : modeInfo.liveVsSequenceText,
     preemptionHint: PREEMPTION_HINT,
     playing,
-    playingBannerVisible: playing,
-    playingBannerText: playing ? PLAYING_BANNER_TEXT : '',
+    playingBannerVisible: playing || firmwarePatternActive,
+    playingBannerText: playing
+      ? PLAYING_BANNER_TEXT
+      : firmwarePatternActive
+        ? FIRMWARE_PATTERN_BANNER_TEXT
+        : '',
+    patternSupport,
+    firmwarePatternSupported: patternSupport === 'supported',
+    firmwarePatternActive,
+    firmwarePatternParams,
+    firmwarePatternDescription,
+    patternStatus,
+    patternNotice,
+    patternProbeError,
+    patternBusy,
+    patternStatusText,
+    canStopPattern,
+    patternStopDisabledReason,
     deviceSummaryText: deviceSummary(status),
     activeStepCount,
     currentStep: status ? status.seq_current_step : 0xffff,
