@@ -25,6 +25,7 @@ set(SYNTH_TESTS
     synth_phase_continuity
     synth_ramp_block_boundary
     synth_soft_start_stop_global
+    synth_stopped_store_resume
     synth_I1_continuity
     synth_I2_independence
     synth_I3_inactive_zero_state

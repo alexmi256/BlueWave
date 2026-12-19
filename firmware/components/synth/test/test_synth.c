@@ -718,6 +718,46 @@ static void test_i5_safety_clamps(void)
     BW_TEST_ASSERT(early_peak < 1200);
     BW_TEST_ASSERT(settled_peak >= 3100 && settled_peak <= 3277);
 
+    /* Zero-Hz while active fades off without sweeping below the 20 Hz floor. */
+    bw_synth_t active;
+    bw_synth_init(&active);
+    bw_motor_params_t run_sine =
+        motor_params(BW_WAVEFORM_SINE, 200u, 10u, 0u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&active, 0u, &run_sine));
+    render_into_global(&active, 1000u);
+    BW_TEST_ASSERT(peak_abs(g_ch[0], 1000u) > 3000);
+
+    bw_motor_params_t zero_request =
+        motor_params(BW_WAVEFORM_SINE, 0u, 10u, 0u, 50u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&active, 0u, &zero_request));
+    BW_TEST_ASSERT(bw_synth_motor_params(&active, 0u)->waveform ==
+                   BW_WAVEFORM_OFF);
+    BW_TEST_ASSERT(bw_synth_motor_params(&active, 0u)->frequency_hz == 0u);
+    int16_t one_sample[BW_SYNTH_VOICES][1];
+    int16_t *one_out[BW_SYNTH_VOICES] = {
+        one_sample[0], one_sample[1], one_sample[2]};
+    for (size_t i = 0; i < 1600u; i++) {
+        bw_synth_render(&active, one_out, 1u);
+        BW_TEST_ASSERT(active.voices[0].freq_q16.current >=
+                       (int32_t)BW_FREQ_MIN_HZ * 65536);
+        if (i >= 800u) {
+            BW_TEST_ASSERT(one_sample[0][0] == 0);
+        }
+    }
+    BW_TEST_ASSERT(bw_synth_motor_params(&active, 0u)->waveform ==
+                   BW_WAVEFORM_OFF);
+    BW_TEST_ASSERT(bw_synth_motor_params(&active, 0u)->frequency_hz == 0u);
+
+    /* Re-enabling from stored zero-Hz also stays at or above the floor. */
+    BW_TEST_ASSERT(bw_synth_set_motor(&active, 0u, &run_sine));
+    for (size_t i = 0; i < 400u; i++) {
+        bw_synth_render(&active, one_out, 1u);
+        BW_TEST_ASSERT(active.voices[0].freq_q16.current >=
+                       (int32_t)BW_FREQ_MIN_HZ * 65536);
+    }
+    BW_TEST_ASSERT(active.voices[0].freq_q16.current ==
+                   (int32_t)200 * 65536);
+
     /* Global input clamp matches protocol range. */
     BW_TEST_ASSERT(bw_synth_set_global(&fast, 250u, 0u, 0u));
     BW_TEST_ASSERT(bw_synth_global_params(&fast)->master_amplitude_pct == 100u);
@@ -726,6 +766,98 @@ static void test_i5_safety_clamps(void)
 
     BW_TEST_PASS("I5 safety clamps: amplitude ceiling, 20 Hz floor, 1000 Hz "
                  "ceiling, zero-Hz silence, minimum ramp");
+}
+
+static void test_stopped_store_resume(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_motor_params_t sine =
+        motor_params(BW_WAVEFORM_SINE, 200u, 10u, 0u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &sine));
+    render_into_global(&synth, 1000u);
+
+    /* Enter a long stop ramp and advance partway through it. */
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 200u));
+    render_into_global(&synth, 800u);
+    BW_TEST_ASSERT(bw_synth_global_params(&synth)->run_latch == 0u);
+
+    /* STOPPED target updates store only and must not alter the audible fade. */
+    bw_synth_t control = synth;
+    int32_t amp_current = synth.voices[0].amp_q16.current;
+    int32_t amp_target = synth.voices[0].amp_q16.target;
+    uint32_t amp_remaining = synth.voices[0].amp_q16.remaining;
+    int32_t freq_current = synth.voices[0].freq_q16.current;
+    int32_t freq_target = synth.voices[0].freq_q16.target;
+    uint32_t wave_remaining = synth.voices[0].wave_q16[0].remaining;
+    int32_t master_current = synth.master_gain_q16.current;
+    int32_t master_target = synth.master_gain_q16.target;
+    uint32_t master_remaining = synth.master_gain_q16.remaining;
+
+    bw_motor_params_t stopped_target =
+        motor_params(BW_WAVEFORM_TRIANGLE, 300u, 5u, 90u, 5000u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &stopped_target));
+    BW_TEST_ASSERT(bw_synth_set_global(&synth, 50u, 0u, 20u));
+    const bw_motor_params_t *stored = bw_synth_motor_params(&synth, 0u);
+    BW_TEST_ASSERT(stored->waveform == BW_WAVEFORM_TRIANGLE);
+    BW_TEST_ASSERT(stored->frequency_hz == 300u);
+    BW_TEST_ASSERT(stored->amplitude_pct == 5u);
+    BW_TEST_ASSERT(stored->phase_deg == 90u);
+    BW_TEST_ASSERT(stored->ramp_ms == 5000u);
+    BW_TEST_ASSERT(bw_synth_global_params(&synth)->master_amplitude_pct == 50u);
+
+    BW_TEST_ASSERT(synth.voices[0].amp_q16.current == amp_current);
+    BW_TEST_ASSERT(synth.voices[0].amp_q16.target == amp_target);
+    BW_TEST_ASSERT(synth.voices[0].amp_q16.remaining == amp_remaining);
+    BW_TEST_ASSERT(synth.voices[0].freq_q16.current == freq_current);
+    BW_TEST_ASSERT(synth.voices[0].freq_q16.target == freq_target);
+    BW_TEST_ASSERT(synth.voices[0].wave_q16[0].remaining == wave_remaining);
+    BW_TEST_ASSERT(synth.master_gain_q16.current == master_current);
+    BW_TEST_ASSERT(synth.master_gain_q16.target == master_target);
+    BW_TEST_ASSERT(synth.master_gain_q16.remaining == master_remaining);
+
+    int16_t affected[BW_SYNTH_VOICES][200];
+    int16_t control_out[BW_SYNTH_VOICES][200];
+    int16_t *affected_ptrs[BW_SYNTH_VOICES] = {
+        affected[0], affected[1], affected[2]};
+    int16_t *control_ptrs[BW_SYNTH_VOICES] = {
+        control_out[0], control_out[1], control_out[2]};
+    bw_synth_render(&synth, affected_ptrs, 200u);
+    bw_synth_render(&control, control_ptrs, 200u);
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(memcmp(affected[v], control_out[v],
+                              sizeof(affected[v])) == 0);
+    }
+
+    /* Finish the stop ramp: exact silence. */
+    render_into_global(&synth, 8000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][7600], 400u));
+
+    /* SET_RUN(1) applies stored targets over the command ramp, not the 5 s one. */
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 1u, 20u));
+    BW_TEST_ASSERT(synth.voices[0].amp_q16.total == 320);
+    BW_TEST_ASSERT(synth.voices[0].freq_q16.total == 320);
+    BW_TEST_ASSERT(synth.voices[0].phase_q16.total == 320);
+    BW_TEST_ASSERT(synth.voices[0].wave_q16[0].total == 320);
+    BW_TEST_ASSERT(synth.voices[0].wave_q16[1].total == 320);
+    BW_TEST_ASSERT(synth.master_gain_q16.total == 320);
+    BW_TEST_ASSERT(synth.output_gate_q16.total == 320);
+
+    render_into_global(&synth, 400u);
+    BW_TEST_ASSERT(synth.voices[0].amp_q16.current == 5 * 65536);
+    BW_TEST_ASSERT(synth.voices[0].freq_q16.current == 300 * 65536);
+    BW_TEST_ASSERT(synth.voices[0].phase_q16.current == 90 * 65536);
+    BW_TEST_ASSERT(synth.voices[0].wave_q16[0].current == 0);
+    BW_TEST_ASSERT(synth.voices[0].wave_q16[1].current == 65536);
+    BW_TEST_ASSERT(synth.master_gain_q16.current == 50 * 65536);
+    BW_TEST_ASSERT(synth.output_gate_q16.current == 65536);
+    int16_t peak = peak_abs(&g_ch[0][300], 100u);
+    double expected = 32767.0 * 0.05 * 0.50;
+    BW_TEST_ASSERT((double)peak >= expected * 0.95);
+    BW_TEST_ASSERT((double)peak <= expected * 1.05);
+
+    BW_TEST_PASS("STOPPED stores targets only and SET_RUN(1) resumes over "
+                 "its command ramp");
 }
 
 static void test_no_dynamic_allocation(void)
@@ -775,6 +907,7 @@ static const test_case_t tests[] = {
     {"synth_phase_continuity", test_phase_continuity},
     {"synth_ramp_block_boundary", test_ramp_block_boundary},
     {"synth_soft_start_stop_global", test_soft_start_stop_global},
+    {"synth_stopped_store_resume", test_stopped_store_resume},
     {"synth_I1_continuity", test_i1_continuity},
     {"synth_I2_independence", test_i2_independence},
     {"synth_I3_inactive_zero_state", test_i3_inactive_zero_state},

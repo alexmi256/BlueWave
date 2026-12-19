@@ -110,28 +110,34 @@ bool bw_synth_normalize_motor_params(bw_motor_params_t *params);
 void bw_synth_init(bw_synth_t *synth);
 
 /*
- * Apply a new stored live target for voice 0..2. The update is applied at the
- * next render block boundary (call between render calls); frequency,
- * amplitude, phase offset and waveform crossfade glide from their current
- * instantaneous values over params->ramp_ms. Defensive safety clamping is
- * applied even if the caller bypassed protocol validation. Returns false only
- * for a null pointer or invalid voice index.
+ * Apply a new stored live target for voice 0..2. Under a running latch the
+ * update is applied at the next render block boundary (call between render
+ * calls); frequency, amplitude, phase offset and waveform crossfade glide from
+ * their current instantaneous values over params->ramp_ms. While latched
+ * stopped the target is stored only and applied by the next
+ * bw_synth_set_run(1, ...) over that command's ramp. Defensive safety clamping
+ * is applied even if the caller bypassed protocol validation. Returns false
+ * only for a null pointer or invalid voice index.
  */
 bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
                         const bw_motor_params_t *params);
 
 /*
  * Apply global master amplitude/mute. Master gain (mute folded into a zero
- * target) glides over ramp_ms; per-motor stored targets are untouched.
+ * target) glides over ramp_ms; per-motor stored targets are untouched. While
+ * latched stopped the globals are stored only and applied by the next
+ * bw_synth_set_run(1, ...) over that command's ramp.
  */
 bool bw_synth_set_global(bw_synth_t *synth, uint8_t master_amplitude_pct,
                          uint8_t mute, uint16_t ramp_ms);
 
 /*
  * Set the global run latch. run=0 ramps the output gate to exact silence over
- * ramp_ms and preserves stored targets (ALL_STOP / SET_RUN(0)). run=1 latches
- * running and glides the output gate from its current level back in over
- * ramp_ms (SET_RUN(1)); from a stopped state this is the soft start.
+ * ramp_ms and preserves stored targets (ALL_STOP / SET_RUN(0)); subsequent
+ * target updates are stored only while latched stopped. run=1 latches running
+ * and glides the output gate from its current level back in over ramp_ms
+ * (SET_RUN(1)); from a stopped state this is the soft start and also glides
+ * all stored live targets and globals over the command ramp.
  */
 bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms);
 

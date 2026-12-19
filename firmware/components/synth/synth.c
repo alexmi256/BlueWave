@@ -236,6 +236,33 @@ static void sanitize_motor_for_engine(bw_motor_params_t *params)
     params->ramp_ms = clamp_ramp_ms(params->ramp_ms);
 }
 
+static int32_t rendered_frequency_q16(const bw_motor_params_t *target)
+{
+    /* frequency_hz == 0 means off/silence, never a glide through sub-20 Hz/DC. */
+    uint16_t frequency_hz = target->frequency_hz;
+    if (frequency_hz == 0u) {
+        frequency_hz = (uint16_t)BW_FREQ_MIN_HZ;
+    }
+    return (int32_t)frequency_hz * Q16_ONE;
+}
+
+static void start_voice_glides(bw_synth_voice_t *v,
+                               const bw_motor_params_t *target,
+                               uint32_t samples)
+{
+    glide_start(&v->freq_q16, rendered_frequency_q16(target), samples);
+    glide_start(&v->amp_q16, (int32_t)target->amplitude_pct * Q16_ONE,
+                samples);
+    glide_start(&v->phase_q16, (int32_t)target->phase_deg * Q16_ONE, samples);
+
+    for (uint8_t w = 0; w < 3u; w++) {
+        uint8_t waveform_value = (uint8_t)(w + 1u);
+        int32_t target_weight =
+            (target->waveform == waveform_value) ? Q16_ONE : 0;
+        glide_start(&v->wave_q16[w], target_weight, samples);
+    }
+}
+
 void bw_synth_init(bw_synth_t *synth)
 {
     if (synth == NULL) {
@@ -278,18 +305,12 @@ bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
 
     bw_synth_voice_t *v = &synth->voices[voice];
     v->params = target;
-
-    uint32_t samples = ramp_samples(target.ramp_ms);
-    glide_start(&v->freq_q16, (int32_t)target.frequency_hz * Q16_ONE, samples);
-    glide_start(&v->amp_q16, (int32_t)target.amplitude_pct * Q16_ONE, samples);
-    glide_start(&v->phase_q16, (int32_t)target.phase_deg * Q16_ONE, samples);
-
-    for (uint8_t w = 0; w < 3u; w++) {
-        uint8_t waveform_value = (uint8_t)(w + 1u);
-        int32_t target_weight =
-            (target.waveform == waveform_value) ? Q16_ONE : 0;
-        glide_start(&v->wave_q16[w], target_weight, samples);
+    if (synth->global.run_latch == 0u) {
+        /* STOPPED stores targets only; SET_RUN(1) applies them over its ramp. */
+        return true;
     }
+
+    start_voice_glides(v, &target, ramp_samples(target.ramp_ms));
     return true;
 }
 
@@ -307,6 +328,10 @@ bool bw_synth_set_global(bw_synth_t *synth, uint8_t master_amplitude_pct,
 
     synth->global.master_amplitude_pct = master_amplitude_pct;
     synth->global.mute = mute_flag;
+    if (synth->global.run_latch == 0u) {
+        /* STOPPED stores globals only; SET_RUN(1) applies them over its ramp. */
+        return true;
+    }
 
     int32_t target =
         mute_flag ? 0 : (int32_t)master_amplitude_pct * Q16_ONE;
@@ -320,11 +345,26 @@ bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms)
         return false;
     }
 
+    uint8_t was_running = synth->global.run_latch;
     uint8_t run_flag = (run != 0u) ? 1u : 0u;
     synth->global.run_latch = run_flag;
 
+    uint32_t samples = ramp_samples(ramp_ms);
     int32_t target = run_flag ? Q16_ONE : 0;
-    glide_start(&synth->output_gate_q16, target, ramp_samples(ramp_ms));
+    glide_start(&synth->output_gate_q16, target, samples);
+
+    if (run_flag != 0u && was_running == 0u) {
+        /* Resuming from STOPPED: glide all stored targets over the command ramp. */
+        for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
+            bw_synth_voice_t *v = &synth->voices[voice];
+            start_voice_glides(v, &v->params, samples);
+        }
+        int32_t master_target =
+            synth->global.mute
+                ? 0
+                : (int32_t)synth->global.master_amplitude_pct * Q16_ONE;
+        glide_start(&synth->master_gain_q16, master_target, samples);
+    }
     return true;
 }
 
