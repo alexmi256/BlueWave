@@ -6,6 +6,7 @@ import {
   CONTROL_LIMITS_DEFAULT,
   MAX_LIVE_UPDATE_RATE_HZ,
   MIN_LIVE_UPDATE_INTERVAL_MS,
+  UI_FREQ_MAX_HZ,
   applyMotorControl,
   buildSetMotorCommand,
   buildSetRunCommand,
@@ -132,16 +133,18 @@ function makeManualClock() {
   };
 }
 
-test('control limits come from device INFO and fall back to protocol defaults', () => {
+test('control limits come from device INFO, capped to the 250 Hz UI tactile ceiling', () => {
   assert.deepEqual(controlLimitsFromInfo(null), CONTROL_LIMITS_DEFAULT);
+  assert.equal(UI_FREQ_MAX_HZ, 250);
   assert.equal(CONTROL_LIMITS_DEFAULT.frequency_min_hz, 20);
-  assert.equal(CONTROL_LIMITS_DEFAULT.frequency_max_hz, 1000);
+  assert.equal(CONTROL_LIMITS_DEFAULT.frequency_max_hz, 250);
   assert.equal(CONTROL_LIMITS_DEFAULT.amplitude_max_pct, 100);
   assert.equal(CONTROL_LIMITS_DEFAULT.amplitude_ceiling_pct, 10);
   assert.equal(CONTROL_LIMITS_DEFAULT.phase_max_deg, 360);
   assert.equal(CONTROL_LIMITS_DEFAULT.ramp_min_ms, 20);
   assert.equal(CONTROL_LIMITS_DEFAULT.ramp_max_ms, 5000);
 
+  // A reported device maximum above 250 Hz is capped in the UI.
   const custom = controlLimitsFromInfo({
     ...INFO,
     min_frequency_hz: 30,
@@ -151,11 +154,17 @@ test('control limits come from device INFO and fall back to protocol defaults', 
     max_ramp_ms: 4000,
   });
   assert.equal(custom.frequency_min_hz, 30);
-  assert.equal(custom.frequency_max_hz, 800);
+  assert.equal(custom.frequency_max_hz, 250);
   assert.equal(custom.amplitude_ceiling_pct, 7);
   assert.equal(custom.amplitude_max_pct, 100);
   assert.equal(custom.ramp_min_ms, 25);
   assert.equal(custom.ramp_max_ms, 4000);
+
+  // A device that reports a lower maximum still narrows the UI range.
+  const lower = controlLimitsFromInfo({ ...INFO, max_frequency_hz: 200 });
+  assert.equal(lower.frequency_max_hz, 200);
+  const exact = controlLimitsFromInfo({ ...INFO, max_frequency_hz: 250 });
+  assert.equal(exact.frequency_max_hz, 250);
 
   // Invalid/inverted reported ranges fall back rather than accepting nonsense.
   const bad = controlLimitsFromInfo({
@@ -166,17 +175,28 @@ test('control limits come from device INFO and fall back to protocol defaults', 
     max_ramp_ms: 100,
   });
   assert.equal(bad.frequency_min_hz, 20);
-  assert.equal(bad.frequency_max_hz, 1000);
+  assert.equal(bad.frequency_max_hz, 250);
   assert.equal(bad.ramp_min_ms, 20);
   assert.equal(bad.ramp_max_ms, 5000);
 });
 
 test('clampControlValue clamps, rounds and rejects non-numeric panel input', () => {
   const limits = controlLimitsFromInfo(INFO);
-  assert.equal(clampControlValue('frequency_hz', 5000, limits), 1000);
+  assert.equal(limits.frequency_max_hz, 250);
+  assert.equal(clampControlValue('frequency_hz', 20, limits), 20);
+  assert.equal(clampControlValue('frequency_hz', 250, limits), 250);
+  assert.equal(clampControlValue('frequency_hz', 251, limits), 250);
+  assert.equal(clampControlValue('frequency_hz', 1000, limits), 250);
+  assert.equal(clampControlValue('frequency_hz', 5000, limits), 250);
   assert.equal(clampControlValue('frequency_hz', 1, limits), 20);
   assert.equal(clampControlValue('frequency_hz', '250', limits), 250);
   assert.equal(clampControlValue('frequency_hz', 20.6, limits), 21);
+  // A device reporting max 200 Hz narrows the clamp further.
+  const lower = controlLimitsFromInfo({ ...INFO, max_frequency_hz: 200 });
+  assert.equal(clampControlValue('frequency_hz', 20, lower), 20);
+  assert.equal(clampControlValue('frequency_hz', 200, lower), 200);
+  assert.equal(clampControlValue('frequency_hz', 201, lower), 200);
+  assert.equal(clampControlValue('frequency_hz', 1000, lower), 200);
   assert.equal(parseControlValue(''), null);
   assert.equal(parseControlValue('abc'), null);
   assert.equal(clampControlValue('frequency_hz', 'abc', limits), null);
@@ -229,7 +249,8 @@ test('panel defaults and status mapping keep the 3-motor state shape', () => {
   const mapped = motorsFromStatus(status, controlLimitsFromInfo(INFO));
   assert.equal(mapped.length, 3);
   assert.equal(mapped[0].waveform, WAVEFORM.TRIANGLE);
-  assert.equal(mapped[0].frequency_hz, 440);
+  // Device-reported 440 Hz is clamped to the 250 Hz UI tactile ceiling.
+  assert.equal(mapped[0].frequency_hz, 250);
   assert.equal(mapped[2].waveform, WAVEFORM.PULSE);
   assert.equal(mapped[2].frequency_hz, 60);
 
@@ -246,9 +267,9 @@ test('panel control edits map to SET_MOTOR and only change the bound motor', () 
   const motors = createInitialMotors();
   const edited = applyMotorControl(motors, 0, 'frequency_hz', 5000, limits);
   assert.equal(edited.changed, true);
-  assert.equal(edited.value, 1000);
-  assert.equal(edited.motor.frequency_hz, 1000);
-  assert.equal(edited.motors[0].frequency_hz, 1000);
+  assert.equal(edited.value, 250);
+  assert.equal(edited.motor.frequency_hz, 250);
+  assert.equal(edited.motors[0].frequency_hz, 250);
   assert.equal(edited.motors[1].frequency_hz, 200);
   assert.equal(edited.motors[2].frequency_hz, 200);
 
@@ -308,7 +329,7 @@ test('SET_MOTOR/SET_RUN builders produce valid protocol args and normalised para
   const params = motorParamsForCommand(motor, limits);
   assert.deepEqual(params, {
     waveform: WAVEFORM.SINE,
-    frequency_hz: 1000,
+    frequency_hz: 250,
     amplitude_pct: 100,
     phase_deg: 360,
     ramp_ms: 20,
@@ -326,7 +347,7 @@ test('SET_MOTOR/SET_RUN builders produce valid protocol args and normalised para
   const decoded = p.decodeCommandFrame(frame, { maxFrequencyHz: 1000 });
   assert.equal(decoded.opcode, OPCODE.SET_MOTOR);
   assert.equal(decoded.args.motor_index, 1);
-  assert.equal(decoded.args.params.frequency_hz, 1000);
+  assert.equal(decoded.args.params.frequency_hz, 250);
   assert.equal(decoded.args.params.ramp_ms, 20);
   assert.equal(decoded.args.params.phase_deg, 0);
 
@@ -402,14 +423,14 @@ test('enable/run checkbox and waveform select map to waveform + ensureRun', () =
 test('panel view model binds to one index with device-truth defaults and ranges', () => {
   const motor0 = {
     waveform: WAVEFORM.SINE,
-    frequency_hz: 440,
+    frequency_hz: 180,
     amplitude_pct: 20,
     phase_deg: 90,
     ramp_ms: 100,
   };
   const motor1 = {
     waveform: WAVEFORM.TRIANGLE,
-    frequency_hz: 300,
+    frequency_hz: 120,
     amplitude_pct: 10,
     phase_deg: 180,
     ramp_ms: 200,
@@ -426,7 +447,7 @@ test('panel view model binds to one index with device-truth defaults and ranges'
     deviceInfo: {
       ...INFO,
       max_amplitude_pct: 8,
-      max_frequency_hz: 750,
+      max_frequency_hz: 200,
       max_ramp_ms: 4000,
     },
     status: makeStatus({
@@ -442,10 +463,10 @@ test('panel view model binds to one index with device-truth defaults and ranges'
   assert.equal(v0.disabled, false);
   assert.equal(v0.checked, true);
   assert.deepEqual(v0.motor, motor0);
-  assert.equal(v0.limits.frequency_max_hz, 750);
+  assert.equal(v0.limits.frequency_max_hz, 200);
   assert.equal(v0.limits.amplitude_ceiling_pct, 8);
   assert.equal(v0.limits.ramp_max_ms, 4000);
-  assert.match(v0.hints.frequency_hz, /20–750 Hz.*device info/);
+  assert.match(v0.hints.frequency_hz, /20–200 Hz \(from device info; UI tactile ceiling 250 Hz\)/);
   assert.match(v0.hints.amplitude_pct, /0–100 %.*8 %/);
   assert.match(v0.hints.ramp_ms, /20–4000 ms/);
   assert.match(v0.hints.phase_deg, /0–360°/);
@@ -483,7 +504,7 @@ test('panel view model binds to one index with device-truth defaults and ranges'
 test('panel view model disables controls on disconnect while preserving last values', () => {
   const lastMotor = {
     waveform: WAVEFORM.SINE,
-    frequency_hz: 432,
+    frequency_hz: 232,
     amplitude_pct: 17,
     phase_deg: 45,
     ramp_ms: 250,
@@ -500,10 +521,10 @@ test('panel view model disables controls on disconnect while preserving last val
   assert.equal(disconnected.disabled, true);
   assert.equal(disconnected.connected, false);
   assert.deepEqual(disconnected.motor, lastMotor);
-  assert.equal(disconnected.motor.frequency_hz, 432);
+  assert.equal(disconnected.motor.frequency_hz, 232);
   assert.equal(disconnected.motor.amplitude_pct, 17);
   assert.match(disconnected.stateText, /Disconnected — controls locked; last values kept/);
-  assert.match(disconnected.hints.frequency_hz, /20–1000 Hz.*protocol defaults/);
+  assert.match(disconnected.hints.frequency_hz, /20–250 Hz \(protocol defaults; UI tactile ceiling 250 Hz\)/);
 
   // Connected but status not yet read still locks controls.
   const waiting = buildPanelViewModel(
@@ -821,10 +842,10 @@ test('coalesced updates encode to valid latest-wins SET_MOTOR frames', async () 
   const motorA = {
     ...MOTOR_DEFAULT,
     waveform: WAVEFORM.SINE,
-    frequency_hz: 9999, // clamps to 1000
+    frequency_hz: 9999, // clamps to the 250 Hz UI tactile ceiling
     amplitude_pct: 150, // clamps to 100
   };
-  const motorB = { ...motorA, frequency_hz: 321 };
+  const motorB = { ...motorA, frequency_hz: 241 };
   coalescer.queue(0, { motor: initial, ensureRun: false });
   // Enable arrives while the first update is in flight; a later slider event
   // in the same coalescing window must not drop the run request.
@@ -841,7 +862,7 @@ test('coalesced updates encode to valid latest-wins SET_MOTOR frames', async () 
   assert.equal(decoded.args.motor_index, 1);
   assert.equal(decoded.args.params.frequency_hz, 200);
   const latest = p.decodeCommandFrame(frames[1].frame, { maxFrequencyHz: 1000 });
-  assert.equal(latest.args.params.frequency_hz, 321);
+  assert.equal(latest.args.params.frequency_hz, 241);
   assert.equal(latest.args.params.amplitude_pct, 100);
   assert.equal(frames[1].at - frames[0].at, 50);
   assert.equal(buildPanelViewModel({ motors: createInitialMotors() }, 0).checked, false);
@@ -851,14 +872,14 @@ test('coalesced updates encode to valid latest-wins SET_MOTOR frames', async () 
 test('mountMotorPanel wires template controls, clamps input, and disables on disconnect', () => {
   const motor0 = {
     waveform: WAVEFORM.SINE,
-    frequency_hz: 440,
+    frequency_hz: 220,
     amplitude_pct: 20,
     phase_deg: 90,
     ramp_ms: 100,
   };
   const motor1 = {
     waveform: WAVEFORM.TRIANGLE,
-    frequency_hz: 300,
+    frequency_hz: 180,
     amplitude_pct: 10,
     phase_deg: 180,
     ramp_ms: 200,
@@ -918,11 +939,14 @@ test('mountMotorPanel wires template controls, clamps input, and disables on dis
   assert.equal(frequencyHint.id, 'motor-1-frequency_hz-hint');
   assert.equal(frequencyNumber.getAttribute('aria-describedby'), frequencyHint.id);
   assert.equal(frequencySlider.min, '20');
-  assert.equal(frequencySlider.max, '750');
+  assert.equal(frequencySlider.max, '250');
   assert.equal(frequencyNumber.min, '20');
-  assert.equal(frequencyNumber.max, '750');
-  assert.equal(frequencyNumber.value, '440');
-  assert.match(frequencyHint.textContent, /20–750 Hz \(from device info\)/);
+  assert.equal(frequencyNumber.max, '250');
+  assert.equal(frequencyNumber.value, '220');
+  assert.match(
+    frequencyHint.textContent,
+    /20–250 Hz \(from device info; UI tactile ceiling 250 Hz\)/,
+  );
   assert.match(
     root.querySelector('[data-hint="amplitude_pct"]').textContent,
     /10–100|0–100 %.*8 %/,
@@ -948,21 +972,21 @@ test('mountMotorPanel wires template controls, clamps input, and disables on dis
   // Out-of-range number text is not committed while typing, then clamps on change.
   frequencyNumber.value = '1500';
   frequencyNumber.dispatch('input');
-  assert.equal(store.getState().motors[0].frequency_hz, 440);
+  assert.equal(store.getState().motors[0].frequency_hz, 220);
   assert.equal(updates.length, 1);
   frequencyNumber.dispatch('change');
-  assert.equal(store.getState().motors[0].frequency_hz, 750);
-  assert.equal(frequencyNumber.value, '750');
-  assert.equal(frequencySlider.value, '750');
+  assert.equal(store.getState().motors[0].frequency_hz, 250);
+  assert.equal(frequencyNumber.value, '250');
+  assert.equal(frequencySlider.value, '250');
   assert.equal(updates.length, 2);
   assert.equal(updates[1].ensureRun, false);
-  assert.equal(updates[1].motor.frequency_hz, 750);
+  assert.equal(updates[1].motor.frequency_hz, 250);
 
   // Invalid text resets to the stored value without sending an update.
   frequencyNumber.value = 'abc';
   frequencyNumber.dispatch('change');
-  assert.equal(store.getState().motors[0].frequency_hz, 750);
-  assert.equal(frequencyNumber.value, '750');
+  assert.equal(store.getState().motors[0].frequency_hz, 250);
+  assert.equal(frequencyNumber.value, '250');
   assert.equal(updates.length, 2);
 
   // Slider input updates the paired number and sends the latest value.
@@ -994,13 +1018,13 @@ test('mountMotorPanel wires template controls, clamps input, and disables on dis
     root.querySelector('[data-role="state"]').textContent,
     /Disconnected — controls locked; last values kept/,
   );
-  assert.equal(frequencyNumber.value, '750');
+  assert.equal(frequencyNumber.value, '250');
   assert.equal(amplitudeNumber.value, '35');
 
   // The same component mounts for another index with index-specific labels/ids.
   const secondStore = createStore({
     connection: 'connected',
-    deviceInfo: { ...INFO, active_mask: 0x07 },
+    deviceInfo: { ...INFO, active_mask: 0x07, max_frequency_hz: 200 },
     status: makeStatus({ mode: MODE.IDLE, motors: [motor0, motor1, MOTOR_DEFAULT] }),
     motors: [motor0, motor1, MOTOR_DEFAULT],
   });
@@ -1028,8 +1052,74 @@ test('mountMotorPanel wires template controls, clamps input, and disables on dis
     secondPanel.root.querySelector('[data-field="frequency_hz"][data-kind="number"]').id,
     'motor-2-frequency_hz',
   );
-  assert.equal(
-    secondPanel.root.querySelector('[data-field="frequency_hz"][data-kind="number"]').value,
-    '300',
+  const secondFrequency = secondPanel.root.querySelector(
+    '[data-field="frequency_hz"][data-kind="number"]',
   );
+  assert.equal(secondFrequency.value, '180');
+  assert.equal(secondFrequency.min, '20');
+  assert.equal(secondFrequency.max, '200');
+  assert.match(
+    secondPanel.root.querySelector('[data-hint="frequency_hz"]').textContent,
+    /20–200 Hz \(from device info; UI tactile ceiling 250 Hz\)/,
+  );
+  secondFrequency.value = '1000';
+  secondFrequency.dispatch('change');
+  assert.equal(secondStore.getState().motors[1].frequency_hz, 200);
+  assert.equal(secondFrequency.value, '200');
+});
+
+test('panel clamps device-reported >250 Hz visibly and honours a lower reported max', () => {
+  const status = makeStatus({
+    motors: [
+      {
+        waveform: WAVEFORM.SINE,
+        frequency_hz: 1000,
+        amplitude_pct: 5,
+        phase_deg: 0,
+        ramp_ms: 50,
+      },
+      MOTOR_DEFAULT,
+      MOTOR_DEFAULT,
+    ],
+  });
+  const state = {
+    connection: 'connected',
+    deviceInfo: INFO,
+    status,
+    motors: [status.motors[0], MOTOR_DEFAULT, MOTOR_DEFAULT],
+  };
+  const view = buildPanelViewModel(state, 0);
+  assert.equal(view.motor.frequency_hz, 250);
+  assert.equal(view.clampedFrequencyFrom, 1000);
+  assert.match(view.hints.frequency_hz, /Device reports 1000 Hz/);
+  assert.match(view.hints.frequency_hz, /clamped to 250 Hz/);
+
+  const lower = buildPanelViewModel(
+    {
+      ...state,
+      deviceInfo: { ...INFO, max_frequency_hz: 200 },
+    },
+    0,
+  );
+  assert.equal(lower.limits.frequency_max_hz, 200);
+  assert.equal(lower.motor.frequency_hz, 200);
+  assert.equal(lower.clampedFrequencyFrom, 1000);
+  assert.match(lower.hints.frequency_hz, /20–200 Hz/);
+  assert.match(lower.hints.frequency_hz, /clamped to 200 Hz/);
+});
+
+test('motor panel controls accept 20/250 and clamp 251/1000 to 250 in DOM events', () => {
+  const limits = controlLimitsFromInfo(INFO);
+  let motors = createInitialMotors();
+  for (const [input, expected] of [
+    [20, 20],
+    [250, 250],
+    [251, 250],
+    [1000, 250],
+  ]) {
+    const edited = applyMotorControl(motors, 0, 'frequency_hz', input, limits);
+    assert.equal(edited.value, expected);
+    assert.equal(edited.motor.frequency_hz, expected);
+    motors = edited.motors;
+  }
 });

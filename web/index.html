@@ -130,7 +130,7 @@
           Three independent panels: motor 1 = TDM slot 0, motor 2 = TDM slot 1,
           motor 3 = TDM slot 2. Panels for slots not fitted in the
           device-reported hardware profile are disabled and marked not fitted.
-          Values are clamped to the reported device limits before sending. Live
+          Values are clamped to the reported device limits before sending; frequency is limited to the 20–250 Hz tactile band in this UI. Live
           parameter changes are coalesced per motor, latest-wins, at up to 20
           updates per second with at most one update in flight per motor. The
           device always enforces its own safety limits.
@@ -185,7 +185,7 @@
                     data-field="frequency_hz"
                     data-kind="slider"
                     min="20"
-                    max="1000"
+                    max="250"
                     step="1"
                     value="200"
                     aria-label="Frequency slider (Hz)"
@@ -196,14 +196,14 @@
                     data-kind="number"
                     id="motor-1-frequency_hz"
                     min="20"
-                    max="1000"
+                    max="250"
                     step="1"
                     value="200"
                     inputmode="numeric"
                   >
                   <span class="unit" aria-hidden="true">Hz</span>
                 </div>
-                <p class="hint" data-hint="frequency_hz">20–1000 Hz (protocol defaults).</p>
+                <p class="hint" data-hint="frequency_hz">20–250 Hz tactile band (UI ceiling; device max may be lower).</p>
               </div>
 
               <div class="control-row">
@@ -458,7 +458,7 @@
         <p id="sequence-preemption-hint" class="hint"></p>
         <p class="hint intro">
           Compose up to 128 steps with per-step duration and per-motor waveform,
-          frequency, amplitude, phase and ramp. The editor can be used offline;
+          frequency (20–250 Hz tactile band in this UI), amplitude, phase and ramp. The editor can be used offline;
           upload and playback controls need a connected device. Uploads stage
           with SEQ_CLEAR, sequential acknowledged SEQ_APPEND chunks and an atomic
           SEQ_COMMIT; cancelling or failing before commit leaves the previous
@@ -558,7 +558,7 @@
                   </select>
                 </label>
                 <label>Frequency (Hz)
-                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="250" step="1" value="200" inputmode="numeric">
                 </label>
                 <label>Amplitude (%)
                   <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
@@ -582,7 +582,7 @@
                   </select>
                 </label>
                 <label>Frequency (Hz)
-                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="250" step="1" value="200" inputmode="numeric">
                 </label>
                 <label>Amplitude (%)
                   <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
@@ -606,7 +606,7 @@
                   </select>
                 </label>
                 <label>Frequency (Hz)
-                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="250" step="1" value="200" inputmode="numeric">
                 </label>
                 <label>Amplitude (%)
                   <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
@@ -675,10 +675,10 @@
                 </select>
               </label>
               <label>Start frequency (Hz)
-                <input type="number" id="sequence-sweep-start-hz" min="20" max="1000" step="1" value="20" inputmode="numeric">
+                <input type="number" id="sequence-sweep-start-hz" min="20" max="250" step="1" value="20" inputmode="numeric">
               </label>
               <label>End frequency (Hz)
-                <input type="number" id="sequence-sweep-end-hz" min="20" max="1000" step="1" value="1000" inputmode="numeric">
+                <input type="number" id="sequence-sweep-end-hz" min="20" max="250" step="1" value="250" inputmode="numeric">
               </label>
               <label>Timing basis
                 <select id="sequence-sweep-timing-mode">
@@ -835,8 +835,11 @@
         <h2 id="safety-heading">Notes</h2>
         <p>
           No DC or sub-20 Hz drive: the frequency floor is 20 Hz and Off means
-          silence. Software ramps are mandatory; every change glides over the
-          selected <code>ramp_ms</code> (minimum 20 ms).
+          silence. The web UI limits frequency controls and generated sweeps to
+          the 20–250 Hz tactile band so audible-only settings are not dialled by
+          accident; the protocol and firmware still accept up to the reported
+          device maximum. Software ramps are mandatory; every change glides over
+          the selected <code>ramp_ms</code> (minimum 20 ms).
         </p>
         <p>
           The device enforces its own frequency, ramp and amplitude ceilings

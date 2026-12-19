@@ -14,7 +14,6 @@ import {
   AMPLITUDE_CEILING_DEFAULT_PCT,
   AMPLITUDE_MAX_PCT,
   DEFAULT_MOTOR_PARAMS,
-  FREQ_MAX_HZ_DEFAULT,
   FREQ_MIN_HZ,
   MOTOR_COUNT,
   OPCODE,
@@ -24,13 +23,21 @@ import {
   WAVEFORM,
 } from './protocol.js';
 
+/**
+ * UI tactile-band frequency ceiling (issue #66). The protocol/firmware still
+ * accept 20..DeviceInfo.max_frequency_hz (currently 1000 Hz); above ~250 Hz the
+ * FOSTER 643235 moves out of the tactile band and only produces sound, so every
+ * interactive UI path clamps to min(250 Hz, device-reported maximum).
+ */
+export const UI_FREQ_MAX_HZ = 250;
+
 /** Maximum live update rate (docs/protocol.md §6.2 heartbeat cadence is separate). */
 export const MAX_LIVE_UPDATE_RATE_HZ = 20;
 export const MIN_LIVE_UPDATE_INTERVAL_MS = 1000 / MAX_LIVE_UPDATE_RATE_HZ; // 50 ms
 
 export const CONTROL_LIMITS_DEFAULT = Object.freeze({
   frequency_min_hz: FREQ_MIN_HZ,
-  frequency_max_hz: FREQ_MAX_HZ_DEFAULT,
+  frequency_max_hz: UI_FREQ_MAX_HZ,
   amplitude_min_pct: 0,
   amplitude_max_pct: AMPLITUDE_MAX_PCT,
   amplitude_ceiling_pct: AMPLITUDE_CEILING_DEFAULT_PCT,
@@ -65,6 +72,11 @@ export function controlLimitsFromInfo(info) {
     0xffff,
     base.frequency_max_hz,
   );
+  // The reported device maximum is an upper bound only; the UI never exposes
+  // or sends frequencies above its tactile-band ceiling.
+  if (frequency_max_hz > UI_FREQ_MAX_HZ) {
+    frequency_max_hz = UI_FREQ_MAX_HZ;
+  }
   if (frequency_max_hz < frequency_min_hz) {
     frequency_min_hz = base.frequency_min_hz;
     frequency_max_hz = base.frequency_max_hz;

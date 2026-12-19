@@ -37,7 +37,7 @@ import {
 } from '../../web/js/sequence-device.js';
 import { mountSequenceEditor } from '../../web/js/sequence-editor.js';
 import { createStore } from '../../web/js/store.js';
-import { createInitialMotors } from '../../web/js/motor-controls.js';
+import { UI_FREQ_MAX_HZ, createInitialMotors } from '../../web/js/motor-controls.js';
 import { FakeElement, createFakeSequenceTemplate } from './fake-dom.mjs';
 
 const { LOOP_MODE, WAVEFORM, OPCODE } = p;
@@ -88,53 +88,53 @@ test('linear sweep frequencies follow the formula with exact rounded endpoints',
     {
       ...createDefaultSweepConfig(),
       progression: 'linear',
-      start_hz: 100,
-      end_hz: 500,
+      start_hz: 50,
+      end_hz: 250,
       step_count: 5,
       total_duration_ms: 1000,
     },
     LIMITS,
   );
-  assert.deepEqual(asc.frequencies, [100, 200, 300, 400, 500]);
+  assert.deepEqual(asc.frequencies, [50, 100, 150, 200, 250]);
   assert.deepEqual(
     asc.frequencies.map((_, i) =>
-      sweepFrequencyRaw(100, 500, i, 5, SWEEP_PROGRESSION.LINEAR),
+      sweepFrequencyRaw(50, 250, i, 5, SWEEP_PROGRESSION.LINEAR),
     ),
-    [100, 200, 300, 400, 500],
+    [50, 100, 150, 200, 250],
   );
 
   const rounded = generateSweep(
     {
       ...createDefaultSweepConfig(),
       start_hz: 20,
-      end_hz: 1000,
+      end_hz: 250,
       step_count: 4,
       total_duration_ms: 4000,
       progression: 'linear',
     },
     LIMITS,
   );
-  assert.deepEqual(rounded.frequencies, [20, 347, 673, 1000]);
+  assert.deepEqual(rounded.frequencies, [20, 97, 173, 250]);
   assert.equal(rounded.frequencies[0], 20, 'first endpoint exact');
-  assert.equal(rounded.frequencies.at(-1), 1000, 'last endpoint exact');
+  assert.equal(rounded.frequencies.at(-1), 250, 'last endpoint exact');
 
   const descending = generateSweep(
     {
       ...createDefaultSweepConfig(),
-      start_hz: 1000,
+      start_hz: 250,
       end_hz: 20,
       step_count: 4,
       total_duration_ms: 4000,
     },
     LIMITS,
   );
-  assert.deepEqual(descending.frequencies, [1000, 673, 347, 20]);
+  assert.deepEqual(descending.frequencies, [250, 173, 97, 20]);
 
   const oneStep = generateSweep(
     {
       ...createDefaultSweepConfig(),
       start_hz: 120,
-      end_hz: 800,
+      end_hz: 250,
       step_count: 1,
       total_duration_ms: 250,
     },
@@ -146,7 +146,7 @@ test('linear sweep frequencies follow the formula with exact rounded endpoints',
 
 test('logarithmic sweep frequencies follow the geometric formula with exact endpoints', () => {
   const start = 20;
-  const end = 1000;
+  const end = 250;
   const count = 4;
   assert.equal(linearFrequencyHz(0, 100, 0.5), 50);
   assert.equal(logarithmicFrequencyHz(100, 400, 0.5), 200);
@@ -171,7 +171,7 @@ test('logarithmic sweep frequencies follow the geometric formula with exact endp
     if (i === count - 1) return end;
     return Math.round(start * Math.pow(end / start, i / (count - 1)));
   });
-  assert.deepEqual(expected, [20, 74, 271, 1000]);
+  assert.deepEqual(expected, [20, 46, 108, 250]);
   assert.deepEqual(log.frequencies, expected);
   // Geometric progression: adjacent log-frequency ratios are constant.
   const ratios = log.frequencies
@@ -187,14 +187,14 @@ test('logarithmic sweep frequencies follow the geometric formula with exact endp
     {
       ...createDefaultSweepConfig(),
       progression: 'log',
-      start_hz: 1000,
+      start_hz: 250,
       end_hz: 20,
       step_count: 3,
       total_duration_ms: 1500,
     },
     LIMITS,
   );
-  assert.deepEqual(descending.frequencies, [1000, 141, 20]);
+  assert.deepEqual(descending.frequencies, [250, 71, 20]);
 
   // start == end is a flat log sweep and does not divide by zero.
   const flat = computeSweepFrequencies({
@@ -206,7 +206,40 @@ test('logarithmic sweep frequencies follow the geometric formula with exact endp
   assert.deepEqual(flat, [250, 250, 250]);
 });
 
-test('frequencies clamp to protocol/device limits and report warnings', () => {
+test('computeSweepFrequencies enforces the 20/250 boundaries and lower reported max', () => {
+  assert.deepEqual(
+    computeSweepFrequencies({ start_hz: 20, end_hz: 250, step_count: 2, progression: 'linear' }),
+    [20, 250],
+  );
+  assert.deepEqual(
+    computeSweepFrequencies({ start_hz: 20, end_hz: 1000, step_count: 2, progression: 'linear' }),
+    [20, 250],
+  );
+  assert.deepEqual(
+    computeSweepFrequencies({ start_hz: 251, end_hz: 1000, step_count: 2, progression: 'linear' }),
+    [250, 250],
+  );
+  assert.deepEqual(
+    computeSweepFrequencies({ start_hz: 10, end_hz: 1000, step_count: 2, progression: 'linear' }),
+    [20, 250],
+  );
+  assert.deepEqual(
+    computeSweepFrequencies({
+      start_hz: 20,
+      end_hz: 1000,
+      step_count: 2,
+      progression: 'linear',
+      frequency_max_hz: 180,
+    }),
+    [20, 180],
+  );
+  assert.deepEqual(
+    computeSweepFrequencies({ start_hz: 251, end_hz: 1000, step_count: 1, progression: 'log' }),
+    [250],
+  );
+});
+
+test('frequencies clamp to the 250 Hz UI tactile ceiling, device limits and report warnings', () => {
   const limits = {
     ...LIMITS,
     frequency_min_hz: 30,
@@ -224,23 +257,39 @@ test('frequencies clamp to protocol/device limits and report warnings', () => {
     limits,
   );
   assert.equal(result.config.start_hz, 30);
-  assert.equal(result.config.end_hz, 800);
+  assert.equal(result.config.end_hz, 250);
   assert.equal(result.frequencies[0], 30);
-  assert.equal(result.frequencies.at(-1), 800);
+  assert.equal(result.frequencies.at(-1), 250);
   for (const frequency of result.frequencies) {
-    assert.ok(frequency >= 30 && frequency <= 800);
+    assert.ok(frequency >= 30 && frequency <= 250);
   }
   // Log sweep stays positive even when the raw start was <= 0.
   assert.ok(result.frequencies.every((f) => f > 0));
   assert.ok(result.warnings.some((w) => /Start frequency clamped/.test(w)));
   assert.ok(result.warnings.some((w) => /End frequency clamped/.test(w)));
+  assert.ok(result.warnings.some((w) => /allowed 30–250 Hz/.test(w)));
   for (const step of result.steps) {
     for (const motor of step.motors) {
       if (motor.frequency_hz !== 0) {
-        assert.ok(motor.frequency_hz >= 30 && motor.frequency_hz <= 800);
+        assert.ok(motor.frequency_hz >= 30 && motor.frequency_hz <= 250);
       }
     }
   }
+
+  // A device reporting a lower max is honoured.
+  const lower = generateSweep(
+    {
+      ...createDefaultSweepConfig(),
+      start_hz: 20,
+      end_hz: 300,
+      step_count: 3,
+      total_duration_ms: 300,
+    },
+    { ...LIMITS, frequency_max_hz: 180 },
+  );
+  assert.equal(lower.config.end_hz, 180);
+  assert.ok(lower.frequencies.every((f) => f >= 20 && f <= 180));
+  assert.ok(lower.warnings.some((w) => /allowed 20–180 Hz/.test(w)));
 });
 
 test('exact step count and total duration use documented remainder rounding', () => {
@@ -447,7 +496,7 @@ test('step count, durations, hold and motor fields clamp with warnings', () => {
     {
       ...createDefaultSweepConfig(),
       start_hz: 100,
-      end_hz: 300,
+      end_hz: 250,
       step_count: 3,
       total_duration_ms: 3000,
       hold_ms: 1500,
@@ -458,11 +507,11 @@ test('step count, durations, hold and motor fields clamp with warnings', () => {
   assert.equal(held.holdStepCount, 1);
   assert.equal(held.stepCount, 4);
   assert.equal(held.holdDurationMs, 1500);
-  assert.equal(held.holdFrequencyHz, 300);
+  assert.equal(held.holdFrequencyHz, 250);
   assert.equal(held.sweepDurationMs, 3000);
   assert.equal(held.totalDurationMs, 4500);
   assert.equal(held.steps[3].duration_ms, 1500);
-  assert.equal(held.steps[3].motors[0].frequency_hz, 300);
+  assert.equal(held.steps[3].motors[0].frequency_hz, 250);
   assert.equal(held.frequencies.length, 3);
 
   const heldTooLong = generateSweep(
@@ -533,8 +582,8 @@ test('per-motor selection sweeps selected motors together and writes others Off'
       motors: [true, false, true],
       waveform: WAVEFORM.PULSE,
       progression: 'linear',
-      start_hz: 100,
-      end_hz: 300,
+      start_hz: 50,
+      end_hz: 250,
       step_count: 3,
       total_duration_ms: 900,
       amplitude_pct: 7,
@@ -547,7 +596,7 @@ test('per-motor selection sweeps selected motors together and writes others Off'
   assert.equal(result.steps.length, 4);
   for (let index = 0; index < result.steps.length; index += 1) {
     const step = result.steps[index];
-    const expectedFrequency = index < 3 ? result.frequencies[index] : 300;
+    const expectedFrequency = index < 3 ? result.frequencies[index] : 250;
     for (const [motorIndex, motor] of step.motors.entries()) {
       if (motorIndex === 1) {
         assert.deepEqual(motor, {
@@ -566,7 +615,7 @@ test('per-motor selection sweeps selected motors together and writes others Off'
       }
     }
   }
-  assert.deepEqual(result.frequencies, [100, 200, 300]);
+  assert.deepEqual(result.frequencies, [50, 150, 250]);
 
   // All motors selected drives every motor with the same frequency.
   const all = generateSweep(
@@ -621,6 +670,9 @@ test('malformed sweep config throws clear SweepValidationError values', () => {
   assert.deepEqual(defaults.motors, [false, true, false]);
   assert.deepEqual(SWEEP_DEFAULTS.motors, [true, true, true]);
   assert.equal(resolveSweepLimits(null).frequency_min_hz, 20);
+  assert.equal(resolveSweepLimits(null).frequency_max_hz, 250);
+  assert.equal(UI_FREQ_MAX_HZ, 250);
+  assert.equal(SWEEP_DEFAULTS.end_hz, 250);
   assert.equal(SWEEP_TIMING_MODE.STEP_DURATION, 'duration');
 });
 
@@ -862,6 +914,24 @@ test('insertSweepSteps rejects protocol/device-invalid steps and removeSweepStep
     (err) => err instanceof SweepValidationError && /frequency_hz/.test(err.message),
   );
 
+  for (const frequency of [251, 1000]) {
+    const highFreqStep = {
+      duration_ms: 100,
+      motors: validStep.motors.map((motor, index) =>
+        index === 0
+          ? { ...motor, frequency_hz: frequency }
+          : { ...motor },
+      ),
+    };
+    assert.throws(
+      () => insertSweepSteps(sequence, [highFreqStep], 0, LIMITS),
+      (err) =>
+        err instanceof SweepValidationError &&
+        /frequency_hz/.test(err.message) &&
+        /20\.\.250/.test(err.message),
+    );
+  }
+
   const tooLongRamp = {
     duration_ms: 100,
     motors: validStep.motors.map((motor) => ({ ...motor, ramp_ms: 3000 })),
@@ -947,7 +1017,7 @@ function makeSweepEditorDocument() {
   el('sequence-sweep-progression', 'select', { value: 'linear' });
   el('sequence-sweep-timing-mode', 'select', { value: 'count' });
   el('sequence-sweep-start-hz', 'input', { type: 'number', value: '20' });
-  el('sequence-sweep-end-hz', 'input', { type: 'number', value: '1000' });
+  el('sequence-sweep-end-hz', 'input', { type: 'number', value: '250' });
   el('sequence-sweep-total-duration', 'input', { type: 'number', value: '20000' });
   el('sequence-sweep-step-count', 'input', { type: 'number', value: '40' });
   el('sequence-sweep-step-duration', 'input', {
@@ -1033,18 +1103,22 @@ test('sweep dialog opens with defaults, previews frequencies/durations and click
     h.elements.get('sequence-generate-sweep-button').dispatch('click');
     assert.equal(dialog.hidden, false);
     assert.equal(dialog.open, true);
+    assert.equal(h.elements.get('sequence-sweep-start-hz').min, '20');
+    assert.equal(h.elements.get('sequence-sweep-start-hz').max, '250');
+    assert.equal(h.elements.get('sequence-sweep-end-hz').min, '20');
+    assert.equal(h.elements.get('sequence-sweep-end-hz').max, '250');
     const preview = h.editor.getSweepPreview();
     assert.equal(preview.sweepStepCount, 40);
     assert.equal(preview.totalDurationMs, 20000);
     assert.equal(preview.frequencies[0], 20);
-    assert.equal(preview.frequencies.at(-1), 1000);
+    assert.equal(preview.frequencies.at(-1), 250);
     assert.match(h.elements.get('sequence-sweep-summary').textContent, /40 sweep step\(s\)/);
-    assert.match(h.elements.get('sequence-sweep-summary').textContent, /20→1000 Hz linear/);
+    assert.match(h.elements.get('sequence-sweep-summary').textContent, /20→250 Hz linear/);
     assert.match(h.elements.get('sequence-sweep-summary').textContent, /500 ms|20000 ms/);
     const list = h.elements.get('sequence-sweep-preview-list');
     assert.equal(list.children.length, 40);
     assert.equal(list.children[0].textContent, 'Step 1 — 20 Hz — 500 ms');
-    assert.equal(list.children[39].textContent, 'Step 40 — 1000 Hz — 500 ms');
+    assert.equal(list.children[39].textContent, 'Step 40 — 250 Hz — 500 ms');
     assert.equal(h.elements.get('sequence-sweep-insert-button').disabled, false);
     const position = h.elements.get('sequence-sweep-position');
     assert.equal(position.children.length, 1);
@@ -1109,7 +1183,7 @@ test('sweep dialog previews custom linear/log/hold inputs and inserts at the cho
     setInput(h, 'sequence-sweep-progression', 'log');
     setInput(h, 'sequence-sweep-waveform', String(WAVEFORM.TRIANGLE));
     setInput(h, 'sequence-sweep-start-hz', '100', 'input');
-    setInput(h, 'sequence-sweep-end-hz', '500', 'input');
+    setInput(h, 'sequence-sweep-end-hz', '200', 'input');
     setInput(h, 'sequence-sweep-total-duration', '2500', 'input');
     setInput(h, 'sequence-sweep-step-count', '5', 'input');
     setInput(h, 'sequence-sweep-amplitude', '8', 'input');
@@ -1119,7 +1193,7 @@ test('sweep dialog previews custom linear/log/hold inputs and inserts at the cho
     setInput(h, 'sequence-sweep-position', '1');
 
     const preview = h.editor.getSweepPreview();
-    assert.deepEqual(preview.frequencies, [100, 150, 224, 334, 500]);
+    assert.deepEqual(preview.frequencies, [100, 119, 141, 168, 200]);
     assert.equal(preview.holdStepCount, 1);
     assert.equal(preview.totalDurationMs, 3000);
     assert.match(h.elements.get('sequence-sweep-summary').textContent, /5 sweep step\(s\) \+ 1 hold/);
@@ -1127,8 +1201,8 @@ test('sweep dialog previews custom linear/log/hold inputs and inserts at the cho
     const list = h.elements.get('sequence-sweep-preview-list');
     assert.equal(list.children.length, 6);
     assert.equal(list.children[0].textContent, 'Step 1 — 100 Hz — 500 ms');
-    assert.equal(list.children[4].textContent, 'Step 5 — 500 Hz — 500 ms');
-    assert.equal(list.children[5].textContent, 'Step 6 (hold) — 500 Hz — 500 ms');
+    assert.equal(list.children[4].textContent, 'Step 5 — 200 Hz — 500 ms');
+    assert.equal(list.children[5].textContent, 'Step 6 (hold) — 200 Hz — 500 ms');
     assert.equal(h.elements.get('sequence-sweep-message').textContent, '');
     assert.equal(h.elements.get('sequence-sweep-insert-button').disabled, false);
 
@@ -1141,7 +1215,7 @@ test('sweep dialog previews custom linear/log/hold inputs and inserts at the cho
     const generated = afterInsert.steps.slice(1, 7);
     assert.deepEqual(
       generated.map((step) => step.motors[0].frequency_hz),
-      [100, 150, 224, 334, 500, 500],
+      [100, 119, 141, 168, 200, 200],
     );
     assert.deepEqual(
       generated.map((step) => step.duration_ms),
@@ -1173,6 +1247,35 @@ test('sweep dialog previews custom linear/log/hold inputs and inserts at the cho
     assert.equal(h.elements.get('sequence-sweep-remove-button').hidden, false);
     assert.equal(h.elements.get('sequence-sweep-undo-button').hidden, false);
     assert.equal(h.elements.get('sequence-sweep-result-actions').hidden, false);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
+test('sweep dialog visibly clamps >250 Hz inputs to the 250 Hz UI ceiling', () => {
+  const h = makeSweepEditorHarness();
+  try {
+    h.elements.get('sequence-generate-sweep-button').dispatch('click');
+    setInput(h, 'sequence-sweep-start-hz', '100', 'input');
+    setInput(h, 'sequence-sweep-end-hz', '1000', 'input');
+    setInput(h, 'sequence-sweep-step-count', '2', 'input');
+    setInput(h, 'sequence-sweep-total-duration', '200', 'input');
+    const preview = h.editor.getSweepPreview();
+    assert.deepEqual(preview.frequencies, [100, 250]);
+    assert.equal(preview.config.end_hz, 250);
+    assert.ok(
+      h.elements.get('sequence-sweep-warnings').textContent.includes(
+        'End frequency clamped from 1000 Hz to 250 Hz (allowed 20–250 Hz).',
+      ),
+    );
+    assert.match(h.elements.get('sequence-sweep-summary').textContent, /100→250 Hz/);
+    h.elements.get('sequence-sweep-insert-button').dispatch('click');
+    const inserted = h.store.getState().sequence;
+    assert.deepEqual(
+      inserted.steps.map((step) => step.motors[0].frequency_hz),
+      [100, 250],
+    );
+    assert.equal(validateSequence(inserted, LIMITS).valid, true);
   } finally {
     h.unsubscribe();
   }
