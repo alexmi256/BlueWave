@@ -29,6 +29,7 @@ The plan lives in `docs/`; the build sequence lives in the GitHub issue graph, g
 | `web/` | **to be created by issue W2** — static HTML/CSS/ES modules, no build step |
 | `tests/web/` | **to be created by issue W3** — Node built-in test runner tests for the codec |
 | `tools/plan.py`, `tools/seed_issues.py`, `tools/seed_dependencies.py` | issue-graph source of truth and seeders |
+| `.github/workflows/ci.yml` | CI checks: `firmware-build`, `firmware-host-tests`, `web-tests` |
 | `docs/media/<issue-id>/` | photos, scope captures, videos referenced by issues |
 
 ## Ground rules
@@ -118,8 +119,10 @@ The plan lives in `docs/`; the build sequence lives in the GitHub issue graph, g
 ## Testing & evidence
 
 - Host tests: `ctest` under `firmware/` for pure modules; `node --test tests/web/` for the codec and
-  generators; CI builds firmware in the pinned IDF container. CI is defined as code in
-  `.github/workflows/` once issues D1/D2 land.
+  generators; CI builds firmware in the pinned IDF container. CI is defined in
+  `.github/workflows/ci.yml` with three checks — `firmware-build`, `firmware-host-tests` and
+  `web-tests` — and `bash tools/check.sh` runs all three locally after exporting ESP-IDF v6.1.1
+  (individual commands are in `README.md`).
 - Hardware verification: every issue whose acceptance says "verified on hardware" records the build
   commit, wiring used, instrument (logic analyzer / meter / camera), raw observation and date in the
   issue comment and `docs/media/<id>/`. A green build is not a hardware result.

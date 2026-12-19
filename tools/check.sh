@@ -19,3 +19,6 @@ echo "==> Firmware build (esp32s3)"
     idf.py set-target esp32s3
     idf.py build
 )
+
+echo "==> Web tests (Node)"
+node --test "$ROOT/tests/web/"

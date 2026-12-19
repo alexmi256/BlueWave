@@ -26,8 +26,8 @@ A local ESP-IDF v6.1.1 checkout can be activated with:
 or use the container:
 
 ```sh
-docker run --rm -it -v "$PWD":/project -w /project/firmware \
-  espressif/idf:v6.1.1 idf.py set-target esp32s3
+docker run --rm -v "$PWD":/project -w /project/firmware \
+  espressif/idf:v6.1.1 bash -c 'idf.py set-target esp32s3 && idf.py build'
 ```
 
 ## Build
@@ -83,9 +83,10 @@ From the repository root, with the ESP-IDF v6.1.1 environment sourced so `idf.py
 bash tools/check.sh
 ```
 
-The script configures and runs the host CTest suite, then runs
-`idf.py set-target esp32s3 && idf.py build` in `firmware/`, exiting non-zero on any
-failure. It is the local check command CI reuses.
+The script configures and runs the host CTest suite, runs
+`idf.py set-target esp32s3 && idf.py build` in `firmware/`, and runs `node --test tests/web/`,
+exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-tests`,
+`firmware-build` and `web-tests`) defined in `.github/workflows/ci.yml`.
 
 ## Layout
 
