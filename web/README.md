@@ -8,13 +8,15 @@ as committed.
 
 | Path | Purpose |
 |---|---|
-| `index.html` | Semantic page scaffold: connection card, device info, device state and safety notes. |
-| `css/style.css` | Plain CSS (light/dark scheme, responsive cards, visible focus styles). |
+| `index.html` | Semantic page: connection/status header, device info and state, reusable motor panel template, sequence placeholder and notes. |
+| `css/style.css` | Plain CSS (light/dark scheme, responsive cards, motor controls, visible focus styles). |
 | `js/protocol.js` | Protocol v1 codec (frames, chunks, CRC-16, commands, responses, notifications, limits). Zero-dependency ES module shared with Node tests. |
 | `js/ble.js` | Web Bluetooth connect flow and chunked GATT transport: service-UUID filter, GATT discovery, Status TX notifications, ≤20-byte chunked writes with Write With Response, bounded retries/timeouts, heartbeat/lease cadence, typed errors. |
 | `js/errors.js` | Human-readable explanations for every protocol error code and transport failure kind. |
-| `js/store.js` | Tiny synchronous page-state store with subscribers. |
-| `js/app.js` | Minimal bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS`, shows notifications and errors. Control panels arrive in later issues. |
+| `js/store.js` | Tiny synchronous page-state store with subscribers (3-motor state shape). |
+| `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
+| `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts panel 0 (motor 1) only; later issues reuse the same component for indices 1 and 2. |
+| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS` into the 3-motor store, mounts the motor panel, sends coalesced live updates and shows mapped device errors. |
 
 ## Run locally
 
@@ -39,6 +41,31 @@ disabled and throw no uncaught errors. No pairing, bonding or encryption is requ
 v1. The connect handler calls `navigator.bluetooth.requestDevice` synchronously from the click
 gesture with `filters: [{ services: [SERVICE_UUID] }]`, discovers Command RX and Status TX, enables
 Status TX notifications before commands, and handles `gattserverdisconnected`.
+
+## Motor panel
+
+One reusable panel is rendered for motor 1 (state index 0, TDM slot 0). The store always carries
+all three motors; the same component accepts any index for the later 3-motor layout.
+
+- Controls: Enable / run, waveform select (Off, Sine, Triangle, Pulse 50 % square), frequency
+  slider + number (Hz), amplitude slider + number (%), phase slider + number (°), and ramp/glide
+  slider + number (ms). Units and clamped ranges come from `INFO` when connected (frequency,
+  ramp and amplitude ceiling) and protocol defaults before `INFO` is read. Requested amplitude
+  stays in the protocol's 0–100 % range; the page shows the firmware's reported
+  `max_amplitude_pct` ceiling and lets the device apply it.
+- Enable / run maps to the protocol without extra wire state: enabling uses the chosen non-off
+  waveform, asks for `SET_RUN(1, ramp_ms)` when needed, and sends `SET_MOTOR`; disabling sends
+  `SET_MOTOR` with `waveform=Off` while retaining the stored frequency/amplitude/phase/ramp.
+- Input edits are clamped before sending (out-of-range number entries clamp on change/Enter) and
+  coalesced per motor: latest-wins, at most one update in flight and one pending latest value,
+  spaced by at least 50 ms (≤20 updates/s). No queue grows with input events.
+- On connect the page reads `INFO` and `GET_STATUS` and renders the device-reported motor values
+  and limits. On disconnect controls lock, device info/status clear, and the last panel values
+  stay visible. Device error codes are shown with the protocol name, hex code and plain-language
+  meaning; notifications and command failures surface in the header alert.
+- The sequence/playback card is an explicit placeholder: this page does not start or claim a
+  playing sequence, and says that a sequence started elsewhere keeps playing if the page
+  disconnects.
 
 ## Deploy to GitHub Pages
 
@@ -107,5 +134,9 @@ covers the pure transport boundary with a mock characteristic and manual timers:
 ordering/retries, write and response timeouts, frame retries, `SEQ_APPEND` non-retry, notification
 reassembly, bounded queue, heartbeat cadence/skip/stop, disconnect, environment gating, the connect
 flow with a fake navigator, the page-state store and the `initApp` bootstrap path (click gating,
-`INFO`/`GET_STATUS`, notifications, error rendering and heartbeat when `INFO` fails).
-`tests/web/index.js` is the directory entry point Node resolves for the test command.
+`INFO`/`GET_STATUS`, notifications, error rendering, motor-state preservation and heartbeat when
+`INFO` fails). `tests/web/motor-panel.test.mjs` covers panel limits/clamping, `SET_MOTOR`/`SET_RUN`
+mapping, 3-motor index binding, view-model disabled/preserved states, plain-language error
+mapping, per-motor coalescing (latest-wins, ≤20 Hz, single in-flight, independent slots, cancel)
+and encoded live update frames. `tests/web/index.js` is the directory entry point Node resolves
+for the test command.

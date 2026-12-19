@@ -1181,6 +1181,13 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
   assert.equal(state.connection, 'connected');
   assert.deepEqual(state.deviceInfo, INFO_FIXTURE);
   assert.deepEqual(state.status, STATUS_AFTER_F4);
+  // The store keeps the 3-motor model and renders defaults from GET_STATUS.
+  assert.equal(state.motors.length, 3);
+  assert.equal(state.motors[0].waveform, WAVEFORM.SINE);
+  assert.equal(state.motors[0].frequency_hz, 200);
+  assert.equal(state.motors[0].amplitude_pct, 20);
+  assert.equal(state.motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(state.motors[2].waveform, WAVEFORM.OFF);
   assert.equal(elements.get('device-name').textContent, 'BlueWave');
   assert.equal(elements.get('firmware-version').textContent, '0.1.0');
   assert.equal(elements.get('device-mode').textContent, 'Live');
@@ -1210,6 +1217,12 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
   await flush();
   assert.equal(fake.calls.gattDisconnect, 1);
   assert.equal(app.store.getState().connection, 'disconnected');
+  // Disconnect clears device/status but preserves the last motor values.
+  assert.equal(app.store.getState().deviceInfo, null);
+  assert.equal(app.store.getState().status, null);
+  assert.equal(app.store.getState().motors.length, 3);
+  assert.equal(app.store.getState().motors[0].waveform, WAVEFORM.SINE);
+  assert.equal(app.store.getState().motors[0].frequency_hz, 200);
   assert.equal(elements.get('connection-status').textContent, 'Disconnected');
   assert.equal(elements.get('connection-notice').textContent, DISCONNECT_NOTE);
   assert.equal(elements.get('device-name').textContent, 'Not connected');
