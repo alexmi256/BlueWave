@@ -42,7 +42,7 @@ static void log_bringup_config(void)
              BW_BRINGUP_PROFILE_NAME, BW_BRINGUP_I2S_PORT_NUM,
              BW_BRINGUP_GPIO_BCLK, BW_BRINGUP_GPIO_WS, BW_BRINGUP_GPIO_DOUT,
              BW_BRINGUP_SAMPLE_RATE_HZ, BW_BRINGUP_BIT_WIDTH,
-             (unsigned)BW_BRINGUP_START_FREQ_HZ,
+             (unsigned)sweep_hz[0],
              (unsigned)BW_BRINGUP_AMPLITUDE_PCT,
              (unsigned)BW_BRINGUP_RAMP_MS,
              (unsigned)BW_BRINGUP_SWEEP_DWELL_MS,

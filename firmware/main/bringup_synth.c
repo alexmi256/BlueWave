@@ -14,6 +14,8 @@ _Static_assert(BW_BRINGUP_AMPLITUDE_PCT > 0 &&
                "bring-up amplitude must be conservative (<= 10 % FS)");
 _Static_assert(BW_BRINGUP_RAMP_MS >= 100,
                "fade/glide ramp must be >= 100 ms");
+_Static_assert(BW_BRINGUP_SWEEP_DWELL_MS > 0,
+               "sweep dwell must be > 0 ms");
 
 /* 256-entry full-scale sine table, indexed by the top 8 bits of phase. */
 static const int16_t k_sine_table[256] = {
@@ -68,6 +70,12 @@ enum {
 
 static int64_t freq_to_phase_inc_q16(uint32_t freq_hz)
 {
+    /* Enforce the 20-1000 Hz drive range for every sweep/start entry. */
+    if (freq_hz < 20u) {
+        freq_hz = 20u;
+    } else if (freq_hz > 1000u) {
+        freq_hz = 1000u;
+    }
     return (int64_t)((((uint64_t)freq_hz) << 48) /
                      (uint64_t)BW_BRINGUP_SAMPLE_RATE_HZ);
 }
@@ -163,8 +171,12 @@ void bw_bringup_synth_render(bw_bringup_synth_t *s, int16_t *out,
             s->env_q31 -= s->env_step_q31;
             if (--s->state_samples_remaining == 0u) {
                 s->env_q31 = 0;
-                s->state = BW_STATE_GAP;
-                s->state_samples_remaining = s->gap_samples;
+                if (s->gap_samples == 0u) {
+                    start_fade_in(s);
+                } else {
+                    s->state = BW_STATE_GAP;
+                    s->state_samples_remaining = s->gap_samples;
+                }
             }
             break;
 

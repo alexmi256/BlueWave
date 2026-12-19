@@ -43,10 +43,12 @@
 #define BW_BRINGUP_RAMP_MS          250
 
 /*
- * Sweep list in Hz (slow sweep through a short list, all within 20-1000 Hz).
- * #10 and the #28 spike can change this list, the dwell, or the gap here.
+ * Sweep list in Hz (slow sweep through a short list, all within 20-1000 Hz);
+ * the first entry is the start frequency (BW_BRINGUP_START_FREQ_HZ). #10 and
+ * the #28 spike can change this list, the dwell, or the gap here. A gap of 0
+ * gives a continuous sweep.
  */
-#define BW_BRINGUP_SWEEP_FREQS_HZ   { 65, 100, 150, 250, 400, 650 }
+#define BW_BRINGUP_SWEEP_FREQS_HZ   { BW_BRINGUP_START_FREQ_HZ, 100, 150, 250, 400, 650 }
 #define BW_BRINGUP_SWEEP_DWELL_MS   1500
 #define BW_BRINGUP_SWEEP_GAP_MS     1000
 
