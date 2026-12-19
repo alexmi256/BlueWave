@@ -675,7 +675,7 @@ export function generateSwellPattern(rawConfig = {}, limits) {
   if (lim.max_steps < 2) {
     stepsUp = 1;
     stepsDown = 0;
-    if (requestedUp !== 1 || requestedDown !== 1) {
+    if (requestedUp !== stepsUp || requestedDown !== stepsDown) {
       warnings.push(
         `Step counts clamped to fit the ${lim.max_steps}-step limit (1 up step, no down steps).`,
       );

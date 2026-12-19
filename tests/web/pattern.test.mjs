@@ -556,6 +556,20 @@ test('swell pattern clamps amplitudes, steps, timings and rejects malformed conf
   assert.equal(oneSlot.totalDurationMs, 800);
   assert.ok(oneSlot.warnings.some((w) => /clamped to fit the 1-step limit/.test(w)));
 
+  // Explicitly requesting one up + one down still warns when the down step is dropped.
+  const explicitOneUpOneDown = generateSwellPattern(
+    { steps_up: 1, steps_down: 1 },
+    { ...LIMITS, max_steps: 1 },
+  );
+  assert.equal(explicitOneUpOneDown.stepCount, 1);
+  assert.equal(explicitOneUpOneDown.upSteps, 1);
+  assert.equal(explicitOneUpOneDown.downSteps, 0);
+  assert.ok(
+    explicitOneUpOneDown.warnings.some((w) =>
+      /clamped to fit the 1-step limit \(1 up step, no down steps\)/.test(w),
+    ),
+  );
+
   // Frequency alias supports fixed frequency.
   const fixed = generateSwellPattern({ frequency_hz: 110 }, LIMITS);
   assert.equal(fixed.frequencyLowHz, 110);
