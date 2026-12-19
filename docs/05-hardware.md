@@ -58,8 +58,9 @@ Every board is wired the same way except for the `GAIN` pin:
   `GAIN_SLOT` together (datasheet Table 7, AN6643 Table 2). With SD_MODE high (= VDD), GAIN to
   GND/VDD/float selects channels 0/1/2. If SD ends up pulled up through a resistor (e.g. a module's
   on-board pull-up) the voltage can fall into the `RLARGE` band, where the same GAIN states select
-  channels 5/6/7 instead. Wiring the `SD` pin straight to `VIN` is assumed to bypass any on-board
-  pull-up on generic modules; no physical board check is a gate.
+  channels 5–7 instead (Table 7: GAIN GND → 5, float → 6, VDD → 7). Wiring the `SD` pin straight
+  to `VIN` is assumed to bypass any on-board pull-up on generic modules; no physical board check
+  is a gate.
 - **Assume, do not measure (H2 closed):** the generic breakouts are assumed to have standard
   MAX98357A pinouts, work with `SD` tied directly to `VIN`, and have differential BTL `+`/`−`
   speaker terminals. No trace cutting, resistor removal or board inspection is required before the
@@ -69,10 +70,13 @@ Every board is wired the same way except for the `GAIN` pin:
   1. Verify the wiring and `SD_MODE`/`GAIN_SLOT` combination against MAX98357A datasheet Table 7 /
      AN6643 Table 2 (`SD` tied directly to `VIN`; `GAIN` GND / `VIN` / float for channels 0 / 1 / 2),
      plus BCLK/LRCLK/frame-sync timing and 3.3 V logic levels.
-  2. Try the alternate SD pull-up band: if the module's on-board network places `SD_MODE` in the
-     `RLARGE` band, the same `GAIN` choices select channels 5 / 6 / 7 (Table 7). Use that band as an
-     empirical workaround only if it restores correct independent channels, and record the strap
-     wiring used.
+  2. Try the alternate SD pull-up band only as a firmware-assisted workaround: if the module's
+     on-board network places `SD_MODE` in the `RLARGE` band, Table 7 maps GAIN GND → channel 5,
+     float → 6, VDD → 7. The current A1/A2/A3 GAIN wiring (GND / VIN / float) therefore selects
+     channels 5 / 7 / 6, not 0 / 1 / 2. Using those channels requires changing `tdm8_16`'s slot
+     mask from slots 0–2 to slots 5–7 and updating the motor-to-slot mapping in firmware (or
+     re-strapping GAIN to match the desired order), and recording both the strap wiring and
+     profile change. If that change is not practical, continue to step 3.
   3. If TDM still does not decode or isolate correctly, stop, record the failing evidence, and fall
      back to ADR 0001's two-bus standard-I2S plan (I2S0 stereo L/R for motors 1–2 and I2S1 left for
      motor 3) rather than hacking around it.

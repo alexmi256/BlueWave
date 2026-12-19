@@ -401,8 +401,10 @@ channel-isolation test.
 - {{F4}} runs the three-motor TDM channel-isolation test (enable one slot at a time; record the
   3x3 slot-vs-board table and logic-analyzer captures in `docs/media/F4/`).
 - If a board selects the wrong channel, follow docs/05-hardware.md section 3: re-check the
-  Table 7 straps, try the alternate SD pull-up band (`RLARGE` -> channels 5/6/7), or fall back to
-  ADR 0001's two-bus standard-I2S plan rather than hacking around it.
+  Table 7 straps, or—only with the corresponding firmware change—try the alternate SD pull-up
+  band (`RLARGE`: GAIN GND → 5, float → 6, VDD → 7; current GND/VIN/float wiring yields 5/7/6, so
+  `tdm8_16`'s slot mask and motor-to-slot mapping must change from slots 0–2 to 5–7), or fall back
+  to ADR 0001's two-bus standard-I2S plan rather than hacking around it.
 """,
     },
     {
@@ -721,7 +723,7 @@ modules decode PCM-short TDM reliably.
 - [ ] Logic-analyzer evidence shows 16 kHz LRCLK, 128 BCLK per frame, 1-BCLK frame-sync pulse, non-zero data only in slots 0-2; captures in `docs/media/F4/` with build/wiring/date.
 - [ ] Isolation 3x3 table: enabling motor N drives only board N/motor N; the other two are silent below the documented threshold; no pop/click when switching the active voice.
 - [ ] Host test asserts frame constants (8 x 16 bits = 128 BCLK, 2.048 MHz at 16 kHz); `tdm8_16` and `std_bringup` share the synth seam; active mask reported correctly for both profiles.
-- [ ] If a board selects the wrong channel, check MAX98357A Table 7 straps per docs/05 section 3 and try the alternate SD pull-up band (RLARGE -> channels 5/6/7). If MAX98357A still fails to detect/decode TDM after verifying pulse width, frame length, LRCLK and strap levels: stop, record the failing evidence, reopen ADR 0001 and switch to the two-bus standard-I2S fallback rather than hacking around it.
+- [ ] If a board selects the wrong channel, check MAX98357A Table 7 straps per docs/05 section 3 and try the alternate SD pull-up band only with the matching firmware change (`RLARGE`: GAIN GND → 5, float → 6, VDD → 7; current GND/VIN/float wiring yields 5/7/6, so change `tdm8_16` slot mask and motor mapping from slots 0–2 to 5–7). If MAX98357A still fails to detect/decode TDM after verifying pulse width, frame length, LRCLK and strap levels: stop, record the failing evidence, reopen ADR 0001 and switch to the two-bus standard-I2S fallback rather than hacking around it.
 - [ ] docs/05 TDM section updated with verified status (or fallback documented).
 """,
     },
