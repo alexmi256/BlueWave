@@ -645,7 +645,8 @@ test('customize prefill round-trips each quick preset through the pure pattern g
     if (info.id === QUICK_PATTERN_IDS.SWELL) {
       assert.equal(prefill.config.amp_min_pct, 5);
       assert.equal(prefill.config.amp_max_pct, 50);
-    } else if (!info.oneShot) {
+    }
+    if (!info.oneShot) {
       assert.equal(prefill.config.amplitude_pct, 50, info.id);
     }
   }
@@ -1474,6 +1475,21 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     );
     assert.equal(h.requests.length, 0, 'Customize is local and does not upload/start');
 
+    // Editing the prefilled amplitude above 50 % remains allowed; the device applies limits.
+    h.store.setState({ sequence: createInitialSequence() });
+    h.editor.quickCustomizeButtons
+      .get(QUICK_PATTERN_IDS.TWO_TONE_BEAT)
+      .dispatch('click');
+    setInput(h, 'sequence-pattern-amplitude', 75);
+    preview = h.editor.getPatternPreview();
+    assert.equal(preview.steps[0].motors[0].amplitude_pct, 75);
+    h.elements.get('sequence-pattern-insert-button').dispatch('click');
+    const customAmplitudes = h.store
+      .getState()
+      .sequence.steps.map((step) => step.motors[0].amplitude_pct);
+    assert.equal(customAmplitudes.length, 16);
+    assert.ok(customAmplitudes.every((amp) => amp === 75));
+
     // Heartbeat prefill shows the heartbeat template with exact double-tap fields.
     h.store.setState({ sequence: createInitialSequence() });
     h.editor.quickCustomizeButtons
@@ -1507,6 +1523,7 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.SWELL);
     assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '5');
     assert.equal(h.elements.get('sequence-pattern-swell-amp-max').value, '50');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '50');
     assert.equal(h.elements.get('sequence-pattern-swell-up-ms').value, '416');
     assert.equal(h.elements.get('sequence-pattern-swell-down-ms').value, '417');
     preview = h.editor.getPatternPreview();
