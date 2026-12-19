@@ -389,11 +389,14 @@ First power and low-amplitude run:
     let the bulk capacitor discharge before moving a wire or motor. Re-run the visual checks if
     wiring changes.
 12. **Record the result.** For the first single-motor bring-up (F1, #12), record the build commit,
-    wiring used (USB single-motor path or optional bench supply), instrument/supply, observations,
-    temperature checks, abort/fix notes and date in the issue comment, and commit any scope
-    captures/photos under `docs/media/F1/` (redact identifying details). H5 temperature runs are
-    recorded in `docs/05-hardware.md` and `docs/media/H5/` with the same fields. Record any
-    breakout-board difference noticed during assembly in the issue comment and section 3.
+    wiring used (USB single-motor path or optional bench supply), instrument/supply, observations
+    (motor response at two distinct frequencies, faded start/stop, <= 10 % amplitude), the captured
+    serial boot log, temperature checks, abort/fix notes and date in the issue comment, and attach
+    any useful photos under `docs/media/F1/` (redact identifying details). No logic-analyzer or
+    oscilloscope is available; scope captures are not required for F1 and must not be fabricated.
+    H5 temperature runs are recorded in `docs/05-hardware.md` and `docs/media/H5/` with the same
+    fields. Record any breakout-board difference noticed during assembly in the issue comment and
+    section 3.
 
 ## 5. Mechanical interface (planned; ME1/ME2)
 

@@ -598,16 +598,29 @@ same board wiring as the final TDM build (docs/05-hardware.md section 3.2). The 
   fade-in/out (ramp >= 100 ms) on start/stop; a configurable slow sweep through a short frequency
   list so {{H5}} and the sand spike can run without code edits beyond constants (documented in a
   comment).
-- Capture proof for the record: logic-analyzer/scope screenshot(s) of BCLK/LRC/DIN showing 16 kHz
-  LRCLK and 16-bit left-slot data, no MCLK; note build commit, wiring and date; media under
-  `docs/media/F1/`.
+- Capture proof for the record without a logic analyzer: no logic-analyzer/oscilloscope hardware is
+  available on the bring-up host, so scope captures are not required and must not be fabricated.
+  Instead (a) emit a boot-time serial log on the USB serial port (115200 baud) reporting the compiled
+  `std_bringup` config — profile name, GPIO pins 4/5/6, sample rate 16 kHz, 16-bit left-slot layout,
+  start frequency/amplitude, sweep list and firmware version — and (b) record the bench observation
+  in the F1 issue comment: owner-confirmed motor vibration at two distinct frequency settings, faded
+  start/stop, conservative <= 10 % amplitude, wiring/power path used, build commit and date (photos
+  under `docs/media/F1/` optional).
 
 ## Acceptance criteria
 
-- [ ] Builds from a clean checkout with the {{F0}} commands and flashes to the WeAct board; no warnings under `-Werror`.
-- [ ] Motor visibly/audibly vibrates at the configured frequency; changing to at least 2 distinct frequency constants changes the felt/vibrating pitch as expected and is recorded in the issue comment.
-- [ ] Start/stop is faded with no sharp click (observed/recorded); default amplitude is conservative (<= 10 %) and documented.
-- [ ] Logic-analyzer/scope evidence shows 16 kHz LRCLK and 16-bit data in the left slot; captures committed under `docs/media/F1/` with build commit, wiring, date.
+- [ ] Builds from a clean checkout with the {{F0}} commands and flashes to the WeAct board over the
+  host USB serial port with the host ESP-IDF esptool; no warnings under `-Werror`.
+- [ ] Serial boot log captured from the device at 115200 baud reports the compiled `std_bringup`
+  config: profile, GPIO4/5/6 pins, 16 kHz sample rate, 16-bit left-slot layout, start
+  frequency/amplitude, sweep list and version.
+- [ ] Owner-observed bench record in the issue comment: motor vibrates at the configured frequency;
+  changing to at least 2 distinct frequency constants changes the felt/vibrating pitch as expected;
+  start/stop is faded with no sharp click; default amplitude is conservative (<= 10 %) and
+  documented; wiring/power path, build commit and date recorded.
+- [ ] No logic-analyzer/oscilloscope hardware is available: scope captures are not required for F1
+  and must not be fabricated; the serial boot log plus the recorded bench observation are the
+  evidence.
 - [ ] Sweep list/method supports {{H5}} and the {{ME1}} spike without structural code changes; wiring matches docs/05 section 3 (SD to VIN, A1 GAIN to GND; assumed generic-module straps, verified empirically in F4); no H1/H2 measurement gate.
 """,
     },
