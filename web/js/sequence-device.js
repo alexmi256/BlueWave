@@ -462,16 +462,23 @@ export function buildSequenceViewModel(state) {
   } else if (!randomPatternSupported) {
     randomSequenceDisabledReason = RANDOM_SEQUENCE_UNSUPPORTED_NOTE;
     randomSequenceDisabledCode = 'random-unsupported';
+  } else if (patternProbePending) {
+    randomSequenceDisabledReason = 'Checking firmware pattern support…';
+    randomSequenceDisabledCode = 'probe-pending';
+  } else if (patternSupport === 'error') {
+    randomSequenceDisabledReason = `${FIRMWARE_PATTERN_PROBE_FAILED_NOTE}${
+      patternProbeError && patternProbeError.message
+        ? ` ${patternProbeError.message}`
+        : ''
+    }`;
+    randomSequenceDisabledCode = 'pattern-probe-failed';
+  } else if (patternSupport !== 'supported') {
+    randomSequenceDisabledReason = FIRMWARE_PATTERN_UNSUPPORTED_NOTE;
+    randomSequenceDisabledCode = 'unsupported';
   }
   const canRunRandomSequence = randomSequenceDisabledReason === '';
   const randomPatternNoteText =
-    connected && info && status
-      ? randomPatternProbePending
-        ? RANDOM_SEQUENCE_PROBE_PENDING_NOTE
-        : !randomPatternSupported
-          ? RANDOM_SEQUENCE_UNSUPPORTED_NOTE
-          : ''
-      : '';
+    connected && info && status ? randomSequenceDisabledReason : '';
   const patternProbeFailureReason =
     patternSupport === 'error'
       ? `${FIRMWARE_PATTERN_PROBE_FAILED_NOTE}${

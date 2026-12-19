@@ -883,7 +883,11 @@ export function initApp(doc = document) {
       if (!state.randomPatternSupported) {
         return { ok: false, reason: 'random-unsupported' };
       }
-    } else if (state.patternSupport !== 'supported') {
+    }
+    if (state.patternSupport !== 'supported') {
+      if (state.patternSupport === 'unknown') {
+        return { ok: false, reason: 'pattern-probe-pending' };
+      }
       if (state.patternSupport === 'error') {
         return { ok: false, reason: 'pattern-probe-failed' };
       }

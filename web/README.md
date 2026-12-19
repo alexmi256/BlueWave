@@ -373,7 +373,9 @@ columns on medium widths and a single stacked column on mobile.
   alongside the nine looping presets (Max amplitude test stays a separate one-shot). On connect
   the app sends stateless `GET_FEATURES` (`0x17`) alongside `GET_PATTERN` and caches whether bit 0
   (`RANDOM_PATTERN`) is set per session; `ERR_UNKNOWN_OPCODE`, bit clear, timeout or any probe
-  error means unsupported, never changes output/state and never raises a global error. Older
+  error means unsupported, never changes output/state and never raises a global error. Random
+  Sequence also requires the shared `GET_PATTERN` support probe to have completed successfully
+  (so active banner/Stop state can never be gated off while kind 5 is running). Older
   firmware keeps the card visible with **Try loop** disabled and the note “Random Sequence requires
   updated firmware”; there is no sequence-upload fallback for this card and the other nine quick
   patterns are untouched. Defaults are `kind=5`, fitted nonzero `motor_mask` from `active_mask`,
@@ -621,5 +623,7 @@ Try loop using saved bounds, Cancel/Escape discard, Apply & run rejection stayin
 disabled disconnected/unsupported/pending/busy states, `index.html` min/max/step attributes, and
 `initApp` end-to-end over a fake GATT responder for `GET_FEATURES` + `GET_PATTERN` probing, one
 `SET_PATTERN` kind 5 with no sequence commands, `PATTERN_OFF` Stop, Customize Apply & run,
-preemption, STATUS notification sync and reconnect clear/re-probe; the existing nine quick
+preemption, STATUS notification sync, reconnect clear/re-probe, `GET_PATTERN` failure/pending
+blocking Random Sequence even when `GET_FEATURES` reports supported, and another Quick pattern
+preempting an active kind 5 pattern and replacing its banner; the existing nine quick
 patterns and Max amplitude one-shot remain unchanged.

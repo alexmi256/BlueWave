@@ -1132,6 +1132,10 @@ function makeFakeGatt({
             sendResponse(p.ERR_UNKNOWN_OPCODE);
             return;
           }
+          if (state.patternMode === 'error') {
+            sendResponse(p.ERR_OUT_OF_RANGE);
+            return;
+          }
           sendResponse(p.ERR_OK, state.patternStatus);
           return;
         case OPCODE.SET_PATTERN: {
@@ -1629,6 +1633,111 @@ test('initApp Random Sequence preemption confirm, Customize Apply & run, reconne
     assert.equal(reconnectIssued.includes(OPCODE.SET_PATTERN), false);
     assert.equal(app.store.getState().patternStatus.active, 0);
     assert.equal(elements.get('sequence-playing-banner').hidden, true);
+  } finally {
+    await cleanupApp(app);
+  }
+});
+
+test('GET_PATTERN probe failure/pending blocks Random Sequence start even when GET_FEATURES reports supported', async () => {
+  const fake = makeFakeGatt({
+    featureMode: 'supported',
+    patternMode: 'error',
+  });
+  const { app, elements } = await connectApp(fake);
+  try {
+    assert.equal(app.store.getState().patternSupport, 'error');
+    assert.equal(app.store.getState().randomPatternSupported, true);
+    assert.equal(app.store.getState().randomPatternProbePending, false);
+    const randomButton = elements.get(quickPatternButtonId(RANDOM_SEQUENCE_ID));
+    assert.equal(randomButton.disabled, true);
+    assert.match(randomButton.title, /probe failed|pattern support/i);
+    const start = fake.commands.length;
+    randomButton.dispatch('click');
+    assert.equal(opcodesSince(fake, start).length, 0);
+    assert.equal(app.store.getState().patternStatus.active, 0);
+    assert.equal(app.store.getState().status.mode, MODE.IDLE);
+    assert.equal(elements.get('sequence-playing-banner').hidden, true);
+  } finally {
+    await cleanupApp(app);
+  }
+
+  const pendingView = buildSequenceViewModel({
+    connection: 'connected',
+    deviceInfo: INFO,
+    status: status(),
+    sequence: createInitialSequence(),
+    sequenceUpload: createIdleUploadState(),
+    patternSupport: 'unknown',
+    randomPatternSupported: true,
+    randomPatternProbePending: false,
+  });
+  assert.equal(pendingView.canRunRandomSequence, false);
+  assert.equal(pendingView.firmwarePatternSupported, false);
+});
+
+test('another Quick pattern preempts an active Random Sequence and replaces the kind-5 banner without sequence uploads', async () => {
+  const fake = makeFakeGatt({ featureMode: 'supported' });
+  const { app, elements } = await connectApp(fake);
+  try {
+    const randomButton = elements.get(quickPatternButtonId(RANDOM_SEQUENCE_ID));
+    const pulseButton = elements.get(quickPatternButtonId(QUICK_PATTERN_IDS.PULSE_BUZZ));
+    randomButton.dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().patternStatus.active === 1 &&
+        app.store.getState().patternStatus.params?.kind === PATTERN_KIND.RANDOM &&
+        app.store.getState().patternBusy === false,
+      'Random Sequence active before other quick pattern',
+    );
+    assert.match(
+      elements.get('sequence-playing-banner').textContent,
+      /Random Sequence/,
+    );
+
+    const start = fake.commands.length;
+    pulseButton.dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().patternStatus.active === 1 &&
+        app.store.getState().patternStatus.params?.kind === PATTERN_KIND.SWELL &&
+        app.store.getState().patternBusy === false,
+      'Pulse buzz preempts Random Sequence',
+    );
+    const issued = opcodesSince(fake, start);
+    assert.deepEqual(issued.slice(0, 3), [
+      OPCODE.SET_PATTERN,
+      OPCODE.GET_PATTERN,
+      OPCODE.GET_STATUS,
+    ]);
+    assert.equal(issued.includes(OPCODE.SEQ_CLEAR), false);
+    assert.equal(issued.includes(OPCODE.SEQ_APPEND), false);
+    assert.equal(issued.includes(OPCODE.SEQ_COMMIT), false);
+    assert.equal(issued.includes(OPCODE.SEQ_START), false);
+    assert.equal(app.store.getState().error, null);
+    const banner = elements.get('sequence-playing-banner').textContent;
+    assert.doesNotMatch(banner, /Random Sequence/);
+    assert.match(banner, /Firmware pattern active/);
+    assert.doesNotMatch(banner, /safe to close this page/);
+
+    // Switching back to Random Sequence replaces the other pattern's state.
+    const backStart = fake.commands.length;
+    randomButton.dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().patternStatus.active === 1 &&
+        app.store.getState().patternStatus.params?.kind === PATTERN_KIND.RANDOM &&
+        app.store.getState().patternBusy === false,
+      'Random Sequence preempts Pulse buzz',
+    );
+    assert.deepEqual(opcodesSince(fake, backStart).slice(0, 3), [
+      OPCODE.SET_PATTERN,
+      OPCODE.GET_PATTERN,
+      OPCODE.GET_STATUS,
+    ]);
+    assert.match(
+      elements.get('sequence-playing-banner').textContent,
+      /Random Sequence/,
+    );
   } finally {
     await cleanupApp(app);
   }

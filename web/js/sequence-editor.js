@@ -2636,6 +2636,8 @@ export function mountSequenceEditor({
         return `Firmware pattern “${name}” was not sent because this device firmware does not support pattern primitives.`;
       case 'pattern-probe-failed':
         return `Firmware pattern “${name}” was not sent because firmware pattern support could not be probed.`;
+      case 'pattern-probe-pending':
+        return `Firmware pattern “${name}” was not sent because firmware pattern support is still being checked.`;
       case 'random-unsupported':
         return `Random Sequence “${name}” was not sent because this device firmware does not support Random Sequence (requires updated firmware).`;
       case 'random-probe-pending':
