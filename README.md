@@ -17,7 +17,9 @@ sequence. No firmware or web code exists yet.
   MAX98357A does support 8-channel TDM (16-bit or 32-bit slots, 128 or 256 BCLK per frame, fixed
   12 dB gain) and selects its channel from the combination of `SD_MODE` and `GAIN_SLOT`. So the
   shared-bus idea holds, and the three boards' `GAIN` pins (GND / VDD / float) select TDM channels
-  0 / 1 / 2 — not 1 / 2 / 3 — provided `SD` is tied directly high. The details are in
+  0 / 1 / 2 — not 1 / 2 / 3 — provided `SD` is tied directly high. The breakouts are generic
+  AliExpress boards whose on-board resistors are unverified; the strap table is assumed and F4's
+  empirical channel-isolation test verifies it. The details are in
   [docs/01-research-findings.md](docs/01-research-findings.md).
 - **The ESP32-S3 pins the frame to 8 × 16 bits.** Its I2S peripheral supports at most 4 slots at
   32-bit width, 8 at 16-bit, 16 at 8-bit, so the MAX98357A TDM mode to use is the 16-bit one
@@ -27,7 +29,10 @@ sequence. No firmware or web code exists yet.
   firmware's I2S output backend.
 - **The motors are the least-documented part.** No public datasheet for FOSTER 643235 was found.
   The nearest published Foster actuator (ACOUSTICHAPTIC 639897, used by ADACHACY-hapStak) is
-  5.7 Ω, 1.0 Vrms, 65 Hz, 28 g. Bench measurement of the 643235 is issue M1 in the plan.
+  5.7 Ω, 1.0 Vrms, 65 Hz, 28 g. The owner decision (2026-12-18) is that the 643235 stays
+  unmeasured (no multimeter bench pass); the 639897 figure is the provisional drive reference,
+  initial digital amplitude is capped at ≤10 % full scale, and on-device temperature checks in H5
+  replace bench measurements.
 - **Whether these motors visibly pattern sand is an open risk.** It is de-risked by an early
   single-motor sand-on-plate spike (issue M1), not assumed.
 
@@ -35,8 +40,8 @@ sequence. No firmware or web code exists yet.
 
 | Qty | Part | Role |
 |---|---|---|
-| 4 | FOSTER 643235 (PS5 DualSense voice-coil motor) | actuators; 3 used, 1 spare |
-| 5 | MAX98357A I2S mono class-D amplifier breakout | one per motor; 2 spare |
+| 4 | FOSTER 643235 (PS5 DualSense voice-coil motor) | actuators; 3 used, 1 spare (unmeasured; provisional 639897 reference) |
+| 5 | MAX98357A I2S mono class-D amplifier breakout | generic AliExpress boards; one per motor, 2 spare (on-board straps unverified) |
 | 1 | WeAct Studio ESP32-S3 Core N16R8 (black PCB) | BLE + synthesis + I2S master |
 
 Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specified in
@@ -73,4 +78,7 @@ Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specifie
 - Issues and milestones: https://github.com/alexmi256/BlueWave/issues
 - Web app (GitHub Pages, enabled; goes live when the deploy issue lands):
   https://alexmi256.github.io/BlueWave/
-- No license has been chosen yet — see the open questions in the brief.
+
+## License
+
+MIT — Copyright (c) 2026 alexmi256. See [LICENSE](LICENSE).

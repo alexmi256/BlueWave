@@ -72,7 +72,9 @@ The plan lives in `docs/`; the build sequence lives in the GitHub issue graph, g
   only its own motor between `+` and `-`.
 - **TDM channel straps are per board:** with `SD` tied directly to the amp's `VDD` (VIN), `GAIN` to
   GND = channel 0 (motor 1), `GAIN` to VDD = channel 1 (motor 2), `GAIN` floating = channel 2
-  (motor 3). Verify any change against the datasheet table and issue H2.
+  (motor 3). The generic AliExpress breakouts' resistors are unverified (H2 is a closed decision
+  record); verify any change against the datasheet Table 7 and the empirical channel-isolation test
+  in F4.
 - **Do not rewire a powered circuit.** Power down, label, then change one thing and re-test.
 
 ## Firmware rules (ESP-IDF, C)
