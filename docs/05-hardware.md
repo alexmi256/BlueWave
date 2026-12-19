@@ -17,7 +17,7 @@ power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4).
 | U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
 | A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
 | M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found; unmeasured** (owner decision: no multimeter bench pass). Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g; initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
-| PS1 | External 5 V supply, ≥3 A (final three-motor rating from section 4.2; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
+| PS1 | External 5 V supply, ≥3 A (final three-motor rating from sections 4.2 and 4.10; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
 ## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
 
@@ -240,8 +240,8 @@ bench measurement is required or gated.
   344 mA BLE). 0.5 A at 5 V is a conservative planning allowance for radio + CPU + board LDO, not a
   measurement on our kit.
 - The **final three-motor PSU rating is 5 V ≥3 A** (15 W), barrel/screw-terminal or USB-C input, not
-  a laptop USB port (brief Q4). H4 confirms connector/fuse ratings for the final harness; this is a
-  planning calculation, not a bench result.
+  a laptop USB port (brief Q4). H4's final three-motor budget and the confirmed fuse/connector
+  ratings are in section 4.10; this is a planning calculation, not a bench result.
 - The amp's class-D switching can draw short transient current spikes above the average; the 470 µF
   bulk capacitor and local decoupling (section 4.4) supply those locally, and the 3 A rating leaves
   margin.
@@ -257,7 +257,7 @@ supply is optional if one becomes available, not required.
 |---|---|---|---|
 | **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `USB`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
 | Optional bench supply (if available) | Current-limited 5 V supply to U1 `5V` and A1 `VIN`, common GND | One A1 + one M1 for first bring-up | Set 5.0 V and a conservative current limit; use **one** 5 V source at a time (disconnect USB power/back-feed path); no bench measurement gate |
-| **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
+| **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness, sections 4.8–4.13) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
 
 USB power cautions and what **not** to do:
 
@@ -286,6 +286,9 @@ USB power cautions and what **not** to do:
 - Keep filterless class-D motor leads short and twisted, away from the I2S clock lines where
   practical. The voice-coil inductance and plate act as the load; no output LC filter is required
   by the datasheet.
+- For the three-motor harness, place the single 470 µF bulk capacitor at the 5 V distribution
+  point (star with PS1/U1/amp returns) and repeat the 10 µF + 0.1 µF local decoupling at each of
+  A1–A3, directly at each board's `VIN`/`GND` pins (sections 4.8–4.9).
 
 ### 4.5 Logic levels, BTL output rule and assumed straps
 
@@ -341,6 +344,10 @@ straps tied to A1 `VIN`/GND per datasheet Table 7 (not GPIO signals). No motor l
 the motor connects only between A1 `+` and `−`.
 
 ### 4.7 Power-on and single-motor bring-up checklist (H3)
+
+This checklist is for **single-motor F1/H5 bring-up only** (one A1 + one M1, USB or optional bench
+supply). For the three-motor bus used by F4/M3, use the bus pre-power inspection checklist in
+section 4.13 instead.
 
 Pre-power visual checks (no multimeter resistance measurements required):
 
