@@ -113,13 +113,12 @@ void bw_control_tick(bw_control_t *ctrl, uint32_t now_ms)
     if (ctrl == NULL || !ctrl->lease_active) {
         return;
     }
-    if ((int32_t)(now_ms - ctrl->lease_deadline_ms) < 0) {
-        return;
+    if ((int32_t)(now_ms - ctrl->lease_deadline_ms) >= 0) {
+        ctrl->lease_active = false;
+        ctrl->lease_deadline_ms = 0u;
+        (void)bw_exec_update_link(&ctrl->exec, true, false);
+        ctrl->status_dirty = true;
     }
-    ctrl->lease_active = false;
-    ctrl->lease_deadline_ms = 0u;
-    (void)bw_exec_update_link(&ctrl->exec, true, false);
-    ctrl->status_dirty = true;
 }
 
 uint8_t bw_control_process_frame(bw_control_t *ctrl, const uint8_t *frame,
@@ -236,8 +235,19 @@ bool bw_control_poll_status(bw_control_t *ctrl, uint32_t now_ms,
         return false;
     }
     *notify_len = 0u;
-    if (!ctrl->connected || !ctrl->notifications_enabled ||
-        !ctrl->status_dirty) {
+    if (!ctrl->connected || !ctrl->notifications_enabled) {
+        return false;
+    }
+    bool due = ctrl->status_dirty;
+    if (!due && ctrl->exec.mode == BW_MODE_SEQUENCE) {
+        /* Sequence playback is exempt from the lease but reports throttled
+         * progress at most every SEQ_PROGRESS_INTERVAL_MS (docs/protocol.md
+         * section 7.5). */
+        due = !ctrl->status_sent_once ||
+              (uint32_t)(now_ms - ctrl->last_status_ms) >=
+                  BW_SEQ_PROGRESS_INTERVAL_MS;
+    }
+    if (!due) {
         return false;
     }
     if (ctrl->status_sent_once &&
@@ -274,5 +284,7 @@ void bw_control_render(bw_control_t *ctrl,
     if (ctrl == NULL) {
         return;
     }
-    bw_exec_render(&ctrl->exec, out, frames);
+    if (bw_exec_render(&ctrl->exec, out, frames)) {
+        ctrl->status_dirty = true;
+    }
 }

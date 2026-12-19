@@ -9,8 +9,10 @@ chunked command transport, host-tested command codec/executor and lease/disconne
 on the F1 `std_bringup` output profile (standard Philips 2-slot I2S, 16 kHz, 16-bit mono
 left slot on GPIO4/5/6, `active_mask=0x01`, motor 1 only). The F1 self-running sine-sweep
 bring-up app remains available with `-DBW_APP_MODE=std_bringup`. The pure synth engine
-(F2), pure 128-step sequence engine (F3), and protocol/executor modules are implemented;
-presets and I2S profile selection are still compile stubs owned by later issues.
+(F2), pure 128-step sequence engine (F3), and protocol/executor modules are implemented,
+including sequence upload/commit/start/stop/status and autonomous playback wired through the
+ble_srv executor (`docs/protocol.md` sections 6.3 and 7.3); presets and I2S profile selection
+are still compile stubs owned by later issues.
 Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
 and `docs/05-hardware.md`).
 

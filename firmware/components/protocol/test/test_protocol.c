@@ -1046,10 +1046,13 @@ static void test_lengths_and_deferred(void)
     commit[2] = 2;
     commit[3] = 0;
     BW_TEST_ASSERT(bw_proto_decode_command(commit, 4u, &cmd, &err));
-    BW_TEST_ASSERT(cmd.deferred && cmd.opcode == BW_OP_SEQ_COMMIT);
+    BW_TEST_ASSERT(!cmd.deferred && cmd.opcode == BW_OP_SEQ_COMMIT);
+    BW_TEST_ASSERT(cmd.args.seq_commit.loop_mode == BW_LOOP_REPEAT);
+    BW_TEST_ASSERT(cmd.args.seq_commit.loop_count == 2u);
 
-    /* All sequence/preset fixture commands parse as deferred (not-ready). */
-    const char *deferred_fixtures[] = {
+    /* Sequence commands decode for execution; preset commands remain
+     * deferred until the preset/NVS issue (#18). */
+    const char *sequence_fixtures[] = {
         "01 01 08 00 01 00 20 70 1d",
         "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
         "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd",
@@ -1057,6 +1060,36 @@ static void test_lengths_and_deferred(void)
         "01 01 0b 00 01 00 23 c1 c3",
         "01 01 0c 00 01 00 24 f2 d4",
         "01 01 0d 00 01 00 25 82 6e",
+    };
+    const uint8_t sequence_ops[] = {
+        BW_OP_SEQ_CLEAR, BW_OP_SEQ_APPEND, BW_OP_SEQ_COMMIT,
+        BW_OP_SEQ_START, BW_OP_SEQ_STOP,   BW_OP_SEQ_STATUS,
+    };
+    for (size_t i = 0;
+         i < sizeof(sequence_fixtures) / sizeof(sequence_fixtures[0]);
+         i++) {
+        BW_TEST_ASSERT(decode_fixture_command(sequence_fixtures[i], &frame,
+                                              &cmd, &err));
+        BW_TEST_ASSERT(!cmd.deferred);
+        BW_TEST_ASSERT(cmd.opcode == sequence_ops[i]);
+    }
+
+    /* F9 append carries one normalised step and its index. */
+    BW_TEST_ASSERT(decode_fixture_command(sequence_fixtures[1], &frame,
+                                          &cmd, &err));
+    BW_TEST_ASSERT(cmd.args.seq_append.start_index == 0u);
+    BW_TEST_ASSERT(cmd.args.seq_append.step_count == 1u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].duration_ms == 1000u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].waveform ==
+                   BW_WAVE_SINE);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].frequency_hz ==
+                   200u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].amplitude_pct ==
+                   20u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[2].waveform ==
+                   BW_WAVE_OFF);
+
+    const char *deferred_fixtures[] = {
         "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
         "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69",
         "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65",
@@ -1064,8 +1097,6 @@ static void test_lengths_and_deferred(void)
         "01 01 12 00 07 00 34 01 04 64 65 6d 6f 55 7d",
     };
     const uint8_t expected_ops[] = {
-        BW_OP_SEQ_CLEAR, BW_OP_SEQ_APPEND,  BW_OP_SEQ_COMMIT,
-        BW_OP_SEQ_START, BW_OP_SEQ_STOP,    BW_OP_SEQ_STATUS,
         BW_OP_SAVE_PRESET, BW_OP_LOAD_PRESET, BW_OP_DELETE_PRESET,
         BW_OP_LIST_PRESETS, BW_OP_SET_AUTOPLAY,
     };
@@ -1083,6 +1114,50 @@ static void test_lengths_and_deferred(void)
     BW_TEST_ASSERT(err == BW_ERR_UNKNOWN_OPCODE);
 
     BW_TEST_PASS("command lengths, range errors and deferred opcodes");
+}
+
+static void test_sequence_status_encoding(void)
+{
+    /* Fixture F13 SequenceStatus data (docs/protocol.md section 7.3.7). */
+    bw_proto_sequence_status_t status = {
+        .play_state = 0u,
+        .loop_mode = BW_LOOP_FOREVER,
+        .loop_count = 0u,
+        .staging_step_count = 0u,
+        .active_step_count = 1u,
+        .current_step = 0xFFFFu,
+        .step_elapsed_ms = 0u,
+        .loops_completed = 0u,
+    };
+    uint8_t out[BW_PROTO_SEQUENCE_STATUS_LEN];
+    BW_TEST_ASSERT(bw_proto_encode_sequence_status(&status, out));
+    assert_bytes_hex(out, sizeof(out),
+                     "00 02 00 00 00 00 01 00 ff ff 00 00 00 00 00 00");
+
+    /* Playing state and loop metadata round through the layout. */
+    status.play_state = 1u;
+    status.loop_mode = BW_LOOP_REPEAT;
+    status.loop_count = 3u;
+    status.staging_step_count = 2u;
+    status.active_step_count = 4u;
+    status.current_step = 1u;
+    status.step_elapsed_ms = 250u;
+    status.loops_completed = 7u;
+    BW_TEST_ASSERT(bw_proto_encode_sequence_status(&status, out));
+    assert_bytes_hex(out, sizeof(out),
+                     "01 01 03 00 02 00 04 00 01 00 fa 00 07 00 00 00");
+
+    /* Invalid/reserved combinations reject without writing bad bytes. */
+    status.play_state = 2u;
+    BW_TEST_ASSERT(!bw_proto_encode_sequence_status(&status, out));
+    status.play_state = 0u;
+    status.current_step = 0u; /* stopped must report 0xFFFF */
+    BW_TEST_ASSERT(!bw_proto_encode_sequence_status(&status, out));
+    status.current_step = 0xFFFFu;
+    status.loop_count = 0u; /* REPEAT requires count >= 1 */
+    BW_TEST_ASSERT(!bw_proto_encode_sequence_status(&status, out));
+
+    BW_TEST_PASS("SequenceStatus encoding matches F13 and rejects reserved");
 }
 
 /*
@@ -1226,6 +1301,25 @@ static void test_no_dynamic_allocation(void)
     uint8_t status_bytes[BW_PROTO_STATUS_LEN];
     bw_proto_status_t status = fixture_status_boot();
     (void)bw_proto_encode_status(&status, status_bytes);
+    bw_proto_sequence_status_t seq_status = {
+        .play_state = 0u,
+        .loop_mode = BW_LOOP_ONCE,
+        .loop_count = 0u,
+        .staging_step_count = 0u,
+        .active_step_count = 0u,
+        .current_step = 0xFFFFu,
+        .step_elapsed_ms = 0u,
+        .loops_completed = 0u,
+    };
+    uint8_t seq_status_bytes[BW_PROTO_SEQUENCE_STATUS_LEN];
+    (void)bw_proto_encode_sequence_status(&seq_status, seq_status_bytes);
+    bw_proto_frame_t sframe;
+    bw_proto_command_t scmd;
+    uint8_t serr = 0u;
+    (void)decode_fixture_command(
+        "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
+        "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd", &sframe, &scmd,
+        &serr);
 #ifdef BW_TEST_WRAP_ALLOC
     g_alloc_guard = 0;
     BW_TEST_ASSERT(g_alloc_calls == 0u);
@@ -1244,6 +1338,7 @@ static const test_case_t tests[] = {
     {"protocol_reassembly_errors", test_reassembly_errors},
     {"protocol_parameter_ranges", test_parameter_ranges},
     {"protocol_lengths_and_deferred", test_lengths_and_deferred},
+    {"protocol_sequence_status_encoding", test_sequence_status_encoding},
     {"protocol_fuzz_lengths", test_fuzz_lengths},
     {"protocol_no_dynamic_allocation", test_no_dynamic_allocation},
 };

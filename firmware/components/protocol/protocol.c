@@ -415,6 +415,53 @@ bool bw_proto_encode_status(const bw_proto_status_t *status,
     return true;
 }
 
+bool bw_proto_encode_sequence_status(
+    const bw_proto_sequence_status_t *status,
+    uint8_t out[BW_PROTO_SEQUENCE_STATUS_LEN])
+{
+    if (status == NULL || out == NULL || status->play_state > 1u) {
+        return false;
+    }
+    if (status->loop_mode > BW_LOOP_FOREVER) {
+        return false;
+    }
+    if (status->loop_mode == BW_LOOP_REPEAT) {
+        if (status->loop_count < 1u) {
+            return false;
+        }
+    } else if (status->loop_count != 0u) {
+        return false;
+    }
+    if (status->staging_step_count > BW_MAX_SEQUENCE_STEPS ||
+        status->active_step_count > BW_MAX_SEQUENCE_STEPS) {
+        return false;
+    }
+    if (status->current_step != 0xFFFFu &&
+        status->current_step >= BW_MAX_SEQUENCE_STEPS) {
+        return false;
+    }
+    if (status->play_state == 0u &&
+        (status->current_step != 0xFFFFu ||
+         status->step_elapsed_ms != 0u)) {
+        return false;
+    }
+    if (status->active_step_count == 0u &&
+        (status->loop_mode != BW_LOOP_ONCE || status->loop_count != 0u)) {
+        return false;
+    }
+
+    memset(out, 0, BW_PROTO_SEQUENCE_STATUS_LEN);
+    out[0] = status->play_state;
+    out[1] = status->loop_mode;
+    write_le16(out + 2, status->loop_count);
+    write_le16(out + 4, status->staging_step_count);
+    write_le16(out + 6, status->active_step_count);
+    write_le16(out + 8, status->current_step);
+    write_le16(out + 10, status->step_elapsed_ms);
+    write_le32(out + 12, status->loops_completed);
+    return true;
+}
+
 uint16_t bw_proto_chunk_count(uint16_t frame_len)
 {
     if (frame_len == 0u) {
@@ -717,31 +764,34 @@ static bool validate_name_bytes(const uint8_t *name, uint8_t name_len,
     return true;
 }
 
-static bool validate_sequence_step(const uint8_t *step, uint8_t *error)
+static bool decode_sequence_step(const uint8_t *step, bw_proto_step_t *out,
+                                 uint8_t *error)
 {
     uint16_t duration_ms = read_le16(step);
     if (duration_ms < BW_STEP_MIN_MS) {
         *error = BW_ERR_OUT_OF_RANGE;
         return false;
     }
+    bw_proto_step_t decoded;
+    memset(&decoded, 0, sizeof(decoded));
+    decoded.duration_ms = duration_ms;
     for (uint8_t motor = 0; motor < BW_PROTO_MOTOR_COUNT; motor++) {
-        bw_proto_motor_params_t params;
         if (!bw_proto_decode_motor_params(
                 step + 2u + (size_t)motor * BW_PROTO_MOTOR_PARAMS_LEN,
-                &params)) {
+                &decoded.motor[motor])) {
             *error = BW_ERR_OUT_OF_RANGE;
             return false;
         }
+    }
+    if (out != NULL) {
+        *out = decoded;
     }
     return true;
 }
 
 static bool command_is_deferred(uint8_t opcode)
 {
-    return opcode == BW_OP_SEQ_CLEAR || opcode == BW_OP_SEQ_APPEND ||
-           opcode == BW_OP_SEQ_COMMIT || opcode == BW_OP_SEQ_START ||
-           opcode == BW_OP_SEQ_STOP || opcode == BW_OP_SEQ_STATUS ||
-           opcode == BW_OP_SAVE_PRESET || opcode == BW_OP_LOAD_PRESET ||
+    return opcode == BW_OP_SAVE_PRESET || opcode == BW_OP_LOAD_PRESET ||
            opcode == BW_OP_DELETE_PRESET || opcode == BW_OP_LIST_PRESETS ||
            opcode == BW_OP_SET_AUTOPLAY;
 }
@@ -856,12 +906,17 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
             *error = BW_ERR_SEQUENCE_TOO_LARGE;
             return false;
         }
+        bw_proto_step_t steps[BW_MAX_STEPS_PER_APPEND];
         for (uint8_t i = 0; i < step_count; i++) {
             const uint8_t *step = payload + 3u + (size_t)i * BW_PROTO_STEP_LEN;
-            if (!validate_sequence_step(step, error)) {
+            if (!decode_sequence_step(step, &steps[i], error)) {
                 return false;
             }
         }
+        cmd.args.seq_append.start_index = start_index;
+        cmd.args.seq_append.step_count = step_count;
+        memcpy(cmd.args.seq_append.steps, steps,
+               (size_t)step_count * sizeof(steps[0]));
         break;
     }
 
@@ -881,6 +936,8 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
             *error = BW_ERR_OUT_OF_RANGE;
             return false;
         }
+        cmd.args.seq_commit.loop_mode = loop_mode;
+        cmd.args.seq_commit.loop_count = loop_count;
         break;
     }
 

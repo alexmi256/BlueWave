@@ -37,6 +37,39 @@ static void write_le32(uint8_t *p, uint32_t value)
     p[3] = (uint8_t)((value >> 24) & 0xFFu);
 }
 
+/*
+ * Retarget every voice to its stored live target without changing that
+ * stored target (docs/protocol.md sections 6.3 and 7.1.3). When
+ * override_ramp_ms is true every voice glides over ramp_ms (SET_RUN(1)
+ * preemption); otherwise each voice uses its own stored ramp_ms.
+ */
+static void retarget_live_voices(bw_synth_t *synth, bool override_ramp_ms,
+                                 uint16_t ramp_ms)
+{
+    for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
+        const bw_motor_params_t *stored =
+            bw_synth_motor_params(synth, voice);
+        if (stored == NULL) {
+            continue;
+        }
+        bw_motor_params_t saved = *stored;
+        bw_motor_params_t target = saved;
+        if (override_ramp_ms) {
+            target.ramp_ms = ramp_ms;
+        }
+        (void)bw_synth_set_motor(synth, voice, &target);
+        synth->voices[voice].params = saved;
+    }
+}
+
+/* Live commands preempt sequence playback per docs/protocol.md 6.3. */
+static void preempt_sequence_if_playing(bw_exec_t *exec)
+{
+    if (exec->mode == BW_MODE_SEQUENCE) {
+        bw_sequencer_preempt(&exec->sequencer);
+    }
+}
+
 void bw_exec_init(bw_exec_t *exec, const bw_exec_config_t *config)
 {
     if (exec == NULL) {
@@ -52,17 +85,29 @@ void bw_exec_init(bw_exec_t *exec, const bw_exec_config_t *config)
         exec->config.active_mask &= 0x07u;
     }
     bw_synth_init(&exec->synth);
+    bw_sequencer_init(&exec->sequencer);
     exec->mode = BW_MODE_IDLE;
     exec->error_code = BW_ERR_OK;
 }
 
-void bw_exec_render(bw_exec_t *exec,
+bool bw_exec_render(bw_exec_t *exec,
                     int16_t *const out[BW_SYNTH_VOICES], size_t frames)
 {
     if (exec == NULL) {
-        return;
+        return false;
     }
-    bw_synth_render(&exec->synth, out, frames);
+    bw_sequencer_render(&exec->sequencer, &exec->synth, out, frames);
+    if (exec->mode == BW_MODE_SEQUENCE) {
+        bw_sequencer_status_t seq_status;
+        bw_sequencer_status(&exec->sequencer, &seq_status);
+        if (seq_status.state != (uint8_t)BW_SEQ_STATE_PLAYING) {
+            /* Natural end (ONCE or final REPEAT pass) already started the
+             * 300 ms silence fade; the protocol mode returns to IDLE. */
+            exec->mode = BW_MODE_IDLE;
+            return true;
+        }
+    }
+    return false;
 }
 
 uint8_t bw_exec_mode(const bw_exec_t *exec)
@@ -129,11 +174,17 @@ void bw_exec_build_status(const bw_exec_t *exec, bool lease_active,
     out->master_amplitude_pct =
         global != NULL ? global->master_amplitude_pct : 100u;
     out->error_code = exec->error_code;
-    out->seq_loop_mode = BW_LOOP_ONCE;
-    out->seq_loop_count = 0u;
-    out->seq_step_count = 0u;
-    out->seq_current_step = 0xFFFFu;
-    out->seq_loops_completed = 0u;
+
+    bw_sequencer_status_t seq_status;
+    bw_sequencer_status(&exec->sequencer, &seq_status);
+    out->seq_loop_mode = seq_status.loop_mode;
+    out->seq_loop_count = seq_status.loop_count;
+    out->seq_step_count = seq_status.active_step_count;
+    out->seq_current_step = (exec->mode == BW_MODE_SEQUENCE)
+                                ? seq_status.current_step
+                                : 0xFFFFu;
+    out->seq_loops_completed = seq_status.loops_completed;
+
     if (lease_active) {
         if (lease_remaining_ms > BW_LEASE_TIMEOUT_MS) {
             lease_remaining_ms = (uint16_t)BW_LEASE_TIMEOUT_MS;
@@ -161,6 +212,16 @@ static bool apply_set_motor(bw_exec_t *exec,
     uint8_t voice = (uint8_t)(command->args.set_motor.motor_index - 1u);
     bw_motor_params_t params =
         to_synth_motor(&command->args.set_motor.params);
+
+    if (exec->mode == BW_MODE_SEQUENCE) {
+        preempt_sequence_if_playing(exec);
+        (void)bw_synth_set_motor(&exec->synth, voice, &params);
+        retarget_live_voices(&exec->synth, false, 0u);
+        exec->mode = BW_MODE_LIVE;
+        return true;
+    }
+
+    bool was_idle = (exec->mode == BW_MODE_IDLE);
     (void)bw_synth_set_motor(&exec->synth, voice, &params);
 
     if (exec->mode == BW_MODE_STOPPED) {
@@ -171,25 +232,35 @@ static bool apply_set_motor(bw_exec_t *exec,
     const bw_global_params_t *global =
         bw_synth_global_params(&exec->synth);
     bool synth_stopped = (global != NULL && global->run_latch == 0u);
-    exec->mode = BW_MODE_LIVE;
     if (synth_stopped) {
         /* Re-open the gate after a lease-loss/disconnect silence ramp. */
-        (void)bw_synth_set_run(&exec->synth, 1u,
-                               command->args.set_motor.params.ramp_ms);
+        exec->mode = BW_MODE_LIVE;
+        (void)bw_synth_set_run(&exec->synth, 1u, params.ramp_ms);
+        retarget_live_voices(&exec->synth, false, 0u);
+    } else if (was_idle) {
+        /* Entering LIVE from IDLE follows all stored live targets. */
+        retarget_live_voices(&exec->synth, false, 0u);
+        exec->mode = BW_MODE_LIVE;
+    } else {
+        exec->mode = BW_MODE_LIVE;
     }
     return true;
 }
 
-static bool apply_set_run(bw_exec_t *exec, const bw_proto_command_t *command)
+static bool apply_set_run(bw_exec_t *exec,
+                          const bw_proto_command_t *command)
 {
     uint16_t ramp_ms = command->args.set_run.ramp_ms;
     if (command->args.set_run.run == 0u) {
+        preempt_sequence_if_playing(exec);
         (void)bw_synth_stop_all(&exec->synth, ramp_ms);
         exec->mode = BW_MODE_STOPPED;
         return true;
     }
 
+    preempt_sequence_if_playing(exec);
     (void)bw_synth_set_run(&exec->synth, 1u, ramp_ms);
+    retarget_live_voices(&exec->synth, true, ramp_ms);
     exec->mode = BW_MODE_LIVE;
     return true;
 }
@@ -197,13 +268,120 @@ static bool apply_set_run(bw_exec_t *exec, const bw_proto_command_t *command)
 static bool apply_set_global(bw_exec_t *exec,
                              const bw_proto_command_t *command)
 {
+    if (exec->mode == BW_MODE_SEQUENCE) {
+        preempt_sequence_if_playing(exec);
+        (void)bw_synth_set_global(
+            &exec->synth, command->args.set_global.master_amplitude_pct,
+            command->args.set_global.mute,
+            command->args.set_global.ramp_ms);
+        retarget_live_voices(&exec->synth, false, 0u);
+        exec->mode = BW_MODE_LIVE;
+        return true;
+    }
+
     (void)bw_synth_set_global(
         &exec->synth, command->args.set_global.master_amplitude_pct,
         command->args.set_global.mute, command->args.set_global.ramp_ms);
-    if (exec->mode == BW_MODE_SEQUENCE) {
-        exec->mode = BW_MODE_LIVE;
-    }
     return true;
+}
+
+static void fill_proto_sequence_status(
+    const bw_sequencer_status_t *in, bw_proto_sequence_status_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->play_state = in->play_state;
+    out->loop_mode = in->loop_mode;
+    out->loop_count = in->loop_count;
+    out->staging_step_count = in->staging_step_count;
+    out->active_step_count = in->active_step_count;
+    out->current_step = in->current_step;
+    out->step_elapsed_ms = in->step_elapsed_ms;
+    out->loops_completed = in->loops_completed;
+}
+
+static void execute_sequence_command(bw_exec_t *exec,
+                                     const bw_proto_command_t *command,
+                                     bw_exec_result_t *out)
+{
+    switch (command->opcode) {
+    case BW_OP_SEQ_CLEAR:
+        out->result =
+            (uint8_t)bw_sequencer_clear_staging(&exec->sequencer);
+        out->state_changed = (out->result == (uint8_t)BW_SEQ_OK);
+        return;
+
+    case BW_OP_SEQ_APPEND: {
+        bw_sequencer_step_t steps[BW_MAX_STEPS_PER_APPEND];
+        uint8_t count = command->args.seq_append.step_count;
+        if (count > BW_MAX_STEPS_PER_APPEND) {
+            out->result = (uint8_t)BW_SEQ_ERR_BAD_ARGUMENT;
+            out->state_changed = false;
+            return;
+        }
+        for (uint8_t i = 0; i < count; i++) {
+            steps[i].duration_ms =
+                command->args.seq_append.steps[i].duration_ms;
+            for (uint8_t motor = 0; motor < BW_SYNTH_VOICES; motor++) {
+                steps[i].motor[motor] = to_synth_motor(
+                    &command->args.seq_append.steps[i].motor[motor]);
+            }
+        }
+        out->result = (uint8_t)bw_sequencer_append(
+            &exec->sequencer, command->args.seq_append.start_index, count,
+            steps);
+        out->state_changed = (out->result == (uint8_t)BW_SEQ_OK);
+        return;
+    }
+
+    case BW_OP_SEQ_COMMIT:
+        out->result = (uint8_t)bw_sequencer_commit(
+            &exec->sequencer, command->args.seq_commit.loop_mode,
+            command->args.seq_commit.loop_count);
+        out->state_changed = (out->result == (uint8_t)BW_SEQ_OK);
+        return;
+
+    case BW_OP_SEQ_START:
+        out->result =
+            (uint8_t)bw_sequencer_start(&exec->sequencer, &exec->synth);
+        if (out->result == (uint8_t)BW_SEQ_OK) {
+            exec->mode = BW_MODE_SEQUENCE;
+            out->state_changed = true;
+        }
+        return;
+
+    case BW_OP_SEQ_STOP:
+        if (exec->mode == BW_MODE_SEQUENCE) {
+            out->result =
+                (uint8_t)bw_sequencer_stop(&exec->sequencer, &exec->synth);
+            if (out->result == (uint8_t)BW_SEQ_OK) {
+                exec->mode = BW_MODE_IDLE;
+                out->state_changed = true;
+            }
+        } else {
+            out->result = (uint8_t)BW_SEQ_OK;
+            out->state_changed = false;
+        }
+        return;
+
+    case BW_OP_SEQ_STATUS: {
+        bw_sequencer_status_t seq_status;
+        bw_sequencer_status(&exec->sequencer, &seq_status);
+        bw_proto_sequence_status_t proto_status;
+        fill_proto_sequence_status(&seq_status, &proto_status);
+        if (!bw_proto_encode_sequence_status(&proto_status, out->data)) {
+            out->result = BW_ERR_BAD_FRAME;
+            out->data_len = 0u;
+            return;
+        }
+        out->data_len = BW_PROTO_SEQUENCE_STATUS_LEN;
+        out->result = BW_ERR_OK;
+        return;
+    }
+
+    default:
+        out->result = BW_ERR_UNKNOWN_OPCODE;
+        return;
+    }
 }
 
 bool bw_exec_handle_command(bw_exec_t *exec,
@@ -265,10 +443,20 @@ bool bw_exec_handle_command(bw_exec_t *exec,
         return true;
 
     case BW_OP_ALL_STOP:
+        preempt_sequence_if_playing(exec);
         (void)bw_synth_stop_all(&exec->synth,
                                 command->args.all_stop.ramp_ms);
         exec->mode = BW_MODE_STOPPED;
         out->state_changed = true;
+        return true;
+
+    case BW_OP_SEQ_CLEAR:
+    case BW_OP_SEQ_APPEND:
+    case BW_OP_SEQ_COMMIT:
+    case BW_OP_SEQ_START:
+    case BW_OP_SEQ_STOP:
+    case BW_OP_SEQ_STATUS:
+        execute_sequence_command(exec, command, out);
         return true;
 
     default:

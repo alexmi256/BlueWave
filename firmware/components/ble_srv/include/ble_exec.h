@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "protocol.h"
+#include "sequencer.h"
 #include "synth.h"
 
 #ifdef __cplusplus
@@ -26,11 +27,12 @@ typedef struct {
     uint8_t fw_major;
     uint8_t fw_minor;
     uint8_t fw_patch;
-    uint8_t autoplay_enabled; /* stored flag; no sequence/preset engine yet */
+    uint8_t autoplay_enabled; /* stored flag; presets/autoplay wired in #18 */
 } bw_exec_config_t;
 
 typedef struct {
     bw_synth_t synth;
+    bw_sequencer_t sequencer;
     bw_exec_config_t config;
     uint8_t mode;       /* BW_MODE_* */
     uint8_t error_code; /* latched boot/preset/storage error, 0 until F7 */
@@ -44,7 +46,11 @@ typedef struct {
 } bw_exec_result_t;
 
 void bw_exec_init(bw_exec_t *exec, const bw_exec_config_t *config);
-void bw_exec_render(bw_exec_t *exec, int16_t *const out[BW_SYNTH_VOICES],
+
+/* Render through the sequencer/synth engine. Returns true if the engine mode
+ * changed during the block (for example a non-looping sequence reached its
+ * natural end and returned to IDLE). */
+bool bw_exec_render(bw_exec_t *exec, int16_t *const out[BW_SYNTH_VOICES],
                     size_t frames);
 
 uint8_t bw_exec_mode(const bw_exec_t *exec);
@@ -56,9 +62,11 @@ void bw_exec_build_status(const bw_exec_t *exec, bool lease_active,
                           bw_proto_status_t *out);
 
 /*
- * Execute one decoded command. Free-form live commands mutate the synth and
- * mode; sequence/preset opcodes return ERR_NOT_READY and leave state intact.
- * Returns false only for NULL arguments.
+ * Execute one decoded command. Live commands mutate the synth and mode;
+ * sequence commands drive the sequencer (staging/commit/start/stop/status)
+ * with the preemption rules of docs/protocol.md section 6.3. Unwired preset
+ * opcodes return ERR_NOT_READY and leave state intact. Returns false only
+ * for NULL arguments.
  */
 bool bw_exec_handle_command(bw_exec_t *exec,
                             const bw_proto_command_t *command,

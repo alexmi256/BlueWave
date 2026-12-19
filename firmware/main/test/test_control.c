@@ -110,6 +110,191 @@ static void send_hex(bw_control_t *ctrl, const char *req_hex, uint32_t now_ms,
     assert_hex(resp, resp_len, expected_resp_hex);
 }
 
+static uint16_t rd_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bw_proto_motor_params_t motor_wire(uint8_t waveform, uint16_t hz,
+                                          uint8_t amp, uint16_t phase,
+                                          uint16_t ramp)
+{
+    bw_proto_motor_params_t p = {
+        .waveform = waveform,
+        .frequency_hz = hz,
+        .amplitude_pct = amp,
+        .phase_deg = phase,
+        .ramp_ms = ramp,
+    };
+    return p;
+}
+
+static bw_proto_motor_params_t motor_off(uint16_t ramp)
+{
+    return motor_wire(BW_WAVE_OFF, 0u, 0u, 0u, ramp);
+}
+
+static void make_step_wire(uint8_t out[BW_PROTO_STEP_LEN],
+                           uint16_t duration_ms,
+                           bw_proto_motor_params_t m0,
+                           bw_proto_motor_params_t m1,
+                           bw_proto_motor_params_t m2)
+{
+    out[0] = (uint8_t)(duration_ms & 0xFFu);
+    out[1] = (uint8_t)((duration_ms >> 8) & 0xFFu);
+    bw_proto_motor_params_t motors[3] = {m0, m1, m2};
+    for (unsigned i = 0; i < 3u; i++) {
+        bw_proto_encode_motor_params(&motors[i],
+                                     out + 2u + (size_t)i * 8u);
+    }
+}
+
+static uint8_t send_payload(bw_control_t *ctrl, uint16_t seq,
+                            const uint8_t *payload, uint16_t payload_len,
+                            uint32_t now_ms, uint8_t *resp_buf,
+                            size_t resp_cap, bw_proto_frame_t *resp,
+                            uint16_t *resp_len)
+{
+    uint8_t req[BW_MAX_FRAME_LEN];
+    uint16_t req_len = 0u;
+    BW_TEST_ASSERT(bw_proto_encode_frame(BW_PROTO_FRAME_COMMAND, seq, payload,
+                                         payload_len, req,
+                                         (uint16_t)sizeof(req), &req_len));
+    size_t out_len = 0u;
+    BW_TEST_ASSERT(bw_control_process_frame(ctrl, req, req_len, now_ms,
+                                            resp_buf, resp_cap, &out_len) ==
+                   (uint8_t)BW_ERR_OK);
+    bw_proto_frame_error_t ferr;
+    BW_TEST_ASSERT(bw_proto_decode_frame(resp_buf, (uint16_t)out_len, resp,
+                                         &ferr));
+    BW_TEST_ASSERT(resp->type == BW_PROTO_FRAME_RESPONSE);
+    BW_TEST_ASSERT(resp->seq == seq);
+    BW_TEST_ASSERT(resp->payload_len >= 2u);
+    *resp_len = (uint16_t)out_len;
+    return resp->payload[1];
+}
+
+static uint8_t send_simple(bw_control_t *ctrl, uint16_t seq, uint8_t opcode,
+                           uint32_t now_ms, uint8_t *resp_buf,
+                           bw_proto_frame_t *resp, uint16_t *resp_len)
+{
+    uint8_t payload[1] = {opcode};
+    return send_payload(ctrl, seq, payload, 1u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_append(
+    bw_control_t *ctrl, uint16_t seq, uint8_t start_index, uint8_t step_count,
+    const uint8_t steps[][BW_PROTO_STEP_LEN], uint32_t now_ms,
+    uint8_t *resp_buf, bw_proto_frame_t *resp, uint16_t *resp_len)
+{
+    BW_TEST_ASSERT(step_count >= 1u &&
+                   step_count <= BW_MAX_STEPS_PER_APPEND);
+    uint8_t payload[3u + BW_MAX_STEPS_PER_APPEND * BW_PROTO_STEP_LEN];
+    payload[0] = BW_OP_SEQ_APPEND;
+    payload[1] = start_index;
+    payload[2] = step_count;
+    for (uint8_t i = 0u; i < step_count; i++) {
+        memcpy(payload + 3u + (size_t)i * BW_PROTO_STEP_LEN, steps[i],
+               BW_PROTO_STEP_LEN);
+    }
+    uint16_t len = (uint16_t)(3u + (uint16_t)step_count * BW_PROTO_STEP_LEN);
+    return send_payload(ctrl, seq, payload, len, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_commit(bw_control_t *ctrl, uint16_t seq,
+                           uint8_t loop_mode, uint16_t loop_count,
+                           uint32_t now_ms, uint8_t *resp_buf,
+                           bw_proto_frame_t *resp, uint16_t *resp_len)
+{
+    uint8_t payload[4] = {
+        BW_OP_SEQ_COMMIT,
+        loop_mode,
+        (uint8_t)(loop_count & 0xFFu),
+        (uint8_t)((loop_count >> 8) & 0xFFu),
+    };
+    return send_payload(ctrl, seq, payload, 4u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_set_motor(bw_control_t *ctrl, uint16_t seq,
+                              uint8_t motor_index,
+                              bw_proto_motor_params_t params,
+                              uint32_t now_ms, uint8_t *resp_buf,
+                              bw_proto_frame_t *resp, uint16_t *resp_len)
+{
+    uint8_t payload[10];
+    payload[0] = BW_OP_SET_MOTOR;
+    payload[1] = motor_index;
+    bw_proto_encode_motor_params(&params, payload + 2);
+    return send_payload(ctrl, seq, payload, 10u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_set_run(bw_control_t *ctrl, uint16_t seq, uint8_t run,
+                            uint16_t ramp_ms, uint32_t now_ms,
+                            uint8_t *resp_buf, bw_proto_frame_t *resp,
+                            uint16_t *resp_len)
+{
+    uint8_t payload[4] = {
+        BW_OP_SET_RUN,
+        run,
+        (uint8_t)(ramp_ms & 0xFFu),
+        (uint8_t)((ramp_ms >> 8) & 0xFFu),
+    };
+    return send_payload(ctrl, seq, payload, 4u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_set_global(bw_control_t *ctrl, uint16_t seq,
+                               uint8_t master, uint8_t mute, uint16_t ramp_ms,
+                               uint32_t now_ms, uint8_t *resp_buf,
+                               bw_proto_frame_t *resp, uint16_t *resp_len)
+{
+    uint8_t payload[5] = {
+        BW_OP_SET_GLOBAL,
+        master,
+        mute,
+        (uint8_t)(ramp_ms & 0xFFu),
+        (uint8_t)((ramp_ms >> 8) & 0xFFu),
+    };
+    return send_payload(ctrl, seq, payload, 5u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static uint8_t send_all_stop(bw_control_t *ctrl, uint16_t seq,
+                             uint16_t ramp_ms, uint32_t now_ms,
+                             uint8_t *resp_buf, bw_proto_frame_t *resp,
+                             uint16_t *resp_len)
+{
+    uint8_t payload[3] = {
+        BW_OP_ALL_STOP,
+        (uint8_t)(ramp_ms & 0xFFu),
+        (uint8_t)((ramp_ms >> 8) & 0xFFu),
+    };
+    return send_payload(ctrl, seq, payload, 3u, now_ms, resp_buf,
+                        BW_MAX_FRAME_LEN, resp, resp_len);
+}
+
+static bool decode_status_notification(const uint8_t *buf, size_t len,
+                                       bw_proto_frame_t *frame)
+{
+    bw_proto_frame_error_t ferr;
+    if (!bw_proto_decode_frame(buf, (uint16_t)len, frame, &ferr)) {
+        return false;
+    }
+    return frame->type == BW_PROTO_FRAME_NOTIFICATION &&
+           frame->payload_len == BW_PROTO_STATUS_NOTIFY_BODY_LEN &&
+           frame->payload[0] == BW_PROTO_STATUS_NOTIFY_OPCODE;
+}
+
 static void init_connected(bw_control_t *ctrl)
 {
     bw_control_config_t cfg = {
@@ -131,6 +316,18 @@ static bool all_zero(const int16_t *samples, size_t count)
         }
     }
     return true;
+}
+
+static int16_t peak_abs(const int16_t *samples, size_t count)
+{
+    int32_t peak = 0;
+    for (size_t i = 0; i < count; i++) {
+        int32_t v = samples[i] < 0 ? -(int32_t)samples[i] : samples[i];
+        if (v > peak) {
+            peak = v;
+        }
+    }
+    return (int16_t)peak;
 }
 
 static void test_fixture_matrix(void)
@@ -185,13 +382,6 @@ static void test_deferred_and_errors(void)
     BW_TEST_ASSERT(bw_proto_encode_status(&before, before_bytes));
 
     const char *deferred[] = {
-        "01 01 08 00 01 00 20 70 1d",
-        "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
-        "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd",
-        "01 01 0a 00 04 00 22 02 00 00 c4 46",
-        "01 01 0b 00 01 00 23 c1 c3",
-        "01 01 0c 00 01 00 24 f2 d4",
-        "01 01 0d 00 01 00 25 82 6e",
         "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
         "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69",
         "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65",
@@ -254,7 +444,7 @@ static void test_deferred_and_errors(void)
                        sizeof(resp), &resp_len) == (uint8_t)BW_ERR_OK);
     assert_hex(resp, resp_len, "01 02 00 00 02 00 00 10 57 e9");
 
-    BW_TEST_PASS("deferred/error responses and lease-refresh classification");
+    BW_TEST_PASS("preset deferred/error responses and lease-refresh classification");
 }
 
 static void test_lease_and_status_throttle(void)
@@ -387,11 +577,630 @@ static void test_no_dynamic_allocation(void)
     (void)bw_control_poll_status(&ctrl, 500u, notify, sizeof(notify),
                                  &notify_len);
     bw_control_sync_link(&ctrl, true, true, 1u, 600u);
+
+    /* Sequence command/status/render/preempt paths allocate nothing. */
+    static const char *seq_frames[] = {
+        "01 01 08 00 01 00 20 70 1d",
+        "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
+        "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd",
+        "01 01 0a 00 04 00 22 02 00 00 c4 46",
+        "01 01 0b 00 01 00 23 c1 c3",
+        "01 01 0d 00 01 00 25 82 6e",
+        "01 01 0c 00 01 00 24 f2 d4",
+    };
+    for (size_t i = 0u; i < sizeof(seq_frames) / sizeof(seq_frames[0]); i++) {
+        uint8_t seqreq[BW_MAX_FRAME_LEN];
+        size_t seqreq_len = hex_to_bytes(seq_frames[i], seqreq, sizeof(seqreq));
+        (void)bw_control_process_frame(&ctrl, seqreq, seqreq_len,
+                                       700u + (uint32_t)i * 10u, resp,
+                                       sizeof(resp), &resp_len);
+        if (i == 3u) {
+            for (unsigned j = 0u; j < 4u; j++) {
+                bw_control_render(&ctrl, ch, 160u);
+            }
+            (void)bw_control_poll_status(&ctrl, 800u, notify,
+                                         sizeof(notify), &notify_len);
+        }
+    }
+    for (unsigned j = 0u; j < 8u; j++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
 #ifdef BW_TEST_WRAP_ALLOC
     g_alloc_guard = 0;
     BW_TEST_ASSERT(g_alloc_calls == 0u);
 #endif
     BW_TEST_PASS("control path performs no dynamic allocation");
+}
+
+
+static void test_sequence_command_fixtures(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+
+    /* F8-F13 exact response frames through the control dispatcher. */
+    send_hex(&ctrl, "01 01 08 00 01 00 20 70 1d", 123456u,
+             "01 02 08 00 02 00 20 00 c2 f0");
+    send_hex(&ctrl,
+             "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
+             "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd",
+             123456u, "01 02 09 00 02 00 21 00 53 86");
+    send_hex(&ctrl, "01 01 0a 00 04 00 22 02 00 00 c4 46", 123456u,
+             "01 02 0a 00 02 00 22 00 e0 1d");
+    send_hex(&ctrl, "01 01 0d 00 01 00 25 82 6e", 123456u,
+             "01 02 0d 00 12 00 25 00 00 02 00 00 00 00 01 00 ff ff 00 00 "
+             "00 00 00 00 7b 60");
+    send_hex(&ctrl, "01 01 0b 00 01 00 23 c1 c3", 123456u,
+             "01 02 0b 00 02 00 23 00 71 6b");
+
+    BW_TEST_ASSERT(send_simple(&ctrl, 20u, BW_OP_SEQ_STATUS, 123456u, rb,
+                              &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload_len == 2u + BW_PROTO_SEQUENCE_STATUS_LEN);
+    {
+        const uint8_t *d = rf.payload + 2u;
+        BW_TEST_ASSERT(d[0] == 1u);  /* play_state */
+        BW_TEST_ASSERT(d[1] == BW_LOOP_FOREVER);
+        BW_TEST_ASSERT(rd_le16(d + 2) == 0u);
+        BW_TEST_ASSERT(rd_le16(d + 4) == 0u);
+        BW_TEST_ASSERT(rd_le16(d + 6) == 1u);
+        BW_TEST_ASSERT(rd_le16(d + 8) == 0u);
+        BW_TEST_ASSERT(rd_le16(d + 10) == 0u);
+        BW_TEST_ASSERT(rd_le32(d + 12) == 0u);
+    }
+
+    send_hex(&ctrl, "01 01 0c 00 01 00 24 f2 d4", 123456u,
+             "01 02 0c 00 02 00 24 00 a7 3a");
+    /* SEQ_STOP in IDLE is an OK no-op. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 13u, BW_OP_SEQ_STOP, 123456u, rb,
+                               &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload[0] == BW_OP_SEQ_STOP);
+    /* Active table is preserved after stop; status matches F13 fields. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 14u, BW_OP_SEQ_STATUS, 123456u, rb,
+                               &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload_len == 2u + BW_PROTO_SEQUENCE_STATUS_LEN);
+    {
+        const uint8_t *d = rf.payload + 2u;
+        BW_TEST_ASSERT(d[0] == 0u);
+        BW_TEST_ASSERT(d[1] == BW_LOOP_FOREVER);
+        BW_TEST_ASSERT(rd_le16(d + 2) == 0u);
+        BW_TEST_ASSERT(rd_le16(d + 4) == 0u);
+        BW_TEST_ASSERT(rd_le16(d + 6) == 1u);
+        BW_TEST_ASSERT(rd_le16(d + 8) == 0xFFFFu);
+        BW_TEST_ASSERT(rd_le16(d + 10) == 0u);
+        BW_TEST_ASSERT(rd_le32(d + 12) == 0u);
+    }
+
+    /* Start without an active table and commit with empty staging fail. */
+    bw_control_t fresh;
+    init_connected(&fresh);
+    BW_TEST_ASSERT(send_simple(&fresh, 30u, BW_OP_SEQ_START, 100u, rb, &rf,
+                              &rl) == BW_ERR_INVALID_STATE);
+    BW_TEST_ASSERT(rf.payload[0] == BW_OP_SEQ_START);
+    BW_TEST_ASSERT(send_commit(&fresh, 31u, BW_LOOP_ONCE, 0u, 100u, rb, &rf,
+                               &rl) == BW_ERR_SEQUENCE_INVALID);
+    BW_TEST_ASSERT(send_simple(&fresh, 32u, BW_OP_SEQ_STATUS, 100u, rb, &rf,
+                              &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 6u) == 0u);
+
+    BW_TEST_PASS("sequence command fixtures F8-F13 and state errors");
+}
+
+static void test_sequence_upload_errors_and_atomic_commit(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+
+    uint8_t steps_a[2][BW_PROTO_STEP_LEN];
+    make_step_wire(steps_a[0], 100u, motor_wire(BW_WAVE_SINE, 200u, 10u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    make_step_wire(steps_a[1], 100u, motor_wire(BW_WAVE_TRIANGLE, 300u, 8u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    uint8_t step_b[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step_b[0], 50u, motor_wire(BW_WAVE_SINE, 400u, 5u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    uint8_t bad_step[1][BW_PROTO_STEP_LEN];
+    make_step_wire(bad_step[0], 0u, motor_wire(BW_WAVE_SINE, 400u, 5u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+
+    /* Establish active A (2 steps, FOREVER). */
+    BW_TEST_ASSERT(send_simple(&ctrl, 1u, BW_OP_SEQ_CLEAR, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 2u, 0u, 2u, steps_a, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 3u, BW_LOOP_FOREVER, 0u, 100u, rb, &rf, &rl) == BW_ERR_OK);
+
+    bw_proto_status_t before;
+    bw_proto_status_t after;
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &before);
+    BW_TEST_ASSERT(before.seq_step_count == 2u);
+    BW_TEST_ASSERT(before.seq_loop_mode == BW_LOOP_FOREVER);
+    BW_TEST_ASSERT(before.seq_current_step == 0xFFFFu);
+
+    /* Wrong index / duplicate / gap append all fail without mutation. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 4u, BW_OP_SEQ_CLEAR, 110u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 5u, 1u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
+    BW_TEST_ASSERT(send_append(&ctrl, 6u, 0u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 7u, 0u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
+    BW_TEST_ASSERT(send_append(&ctrl, 8u, 2u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
+    BW_TEST_ASSERT(send_append(&ctrl, 9u, 1u, 1u, bad_step, 110u, rb, &rf, &rl) == BW_ERR_OUT_OF_RANGE);
+    BW_TEST_ASSERT(send_append(&ctrl, 10u, 1u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 11u, 128u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_TOO_LARGE);
+
+    /* Unsupported count / payload length errors leave staging at 2. */
+    uint8_t short_append[3] = {BW_OP_SEQ_APPEND, 2u, 0u};
+    BW_TEST_ASSERT(send_payload(&ctrl, 12u, short_append, 3u, 110u, rb,
+                                sizeof(rb), &rf, &rl) == BW_ERR_BAD_ARGUMENT);
+    BW_TEST_ASSERT(send_simple(&ctrl, 13u, BW_OP_SEQ_STATUS, 110u, rb, &rf, &rl) == BW_ERR_OK);
+    {
+        const uint8_t *d = rf.payload + 2u;
+        BW_TEST_ASSERT(rd_le16(d + 4) == 2u); /* staging count */
+    }
+
+    /* Failed commits: empty staging, invalid loop fields. Active A stays. */
+    bw_proto_status_t st;
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+    BW_TEST_ASSERT(st.seq_step_count == 2u);
+    BW_TEST_ASSERT(st.seq_loop_mode == BW_LOOP_FOREVER);
+    BW_TEST_ASSERT(send_simple(&ctrl, 14u, BW_OP_SEQ_CLEAR, 120u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 15u, BW_LOOP_ONCE, 0u, 120u, rb, &rf, &rl) == BW_ERR_SEQUENCE_INVALID);
+    BW_TEST_ASSERT(send_commit(&ctrl, 16u, 3u, 0u, 120u, rb, &rf, &rl) == BW_ERR_OUT_OF_RANGE);
+    BW_TEST_ASSERT(send_commit(&ctrl, 17u, BW_LOOP_REPEAT, 0u, 120u, rb, &rf, &rl) == BW_ERR_OUT_OF_RANGE);
+    BW_TEST_ASSERT(send_commit(&ctrl, 18u, BW_LOOP_ONCE, 1u, 120u, rb, &rf, &rl) == BW_ERR_OUT_OF_RANGE);
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &after);
+    BW_TEST_ASSERT(after.seq_step_count == 2u);
+    BW_TEST_ASSERT(after.seq_loop_mode == BW_LOOP_FOREVER);
+    BW_TEST_ASSERT(memcmp(&before.motors, &after.motors, sizeof(before.motors)) == 0);
+
+    /* Commit while SEQUENCE -> INVALID_STATE; playback continues old table. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 19u, BW_OP_SEQ_START, 130u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_simple(&ctrl, 20u, BW_OP_SEQ_APPEND, 130u, rb, &rf, &rl) == BW_ERR_BAD_ARGUMENT); /* wrong length */
+    BW_TEST_ASSERT(send_append(&ctrl, 21u, 0u, 1u, step_b, 130u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 22u, BW_LOOP_ONCE, 0u, 130u, rb, &rf, &rl) == BW_ERR_INVALID_STATE);
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    /* A step 0 lasts 100 ms = 1600 samples. */
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    bw_sequencer_status_t sq;
+    bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+    BW_TEST_ASSERT(sq.state == BW_SEQ_STATE_PLAYING);
+    BW_TEST_ASSERT(sq.current_step == 1u);
+    BW_TEST_ASSERT(sq.active_step_count == 2u);
+    BW_TEST_ASSERT(sq.staging_step_count == 1u);
+    BW_TEST_ASSERT(sq.loop_mode == BW_SEQ_LOOP_FOREVER);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][0], 160u) > 100u);
+
+    /* Stop, then a valid commit atomically replaces active with staging B. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 23u, BW_OP_SEQ_STOP, 140u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 24u, BW_LOOP_ONCE, 0u, 140u, rb, &rf, &rl) == BW_ERR_OK);
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &after);
+    BW_TEST_ASSERT(after.seq_step_count == 1u);
+    BW_TEST_ASSERT(after.seq_loop_mode == BW_LOOP_ONCE);
+    BW_TEST_ASSERT(after.seq_loop_count == 0u);
+    BW_TEST_ASSERT(after.seq_current_step == 0xFFFFu);
+    BW_TEST_ASSERT(send_simple(&ctrl, 25u, BW_OP_SEQ_STATUS, 140u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 4u) == 0u); /* staging cleared */
+    BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 6u) == 1u);
+
+    BW_TEST_PASS("append chunk errors and atomic commit semantics");
+}
+
+static void test_sequence_chunk_transport_errors(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+
+    uint8_t step_a[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step_a[0], 100u, motor_wire(BW_WAVE_SINE, 200u, 10u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    BW_TEST_ASSERT(send_simple(&ctrl, 1u, BW_OP_SEQ_CLEAR, 10u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 2u, 0u, 1u, step_a, 10u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 3u, BW_LOOP_FOREVER, 0u, 10u, rb, &rf, &rl) == BW_ERR_OK);
+
+    /* Build a multi-chunk SEQ_APPEND frame for a new step. */
+    uint8_t step_b[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step_b[0], 200u, motor_wire(BW_WAVE_TRIANGLE, 250u, 6u, 0u, 50u),
+                   motor_off(50u), motor_off(50u));
+    uint8_t append_payload[3 + BW_PROTO_STEP_LEN];
+    append_payload[0] = BW_OP_SEQ_APPEND;
+    append_payload[1] = 0u;
+    append_payload[2] = 1u;
+    memcpy(append_payload + 3, step_b[0], BW_PROTO_STEP_LEN);
+    uint8_t frame[BW_MAX_FRAME_LEN];
+    uint16_t frame_len = 0u;
+    BW_TEST_ASSERT(bw_proto_encode_frame(BW_PROTO_FRAME_COMMAND, 40u,
+                                         append_payload, sizeof(append_payload),
+                                         frame, (uint16_t)sizeof(frame), &frame_len));
+    BW_TEST_ASSERT(bw_proto_chunk_count(frame_len) >= 2u);
+    uint8_t chunks[8][BW_ATT_SAFE_PAYLOAD];
+    uint16_t chunk_lens[8];
+    uint16_t nchunks = bw_proto_chunk_count(frame_len);
+    BW_TEST_ASSERT(nchunks >= 2u && nchunks <= 8u);
+    for (uint16_t i = 0u; i < nchunks; i++) {
+        BW_TEST_ASSERT(bw_proto_make_chunk(frame, frame_len, i, chunks[i],
+                                           &chunk_lens[i]));
+    }
+
+    bw_proto_reassembler_t reasm;
+    bw_proto_reassembler_reset(&reasm);
+    uint8_t out[BW_MAX_FRAME_LEN];
+    uint16_t out_len = 0u;
+    bw_proto_feed_result_t fr = bw_proto_reassembler_feed(
+        &reasm, chunks[0], chunk_lens[0], 100u, out, (uint16_t)sizeof(out),
+        &out_len);
+    BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_NEED_MORE);
+    {
+        bw_sequencer_status_t sq;
+        bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+        BW_TEST_ASSERT(sq.staging_step_count == 0u);
+        BW_TEST_ASSERT(sq.active_step_count == 1u);
+    }
+
+    /* Out-of-order chunk: ERR_CHUNK_ORDER response, no frame applied. */
+    fr = bw_proto_reassembler_feed(&reasm, chunks[nchunks - 1u],
+                                   chunk_lens[nchunks - 1u], 105u, out,
+                                   (uint16_t)sizeof(out), &out_len);
+    BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_ERROR);
+    BW_TEST_ASSERT(fr.error_code == BW_ERR_CHUNK_ORDER);
+    BW_TEST_ASSERT(fr.has_seq && fr.seq == 40u);
+    BW_TEST_ASSERT(fr.has_opcode && fr.opcode == BW_OP_SEQ_APPEND);
+    uint8_t eresp[BW_MAX_FRAME_LEN];
+    size_t eresp_len = 0u;
+    BW_TEST_ASSERT(bw_control_process_chunk_error(
+                       &ctrl, fr.error_code, fr.has_seq, fr.seq,
+                       fr.has_opcode, fr.opcode, eresp, sizeof(eresp),
+                       &eresp_len) == (uint8_t)BW_ERR_OK);
+    bw_proto_frame_t ef;
+    bw_proto_frame_error_t eferr;
+    BW_TEST_ASSERT(bw_proto_decode_frame(eresp, (uint16_t)eresp_len, &ef, &eferr));
+    BW_TEST_ASSERT(ef.seq == 40u && ef.payload[0] == BW_OP_SEQ_APPEND &&
+                   ef.payload[1] == BW_ERR_CHUNK_ORDER);
+    {
+        bw_sequencer_status_t sq;
+        bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+        BW_TEST_ASSERT(sq.staging_step_count == 0u);
+        BW_TEST_ASSERT(sq.active_step_count == 1u);
+    }
+
+    /* Corrupt CRC frame delivered complete: ERR_BAD_FRAME, state unchanged. */
+    uint8_t bad_frame[BW_MAX_FRAME_LEN];
+    memcpy(bad_frame, frame, frame_len);
+    bad_frame[frame_len - 1u] ^= 0xFFu;
+    bw_proto_reassembler_reset(&reasm);
+    for (uint16_t i = 0u; i < nchunks; i++) {
+        uint8_t cbuf[BW_ATT_SAFE_PAYLOAD];
+        uint16_t clen = 0u;
+        BW_TEST_ASSERT(bw_proto_make_chunk(bad_frame, frame_len, i, cbuf, &clen));
+        fr = bw_proto_reassembler_feed(&reasm, cbuf, clen, 200u + i, out,
+                                       (uint16_t)sizeof(out), &out_len);
+        if (i + 1u < nchunks) {
+            BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_NEED_MORE);
+        } else {
+            BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_COMPLETE);
+        }
+    }
+    size_t rlen = 0u;
+    BW_TEST_ASSERT(bw_control_process_frame(&ctrl, out, out_len, 210u, rb,
+                                            sizeof(rb), &rlen) == (uint8_t)BW_ERR_OK);
+    BW_TEST_ASSERT(bw_proto_decode_frame(rb, (uint16_t)rlen, &rf, &eferr));
+    BW_TEST_ASSERT(rf.seq == 40u && rf.payload[0] == BW_OP_SEQ_APPEND &&
+                   rf.payload[1] == BW_ERR_BAD_FRAME);
+    {
+        bw_sequencer_status_t sq;
+        bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+        BW_TEST_ASSERT(sq.staging_step_count == 0u);
+        BW_TEST_ASSERT(sq.active_step_count == 1u);
+    }
+
+    /* Valid chunked reassembly is applied and staging changes only. */
+    bw_proto_reassembler_reset(&reasm);
+    for (uint16_t i = 0u; i < nchunks; i++) {
+        fr = bw_proto_reassembler_feed(&reasm, chunks[i], chunk_lens[i],
+                                       300u + i, out, (uint16_t)sizeof(out),
+                                       &out_len);
+        if (i + 1u < nchunks) {
+            BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_NEED_MORE);
+        } else {
+            BW_TEST_ASSERT(fr.status == BW_PROTO_FEED_COMPLETE);
+        }
+    }
+    BW_TEST_ASSERT(bw_control_process_frame(&ctrl, out, out_len, 310u, rb,
+                                            sizeof(rb), &rlen) == (uint8_t)BW_ERR_OK);
+    BW_TEST_ASSERT(bw_proto_decode_frame(rb, (uint16_t)rlen, &rf, &eferr));
+    BW_TEST_ASSERT(rf.payload[0] == BW_OP_SEQ_APPEND && rf.payload[1] == BW_ERR_OK);
+    {
+        bw_sequencer_status_t sq;
+        bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+        BW_TEST_ASSERT(sq.staging_step_count == 1u);
+        BW_TEST_ASSERT(sq.active_step_count == 1u);
+        BW_TEST_ASSERT(sq.loop_mode == BW_SEQ_LOOP_FOREVER);
+    }
+
+    BW_TEST_PASS("chunked sequence upload error paths preserve active table");
+}
+
+static void test_sequence_notifications_and_lease_exemption(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+    uint8_t notify[BW_MAX_FRAME_LEN];
+    size_t notify_len = 0u;
+
+    uint8_t step[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step[0], 100u, motor_wire(BW_WAVE_SINE, 200u, 10u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    BW_TEST_ASSERT(send_simple(&ctrl, 1u, BW_OP_SEQ_CLEAR, 1000u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 2u, 0u, 1u, step, 1000u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 3u, BW_LOOP_FOREVER, 0u, 1000u, rb, &rf, &rl) == BW_ERR_OK);
+    /* Drain the coalesced command status; CTest time starts at 1000 ms. */
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1000u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.seq == 0u);
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_IDLE);
+        BW_TEST_ASSERT(st[5] == BW_LOOP_FOREVER);
+        BW_TEST_ASSERT(rd_le16(st + 8) == 1u);
+        BW_TEST_ASSERT(rd_le16(st + 10) == 0xFFFFu);
+    }
+
+    BW_TEST_ASSERT(send_simple(&ctrl, 4u, BW_OP_SEQ_START, 1100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1100u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.seq == 1u);
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+        BW_TEST_ASSERT(st[1] == (BW_STATUS_FLAG_RUN_LATCH | BW_STATUS_FLAG_LEASE_ACTIVE));
+        BW_TEST_ASSERT(st[5] == BW_LOOP_FOREVER);
+        BW_TEST_ASSERT(rd_le16(st + 8) == 1u);
+        BW_TEST_ASSERT(rd_le16(st + 10) == 0u);
+        BW_TEST_ASSERT(rd_le32(st + 12) == 0u);
+        BW_TEST_ASSERT(rd_le16(st + 16) == 3000u);
+    }
+
+    /* Render one 100 ms step (1600 samples) in 10 ms blocks: wraps once. */
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1599u, notify, sizeof(notify), &notify_len) == false);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1600u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.seq == 2u);
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+        BW_TEST_ASSERT(rd_le32(st + 12) == 1u);
+        BW_TEST_ASSERT(rd_le16(st + 10) == 0u);
+    }
+    /* Progress throttled to 500 ms: no notification at 1700/2099, yes at 2100. */
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1700u, notify, sizeof(notify), &notify_len) == false);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 2099u, notify, sizeof(notify), &notify_len) == false);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 2100u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.seq == 3u);
+
+    /* Lease expiry while SEQUENCE: no silence, playback continues, status
+     * reports lease inactive. Lease was last refreshed at 1100 -> 4100. */
+    bw_control_tick(&ctrl, 4099u);
+    BW_TEST_ASSERT(ctrl.lease_active);
+    bw_control_tick(&ctrl, 4100u);
+    BW_TEST_ASSERT(!ctrl.lease_active);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    bw_sequencer_status_t sq;
+    bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+    BW_TEST_ASSERT(sq.state == BW_SEQ_STATE_PLAYING);
+    BW_TEST_ASSERT(sq.loops_completed == 2u);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 4100u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+        BW_TEST_ASSERT(st[1] == BW_STATUS_FLAG_RUN_LATCH);
+        BW_TEST_ASSERT(rd_le16(st + 16) == 0u);
+        BW_TEST_ASSERT(rd_le32(st + 12) == 2u);
+    }
+
+    /* Disconnect while SEQUENCE: playback continues and loops. */
+    bw_control_disconnect(&ctrl, 4200u);
+    BW_TEST_ASSERT(!ctrl.connected);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&ctrl, ch, 160u);
+    }
+    bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+    BW_TEST_ASSERT(sq.state == BW_SEQ_STATE_PLAYING);
+    BW_TEST_ASSERT(sq.loops_completed == 3u);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 4300u, notify, sizeof(notify), &notify_len) == false);
+
+    /* Reconnect: sequence is still playing, status reports it; GET_STATUS
+     * returns mode=SEQUENCE with preserved step/loop counts. */
+    bw_control_connect(&ctrl, 5000u);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    bw_control_set_notifications(&ctrl, true);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 5000u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.seq == 5u);
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+        BW_TEST_ASSERT(rd_le32(st + 12) == 3u);
+        BW_TEST_ASSERT(rd_le16(st + 16) == 3000u);
+    }
+    BW_TEST_ASSERT(send_simple(&ctrl, 5u, BW_OP_GET_STATUS, 5000u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload[0] == BW_OP_GET_STATUS && rf.payload[1] == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload_len == 2u + BW_PROTO_STATUS_LEN);
+    {
+        const uint8_t *st = rf.payload + 2u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+        BW_TEST_ASSERT(st[5] == BW_LOOP_FOREVER);
+        BW_TEST_ASSERT(rd_le16(st + 8) == 1u);
+        BW_TEST_ASSERT(rd_le16(st + 10) == 0u);
+    }
+
+    /* Later live preemption command refreshes the lease and leaves SEQUENCE. */
+    BW_TEST_ASSERT(send_set_run(&ctrl, 6u, 1u, 50u, 5100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+    bw_control_tick(&ctrl, 8100u);
+    BW_TEST_ASSERT(!ctrl.lease_active);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+
+    BW_TEST_PASS("sequence notification throttling, lease exemption and reconnect");
+}
+
+static void test_sequence_natural_end_notification(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+    uint8_t notify[BW_MAX_FRAME_LEN];
+    size_t notify_len = 0u;
+    uint8_t step[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step[0], 10u, motor_wire(BW_WAVE_SINE, 200u, 10u, 0u, 20u),
+                   motor_off(20u), motor_off(20u));
+    BW_TEST_ASSERT(send_simple(&ctrl, 1u, BW_OP_SEQ_CLEAR, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 2u, 0u, 1u, step, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 3u, BW_LOOP_ONCE, 0u, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_simple(&ctrl, 4u, BW_OP_SEQ_START, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 100u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    BW_TEST_ASSERT(rf.payload[1] == BW_MODE_SEQUENCE);
+
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    for (unsigned i = 0u; i < 40u; i++) {
+        bw_control_render(&ctrl, ch, 160u); /* 6400 samples > 160 step + fade */
+    }
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(ctrl.status_dirty);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 200u, notify, sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(decode_status_notification(notify, notify_len, &rf));
+    {
+        const uint8_t *st = rf.payload + 1u;
+        BW_TEST_ASSERT(st[0] == BW_MODE_IDLE);
+        BW_TEST_ASSERT(rd_le16(st + 8) == 1u);   /* active table preserved */
+        BW_TEST_ASSERT(rd_le16(st + 10) == 0xFFFFu);
+        BW_TEST_ASSERT(rd_le32(st + 12) == 1u);
+    }
+    BW_TEST_ASSERT(all_zero(&g_ch[0][0], 160u));
+
+    BW_TEST_PASS("natural sequence end transitions to IDLE and notifies");
+}
+
+static void test_sequence_preemption_transitions(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+
+    uint8_t step[1][BW_PROTO_STEP_LEN];
+    make_step_wire(step[0], 1000u,
+                   motor_wire(BW_WAVE_SINE, 400u, 10u, 0u, 20u),
+                   motor_wire(BW_WAVE_TRIANGLE, 250u, 8u, 0u, 20u),
+                   motor_off(20u));
+    BW_TEST_ASSERT(send_simple(&ctrl, 1u, BW_OP_SEQ_CLEAR, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_append(&ctrl, 2u, 0u, 1u, step, 100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_commit(&ctrl, 3u, BW_LOOP_FOREVER, 0u, 100u, rb, &rf, &rl) == BW_ERR_OK);
+
+    /* Live targets before sequence. */
+    BW_TEST_ASSERT(send_set_motor(&ctrl, 4u, 1u,
+                                  motor_wire(BW_WAVE_SINE, 200u, 20u, 90u, 50u),
+                                  100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(send_set_motor(&ctrl, 5u, 2u,
+                                  motor_wire(BW_WAVE_TRIANGLE, 300u, 15u, 0u, 60u),
+                                  100u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    for (unsigned cycle = 0u; cycle < 5u; cycle++) {
+        /* Live -> sequence on each iteration. */
+        BW_TEST_ASSERT(send_simple(&ctrl, 10u + cycle, BW_OP_SEQ_START, 200u,
+                                   rb, &rf, &rl) == BW_ERR_OK);
+        BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+        for (unsigned i = 0u; i < 4u; i++) {
+            bw_control_render(&ctrl, ch, 160u); /* 640 samples into step */
+        }
+        if (cycle == 0u) {
+            /* Preempt via SET_MOTOR: updated motor uses command ramp,
+             * others keep stored live targets; table preserved. */
+            BW_TEST_ASSERT(send_set_motor(&ctrl, 20u, 1u,
+                                          motor_wire(BW_WAVE_SINE, 220u, 18u, 0u, 100u),
+                                          300u, rb, &rf, &rl) == BW_ERR_OK);
+            BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+            bw_proto_status_t st;
+            bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+            BW_TEST_ASSERT(st.motors[0].frequency_hz == 220u);
+            BW_TEST_ASSERT(st.motors[0].ramp_ms == 100u);
+            BW_TEST_ASSERT(st.motors[1].frequency_hz == 300u);
+            BW_TEST_ASSERT(st.seq_step_count == 1u);
+            BW_TEST_ASSERT(st.seq_loop_mode == BW_LOOP_FOREVER);
+            BW_TEST_ASSERT(st.seq_current_step == 0xFFFFu);
+        } else if (cycle == 1u) {
+            BW_TEST_ASSERT(send_set_global(&ctrl, 21u, 80u, 0u, 100u, 300u,
+                                           rb, &rf, &rl) == BW_ERR_OK);
+            BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+            bw_proto_status_t st;
+            bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+            BW_TEST_ASSERT(st.master_amplitude_pct == 80u);
+            BW_TEST_ASSERT(st.seq_step_count == 1u);
+        } else if (cycle == 2u) {
+            BW_TEST_ASSERT(send_set_run(&ctrl, 22u, 1u, 100u, 300u, rb, &rf,
+                                        &rl) == BW_ERR_OK);
+            BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+        } else if (cycle == 3u) {
+            BW_TEST_ASSERT(send_set_run(&ctrl, 23u, 0u, 100u, 300u, rb, &rf,
+                                        &rl) == BW_ERR_OK);
+            BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_STOPPED);
+            bw_proto_status_t st;
+            bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+            BW_TEST_ASSERT((st.flags & BW_STATUS_FLAG_RUN_LATCH) == 0u);
+            BW_TEST_ASSERT(st.seq_step_count == 1u);
+        } else {
+            BW_TEST_ASSERT(send_all_stop(&ctrl, 24u, 200u, 300u, rb, &rf,
+                                         &rl) == BW_ERR_OK);
+            BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_STOPPED);
+        }
+        bw_sequencer_status_t sq;
+        bw_sequencer_status(&ctrl.exec.sequencer, &sq);
+        BW_TEST_ASSERT(sq.state != BW_SEQ_STATE_PLAYING);
+        BW_TEST_ASSERT(sq.active_step_count == 1u);
+        BW_TEST_ASSERT(sq.loop_mode == BW_SEQ_LOOP_FOREVER);
+        const bw_motor_params_t *m0 =
+            bw_synth_motor_params(&ctrl.exec.synth, 0u);
+        BW_TEST_ASSERT(m0 != NULL);
+        BW_TEST_ASSERT(m0->waveform != BW_WAVEFORM_OFF);
+    }
+
+    /* From SEQUENCE, SEQ_STOP returns to IDLE and preserves table. */
+    BW_TEST_ASSERT(send_simple(&ctrl, 30u, BW_OP_SEQ_START, 400u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT(send_simple(&ctrl, 31u, BW_OP_SEQ_STOP, 400u, rb, &rf, &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    bw_proto_status_t st;
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+    BW_TEST_ASSERT((st.flags & BW_STATUS_FLAG_RUN_LATCH) != 0u);
+    BW_TEST_ASSERT(st.seq_step_count == 1u);
+    BW_TEST_ASSERT(st.seq_current_step == 0xFFFFu);
+
+    BW_TEST_PASS("live/sequence preemption transitions match protocol");
 }
 
 typedef struct {
@@ -402,6 +1211,17 @@ typedef struct {
 static const test_case_t tests[] = {
     {"control_fixture_matrix", test_fixture_matrix},
     {"control_deferred_and_errors", test_deferred_and_errors},
+    {"control_sequence_command_fixtures", test_sequence_command_fixtures},
+    {"control_sequence_upload_errors_and_atomic_commit",
+     test_sequence_upload_errors_and_atomic_commit},
+    {"control_sequence_chunk_transport_errors",
+     test_sequence_chunk_transport_errors},
+    {"control_sequence_notifications_and_lease_exemption",
+     test_sequence_notifications_and_lease_exemption},
+    {"control_sequence_natural_end_notification",
+     test_sequence_natural_end_notification},
+    {"control_sequence_preemption_transitions",
+     test_sequence_preemption_transitions},
     {"control_lease_and_throttle", test_lease_and_status_throttle},
     {"control_sync_link_epoch", test_sync_link_epoch},
     {"control_no_dynamic_allocation", test_no_dynamic_allocation},
