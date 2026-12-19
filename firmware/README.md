@@ -5,16 +5,23 @@ ESP-IDF (C11) firmware for BlueWave, targeting the **WeAct Studio ESP32-S3 Core 
 
 This directory is the ESP-IDF project. By default `main/` runs the BLE GATT live-control
 firmware (`BW_APP_MODE=ble`): NimBLE service/characteristics from `docs/protocol.md`,
-chunked command transport, host-tested command codec/executor and lease/disconnect safety
-on the F1 `std_bringup` output profile (standard Philips 2-slot I2S, 16 kHz, 16-bit mono
-left slot on GPIO4/5/6, `active_mask=0x01`, motor 1 only). The F1 self-running sine-sweep
-bring-up app remains available with `-DBW_APP_MODE=std_bringup`. The pure synth engine
-(F2), pure 128-step sequence engine (F3), and protocol/executor modules are implemented,
-including sequence upload/commit/start/stop/status and autonomous playback wired through the
-ble_srv executor (`docs/protocol.md` sections 6.3 and 7.3), and NVS preset persistence plus
-validated power-up autoplay (`docs/protocol.md` section 7.4, issue #18). The NVS partition is
-256 KiB (see `partitions.csv`) and the dedicated namespace is `bw_presets`; remaining I2S profile
-selection is still a compile stub owned by later issues.
+chunked command transport, host-tested command codec/executor and lease/disconnect safety.
+The output backend is selected at compile time with `BW_I2S_PROFILE`:
+
+- `std_bringup` (default): standard Philips 2-slot I2S, 16 kHz, 16-bit mono left slot on
+  GPIO4/5/6, `active_mask=0x01` (motor 1 only).
+- `tdm8_16`: one I2S bus in 8 x 16-bit TDM, 16 kHz, PCM-short 1-BCLK WS pulse, 128 BCLK per
+  frame (2.048 MHz BCLK), slots 0-2 enabled for motors 1-3, inactive slots 3-7 zeroed by
+  the transmitter, `active_mask=0x07` (same GPIO4/5/6, no MCLK).
+
+Both profiles share the same three-voice synth render seam and BLE/protocol stack. The F1
+self-running sine-sweep bring-up app remains available with `-DBW_APP_MODE=std_bringup`
+(requires `BW_I2S_PROFILE=std_bringup`). The pure synth engine (F2), pure 128-step sequence
+engine (F3), and protocol/executor modules are implemented, including sequence
+upload/commit/start/stop/status and autonomous playback wired through the ble_srv executor
+(`docs/protocol.md` sections 6.3 and 7.3), and NVS preset persistence plus validated power-up
+autoplay (`docs/protocol.md` section 7.4, issue #18). The NVS partition is 256 KiB (see
+`partitions.csv`) and the dedicated namespace is `bw_presets`.
 Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
 and `docs/05-hardware.md`).
 
@@ -48,10 +55,19 @@ idf.py build
 ```
 
 `BW_APP_MODE` selects the app profile at configure time: `ble` (default) or `std_bringup`
-(e.g. `idf.py -DBW_APP_MODE=std_bringup build`). Build outputs go to `firmware/build/`
-(ignored by git). If you change `sdkconfig.defaults`, remove the local
-`firmware/sdkconfig` before re-running `idf.py set-target esp32s3` to apply new defaults
-cleanly.
+(e.g. `idf.py -DBW_APP_MODE=std_bringup build`). `BW_I2S_PROFILE` selects the output
+profile: `std_bringup` (default) or `tdm8_16`:
+
+```sh
+idf.py -DBW_I2S_PROFILE=tdm8_16 build
+idf.py -DBW_I2S_PROFILE=std_bringup build
+```
+
+The profile is compiled into the firmware and reported in `DeviceInfo`/`Status`
+(`active_mask` `0x07` for `tdm8_16`, `0x01` for `std_bringup`) and in the boot log.
+Build outputs go to `firmware/build/` (ignored by git). If you change `sdkconfig.defaults`,
+remove the local `firmware/sdkconfig` before re-running `idf.py set-target esp32s3` to apply
+new defaults cleanly.
 
 ## Flash and monitor
 
@@ -61,18 +77,19 @@ Connect the WeAct N16R8 over USB, then from `firmware/`:
 idf.py -p <PORT> flash monitor
 ```
 
-Replace `<PORT>` with the board's serial port. The console runs at 115200 baud. The default
-BLE profile logs the I2S bring-up setup plus `GATT service ready; advertising as BlueWave`;
-in `std_bringup` mode it logs the compiled sweep configuration (profile, GPIO4/5/6, 16 kHz,
-16-bit left-slot layout, start frequency/amplitude, sweep list and version). Bring-up
-constants are in `main/bringup_config.h`; edit and reflash to change them. If flashing
-fails, hold BOOT, tap RESET, release BOOT to enter download mode, then retry.
+Replace `<PORT>` with the board's serial port. The console runs at 115200 baud. The BLE app
+logs the compiled I2S profile, GPIO4/5/6, sample rate, slot layout/frame length, active
+mask and `GATT service ready; advertising as BlueWave`; in `std_bringup` app mode it also
+logs the compiled sweep configuration (profile, active mask, GPIO4/5/6, 16 kHz, 16-bit
+left-slot layout, start frequency/amplitude, sweep list and version). Bring-up constants
+are in `main/bringup_config.h`; edit and reflash to change them. If flashing fails, hold
+BOOT, tap RESET, release BOOT to enter download mode, then retry.
 
 ## Host tests
 
-Pure modules (`protocol`, `synth`, `sequencer`, `presets`) have CTest targets that build
-on the host with only CMake, a C11 compiler and CTest (no ESP-IDF needed). The minimal
-assertion harness is [`host/include/bw_test.h`](host/include/bw_test.h).
+Pure modules (`protocol`, `synth`, `sequencer`, `presets`, `i2s_out` frame packing) have
+CTest targets that build on the host with only CMake, a C11 compiler and CTest (no ESP-IDF
+needed). The minimal assertion harness is [`host/include/bw_test.h`](host/include/bw_test.h).
 
 From `firmware/`:
 
@@ -120,7 +137,7 @@ reconfigure with `-D...=OFF` (or remove `build/`) afterwards.
 | `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
 | `components/sequencer/` | Pure 128-step sequence engine (staging/active tables, looping, sample-accurate stepping) + host tests (F3) |
 | `components/presets/` | Pure BWP1 preset serialization/store, thin NVS adapter (`presets_nvs.c`) and host tests |
-| `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |
+| `components/i2s_out/` | Compile-time I2S output profiles (`std_bringup` / `tdm8_16`): pure frame packing/constants (`i2s_frame.c`) + ESP-IDF adapter (`i2s_out.c`) and host tests |
 | `components/ble_srv/` | NimBLE GATT transport adapter + pure live-command executor/lease state and host tests |
 | `host/` | Host-only CMake/CTest build and assertion header |
 | `partitions.csv` | Custom flash layout: 3 MiB app + 256 KiB NVS for presets (`docs/02` §3.6) |
