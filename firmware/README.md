@@ -3,11 +3,12 @@
 ESP-IDF (C11) firmware for BlueWave, targeting the **WeAct Studio ESP32-S3 Core N16R8**
 (ESP32-S3-WROOM-1-N16R8: 16 MB flash, 8 MB octal PSRAM) with target `esp32s3`.
 
-This directory is the F0 scaffold: component boundaries, build configuration, host test
-harness, and a boot-silent `app_main` that logs the version. Synth, protocol, sequencer,
-presets, I2S and BLE logic are compile stubs owned by later issues; pin/wiring and
-architecture rules live in `docs/` (start with `docs/02-architecture.md` and
-`docs/05-hardware.md`).
+This directory is the ESP-IDF project. `main/` currently runs the F1 single-motor
+bring-up firmware (`std_bringup`: standard Philips 2-slot I2S, 16 kHz, 16-bit mono in the
+left slot on GPIO4/5/6, faded sine sweep at a conservative <= 10 % amplitude). Synth,
+protocol, sequencer, presets, I2S and BLE component stubs are owned by later issues;
+pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
+and `docs/05-hardware.md`).
 
 ## Toolchain pin
 
@@ -50,9 +51,12 @@ Connect the WeAct N16R8 over USB, then from `firmware/`:
 idf.py -p <PORT> flash monitor
 ```
 
-Replace `<PORT>` with the board's serial port. On the scaffold, `app_main` only logs
-`BlueWave <version> booting silent (scaffold)` and never initialises I2S, so motors stay
-silent. Motor-facing bring-up starts in F1.
+Replace `<PORT>` with the board's serial port. The console runs at 115200 baud and logs
+the compiled `std_bringup` configuration at boot (profile, GPIO4/5/6, 16 kHz, 16-bit
+left-slot layout, start frequency/amplitude, sweep list and version). Bring-up constants
+(frequency, amplitude, ramp, sweep list/dwell/gap) are in `main/bringup_config.h`; edit
+and reflash to change them. If flashing fails, hold BOOT, tap RESET, release BOOT to enter
+download mode, then retry.
 
 ## Host tests
 
