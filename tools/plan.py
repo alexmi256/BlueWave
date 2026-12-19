@@ -342,9 +342,14 @@ withdrawn; this issue is not a gate for {{H3}}, firmware or mechanics.
 
 ## Owner decision
 
-FOSTER 643235 (DualSense voice-coil actuator) remains unmeasured: no public datasheet exists,
-and DCR, impedance, dimensions, mass and markings are not bench-measured. Keep the conservative
-assumptions below and use empirical checks instead of a measurement pass.
+FOSTER 643235 (DualSense voice-coil actuator) has no public datasheet; impedance, dimensions, mass,
+markings and thermal limits are not bench-measured. Keep the conservative assumptions below and
+use empirical checks instead of a measurement pass.
+
+Factual note (2026-12-18; recorded in docs/05-hardware.md and docs/01-research-findings.md): the
+owner separately measured coil DC resistance with a 2-wire DMM as 5.1–5.5 ohm across 3 motors
+(probe-lead offset not recorded/zeroed; 4th motor and terminal-to-frame insulation not reported).
+This closed decision record and its scope otherwise remain unchanged.
 
 ## Conservative assumptions in use
 
@@ -508,11 +513,16 @@ what {{F4}} validates on the bench.
         "body": """## Context
 
 Sand patterns need sustained drive, and voice coils heat. The reference Foster 639897 is rated
-1.0 Vrms into 5.7 ohm (0.175 W); FOSTER 643235 is unmeasured ({{H1}} is a closed as-not-planned
-decision record; no multimeter bench pass). Firmware must enforce a conservative ceiling (R8),
-starting at <= 10 % digital amplitude. This issue replaces the provisional drive constants used
-by {{F1}} and {{F2}} with empirical on-device temperature checks and chosen ceiling constants,
-without requiring multimeter bench measurements.
+1.0 Vrms into 5.7 ohm (0.175 W). Owner-measured FOSTER 643235 coil DC resistance is 5.1–5.5 ohm
+across 3 motors (2-wire DMM, 2026-12-18; probe-lead offset not recorded/zeroed; 4th motor and
+terminal-frame insulation not reported): at 1.0 Vrms P = V^2/R is 0.182–0.196 W (+4–12 % vs
+0.175 W), and the same 0.175 W continuous reference corresponds to Vrms = sqrt(0.175 * R) =
+0.945–0.981 V. The 639897 reference remains the provisional drive reference (≈5–12 % delta
+bracket); 643235 resonance/frequency response and rated power are still unverified ({{H1}} is a
+closed as-not-planned decision record for the other measurement scope). Firmware must enforce a
+conservative ceiling (R8), starting at <= 10 % digital amplitude. This issue replaces the
+provisional drive constants used by {{F1}} and {{F2}} with empirical on-device temperature checks
+and chosen ceiling constants, without requiring further multimeter bench measurements.
 
 ## Scope
 
