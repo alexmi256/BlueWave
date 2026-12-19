@@ -1293,6 +1293,32 @@ export function mountSequenceEditor({
     return 'opened';
   }
 
+  function quickPatternRefusalMessage(name, reason) {
+    switch (reason) {
+      case 'busy':
+        return `Quick pattern “${name}” was not started because another upload or operation is already in progress. The editor steps were replaced locally; use Restore previous steps or retry after it finishes.`;
+      case 'disconnected':
+        return `Quick pattern “${name}” was not started because the device is disconnected. The editor steps were replaced locally; reconnect and try again, or use Restore previous steps.`;
+      case 'not-ready':
+        return `Quick pattern “${name}” was not started because device info/status is not loaded yet. The editor steps were replaced locally; wait for the device and try again, or use Restore previous steps.`;
+      default:
+        return '';
+    }
+  }
+
+  function applyQuickPatternCallbackResult(name, nextSequence, appResult) {
+    if (!appResult || appResult.ok !== false || !appResult.reason) {
+      return appResult;
+    }
+    const message = quickPatternRefusalMessage(name, appResult.reason);
+    if (message && store.getState().sequence === nextSequence) {
+      store.setState({
+        sequenceUpload: createIdleUploadState({ message }),
+      });
+    }
+    return appResult;
+  }
+
   function executeQuickPattern(id) {
     const state = store.getState();
     const view = buildSequenceViewModel(state);
@@ -1348,17 +1374,29 @@ export function mountSequenceEditor({
         });
         if (callbackResult && typeof callbackResult.then === 'function') {
           return callbackResult
-            .then((resolved) => ({
-              ok: resolved ? resolved.ok !== false : true,
-              result: generated,
-              sequence: next,
-              appResult: resolved ?? null,
-            }))
+            .then((resolved) => {
+              const appResult = applyQuickPatternCallbackResult(
+                info.name,
+                next,
+                resolved ?? null,
+              );
+              return {
+                ok: appResult ? appResult.ok !== false : true,
+                result: generated,
+                sequence: next,
+                appResult,
+              };
+            })
             .catch((err) => {
               store.setState({ error: describeError(err) });
               return { ok: false, error: err, result: generated, sequence: next };
             });
         }
+        callbackResult = applyQuickPatternCallbackResult(
+          info.name,
+          next,
+          callbackResult,
+        );
       } catch (err) {
         store.setState({ error: describeError(err) });
         return { ok: false, error: err, result: generated, sequence: next };
@@ -1843,7 +1881,9 @@ export function mountSequenceEditor({
           ? 'SEQ_COMMIT is atomic and cannot be cancelled once sent.'
           : view.upload.phase === 'start'
             ? 'SEQ_COMMIT already succeeded; wait for SEQ_START/status to finish.'
-            : '';
+            : view.upload.phase === 'committed'
+              ? 'SEQ_COMMIT already succeeded; wait for the status refresh to finish.'
+              : '';
     }
     const showProgress = view.uploading || Boolean(view.uploadMessage);
     setHidden(els.progressWrap, !showProgress);

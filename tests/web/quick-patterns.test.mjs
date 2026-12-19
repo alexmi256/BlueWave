@@ -350,7 +350,7 @@ function makeQuickEditorDocument({ emptyContainer = true } = {}) {
   return { doc, elements, quickContainer };
 }
 
-function makeQuickEditorHarness(initial = {}) {
+function makeQuickEditorHarness(initial = {}, options = {}) {
   const { doc, elements, quickContainer } = makeQuickEditorDocument();
   const store = createStore({
     connection: 'disconnected',
@@ -376,7 +376,10 @@ function makeQuickEditorHarness(initial = {}) {
           resolver(resolve);
         });
       }
-      return { ok: true };
+      if (typeof options.quickResult === 'function') {
+        return options.quickResult(request);
+      }
+      return options.quickResult ?? { ok: true };
     },
     download: () => {},
   });
@@ -652,6 +655,48 @@ test('quick pattern methods guard disconnected/busy states and unknown ids witho
   }
 });
 
+test('quick pattern reports a plain refusal message when the app callback reports busy', async () => {
+  const h = makeQuickEditorHarness(
+    {
+      connection: 'connected',
+      deviceInfo: INFO,
+      status: status(),
+    },
+    {
+      quickResult: async () => ({ ok: false, reason: 'busy' }),
+    },
+  );
+  try {
+    const result = await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.PULSE_BUZZ);
+    assert.equal(result.ok, false);
+    assert.equal(h.requests.length, 1);
+    const state = h.store.getState();
+    assert.equal(state.sequence.loop_mode, LOOP_MODE.FOREVER);
+    assert.equal(state.sequence.loop_count, 0);
+    assert.equal(state.sequence.steps.length, 1);
+    assert.equal(state.sequenceUpload.active, false);
+    assert.match(
+      state.sequenceUpload.message,
+      /Quick pattern “Pulse buzz” was not started because another upload or operation is already in progress/,
+    );
+    assert.match(
+      state.sequenceUpload.message,
+      /editor steps were replaced locally/,
+    );
+    assert.doesNotMatch(state.sequenceUpload.message, /uploading and starting/);
+    assert.equal(
+      h.elements.get('sequence-quick-pattern-restore-button').hidden,
+      false,
+    );
+    assert.equal(
+      h.elements.get('sequence-quick-pattern-restore-button').disabled,
+      false,
+    );
+  } finally {
+    h.unsubscribe();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // App end-to-end: upload -> commit -> start ordering, ACK/status gating, errors
 // ---------------------------------------------------------------------------
@@ -684,6 +729,7 @@ function makeFakeQuickGatt() {
     failNextStart: false,
     failNextStop: false,
     delayNextAppendMs: 0,
+    delayNextStatusMs: 0,
   };
   const assembler = new p.ChunkAssembler();
   const txListeners = new Set();
@@ -727,6 +773,11 @@ function makeFakeQuickGatt() {
           respond(p.ERR_OK, INFO);
           return;
         case OPCODE.GET_STATUS:
+          if (state.delayNextStatusMs > 0) {
+            const delay = state.delayNextStatusMs;
+            state.delayNextStatusMs = 0;
+            await sleepMs(delay);
+          }
           respond(p.ERR_OK, state.status);
           return;
         case OPCODE.LIST_PRESETS:
@@ -1057,6 +1108,71 @@ test('initApp quick loop runs upload -> commit -> SEQ_START -> status and suppor
     assert.deepEqual(opcodes().slice(-2), [OPCODE.SEQ_STOP, OPCODE.GET_STATUS]);
     assert.equal(app.store.getState().error, null);
     assert.equal(elements.get('sequence-stop-button').disabled, true);
+  } finally {
+    await cleanupApp(app);
+  }
+});
+
+test('initApp keeps quick-pattern controls locked while a committed upload refreshes device status', async () => {
+  const { fake, elements, app, opcodes } = await connectQuickApp();
+  try {
+    elements.get('sequence-add-step').dispatch('click');
+    const manualSequence = cloneSequence(app.store.getState().sequence);
+    assert.equal(manualSequence.steps.length, 1);
+    fake.state.delayNextStatusMs = 80;
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().sequenceUpload.phase === 'committed' &&
+        app.store.getState().sequenceUpload.active === true,
+      'post-commit status refresh window',
+    );
+    const during = app.store.getState();
+    assert.match(during.sequenceUpload.message, /Uploaded and committed 1 step/);
+    const quickButton = elements.get(
+      quickPatternButtonId(QUICK_PATTERN_IDS.PULSE_BUZZ),
+    );
+    assert.equal(quickButton.disabled, true);
+    assert.match(quickButton.title, /upload/i);
+    assert.match(
+      elements.get('sequence-quick-pattern-hint').textContent,
+      /upload/i,
+    );
+    const commandCount = fake.commands.length;
+    quickButton.dispatch('click');
+    assert.equal(
+      elements.get('sequence-quick-pattern-confirm-dialog').hidden,
+      true,
+    );
+    assert.deepEqual(app.store.getState().sequence, manualSequence);
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /Uploaded and committed 1 step/,
+    );
+    assert.equal(fake.commands.length, commandCount);
+
+    await waitUntil(
+      () =>
+        app.store.getState().sequenceUpload.active === false &&
+        app.store.getState().sequenceUpload.phase === 'idle',
+      'post-commit status refresh finished',
+    );
+    assert.equal(quickButton.disabled, false);
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /Uploaded and committed 1 step/,
+    );
+    assert.equal(
+      opcodes().filter((opcode) => opcode === OPCODE.SEQ_START).length,
+      0,
+    );
+    // Clicking now prompts because manual steps exist; it does not silently replace.
+    quickButton.dispatch('click');
+    assert.equal(
+      elements.get('sequence-quick-pattern-confirm-dialog').open,
+      true,
+    );
+    assert.deepEqual(app.store.getState().sequence, manualSequence);
   } finally {
     await cleanupApp(app);
   }

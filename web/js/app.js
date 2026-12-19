@@ -838,19 +838,25 @@ export function initApp(doc = document) {
         LOOP_MODE_LABELS[result.loop_mode] ?? String(result.loop_mode);
 
       if (!startAfterCommit) {
+        const successMessage = `Uploaded and committed ${result.stepCount} step(s) (${loopLabel}) on the device. The previous active sequence is replaced atomically.`;
+        token.phase = 'committed';
         store.setState({
-          sequenceUpload: createIdleUploadState({
-            message: `Uploaded and committed ${result.stepCount} step(s) (${loopLabel}) on the device. The previous active sequence is replaced atomically.`,
-          }),
+          sequenceUpload: {
+            ...createIdleUploadState({ message: successMessage }),
+            active: true,
+            phase: 'committed',
+          },
           error: null,
         });
-        token.phase = 'committed';
         const confirmedStatus = await refreshDeviceStatus();
         if (uploadToken !== token) return { ok: false, reason: 'stale' };
         if (session !== current || !current.connected) {
           throw sequenceDisconnectedError(OPCODE.GET_STATUS);
         }
         uploadToken = null;
+        store.setState({
+          sequenceUpload: createIdleUploadState({ message: successMessage }),
+        });
         return { ok: true, confirmedStatus, result };
       }
 
@@ -999,7 +1005,14 @@ export function initApp(doc = document) {
   function handleCancelUpload() {
     if (!uploadToken) return;
     const upload = store.getState().sequenceUpload;
-    if (upload && (upload.phase === 'commit' || upload.phase === 'start')) return;
+    if (
+      upload &&
+      (upload.phase === 'commit' ||
+        upload.phase === 'start' ||
+        upload.phase === 'committed')
+    ) {
+      return;
+    }
     uploadToken.aborted = true;
     store.setState({
       sequenceUpload: {

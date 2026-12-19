@@ -356,6 +356,7 @@ export function buildSequenceViewModel(state) {
     uploading &&
     upload.phase !== 'commit' &&
     upload.phase !== 'start' &&
+    upload.phase !== 'committed' &&
     !upload.cancelRequested;
   const presetBusy = Boolean(
     safe.presetLibrary && (safe.presetLibrary.busy || safe.presetLibrary.loading),
