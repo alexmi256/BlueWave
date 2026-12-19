@@ -18,7 +18,6 @@ import {
   PATTERN_ENV_SHAPE,
   PATTERN_FLAG,
   PATTERN_KIND,
-  PATTERN_RATE_SWELL_MIN_MHZ,
   WAVEFORM,
   normalizePatternParams,
 } from './protocol.js';
@@ -26,15 +25,14 @@ import { UI_FREQ_MAX_HZ } from './motor-controls.js';
 import {
   QUICK_PATTERN_CONFIGS,
   QUICK_PATTERN_IDS,
+  QUICK_PATTERN_LOOP_IDS,
   QuickPatternError,
 } from './quick-patterns.js';
 
 /** Pattern kinds exposed as one-click firmware patterns. */
-export const FIRMWARE_QUICK_PATTERN_IDS = Object.freeze(
-  Object.values(QUICK_PATTERN_IDS).filter(
-    (id) => id !== QUICK_PATTERN_IDS.MAX_AMP_TEST,
-  ),
-);
+export const FIRMWARE_QUICK_PATTERN_IDS = Object.freeze([
+  ...QUICK_PATTERN_LOOP_IDS,
+]);
 
 export const FIRMWARE_PATTERN_BANNER_TEXT =
   'Firmware pattern active — runs while connected (live lease); Stop pattern sends PATTERN_OFF. Disconnect or lease expiry ramps to silence.';
@@ -44,10 +42,6 @@ export const FIRMWARE_PATTERN_UNSUPPORTED_NOTE =
 
 export const FIRMWARE_PATTERN_PROBE_FAILED_NOTE =
   'Firmware pattern support probe failed; Quick patterns are unavailable.';
-
-const PING_ATTACK_MS = 5;
-const PING_DECAY_MS = 5;
-const GATE_EDGE_MS = 5;
 
 const WAVEFORM_LABELS = Object.freeze({
   [WAVEFORM.SINE]: 'Sine',
@@ -122,10 +116,6 @@ function fittedMask(options = {}) {
   return mask;
 }
 
-function pingSustainMs(onMs) {
-  return Math.max(0, onMs - PING_ATTACK_MS - PING_DECAY_MS);
-}
-
 function basePatternParams(config, motorMask) {
   return {
     kind: PATTERN_KIND.GATE,
@@ -150,21 +140,8 @@ function basePatternParams(config, motorMask) {
 
 function rawParamsFromQuickConfig(id, config, motorMask) {
   const base = basePatternParams(config, motorMask);
-  switch (id) {
-    case QUICK_PATTERN_IDS.PULSE_BUZZ:
-      // Continuous carrier: SWELL with depth 0 is a flat envelope.
-      return {
-        ...base,
-        kind: PATTERN_KIND.SWELL,
-        frequency_a_hz: config.frequency_hz,
-        rate_mhz: Math.max(
-          PATTERN_RATE_SWELL_MIN_MHZ,
-          Math.round(1_000_000 / config.on_ms),
-        ),
-        envelope_shape: PATTERN_ENV_SHAPE.SINE,
-        depth_pct: 0,
-      };
-    case QUICK_PATTERN_IDS.TWO_TONE_BEAT:
+  switch (config.firmware_kind) {
+    case PATTERN_KIND.BEAT:
       return {
         ...base,
         kind: PATTERN_KIND.BEAT,
@@ -173,62 +150,38 @@ function rawParamsFromQuickConfig(id, config, motorMask) {
         rate_mhz: 0,
         envelope_shape: 0,
       };
-    case QUICK_PATTERN_IDS.PING_TAP:
+    case PATTERN_KIND.PING:
       return {
         ...base,
         kind: PATTERN_KIND.PING,
         frequency_a_hz: config.frequency_hz,
-        flags: 0,
-        rate_mhz: Math.round(1_000_000 / (config.on_ms + config.off_ms)),
+        flags: config.firmware_flags ?? 0,
+        rate_mhz: config.rate_mhz,
         envelope_shape: 0,
-        attack_ms: PING_ATTACK_MS,
-        sustain_ms: pingSustainMs(config.on_ms),
-        decay_ms: PING_DECAY_MS,
+        attack_ms: config.attack_ms,
+        sustain_ms: config.sustain_ms,
+        decay_ms: config.decay_ms,
       };
-    case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB:
-    case QUICK_PATTERN_IDS.SLOW_THROB: {
-      const periodMs = config.on_ms + config.off_ms;
+    case PATTERN_KIND.GATE:
       return {
         ...base,
         kind: PATTERN_KIND.GATE,
         frequency_a_hz: config.frequency_hz,
-        rate_mhz: Math.round(1_000_000 / periodMs),
-        duty_pct: Math.round((config.on_ms / periodMs) * 100),
+        rate_mhz: config.rate_mhz,
+        duty_pct: config.duty_pct,
         envelope_shape: 0,
-        attack_ms: GATE_EDGE_MS,
+        attack_ms: config.attack_ms,
       };
-    }
-    case QUICK_PATTERN_IDS.SWELL: {
-      const periodMs = config.up_ms + config.down_ms;
-      const maxAmp = config.amp_max_pct > 0 ? config.amp_max_pct : 100;
-      const depth = Math.round(
-        (1 - Math.min(config.amp_min_pct, maxAmp) / maxAmp) * 100,
-      );
+    case PATTERN_KIND.SWELL:
       return {
         ...base,
         kind: PATTERN_KIND.SWELL,
-        frequency_a_hz: config.frequency_low_hz,
-        rate_mhz: Math.round(1_000_000 / periodMs),
-        envelope_shape: PATTERN_ENV_SHAPE.TRIANGLE,
-        depth_pct: Math.max(0, Math.min(100, depth)),
-        amplitude_pct: config.amp_max_pct,
+        frequency_a_hz: config.frequency_hz ?? config.frequency_low_hz,
+        rate_mhz: config.rate_mhz,
+        envelope_shape: config.envelope_shape ?? PATTERN_ENV_SHAPE.SINE,
+        depth_pct: config.depth_pct ?? 0,
+        amplitude_pct: config.amplitude_pct,
       };
-    }
-    case QUICK_PATTERN_IDS.HEARTBEAT: {
-      const cycleMs =
-        config.on_ms * 2 + config.gap_ms + config.rest_ms;
-      return {
-        ...base,
-        kind: PATTERN_KIND.PING,
-        frequency_a_hz: config.frequency_hz,
-        flags: PATTERN_FLAG.DOUBLE_TAP,
-        rate_mhz: Math.round(1_000_000 / cycleMs),
-        envelope_shape: 0,
-        attack_ms: PING_ATTACK_MS,
-        sustain_ms: pingSustainMs(config.on_ms),
-        decay_ms: PING_DECAY_MS,
-      };
-    }
     default:
       throw new QuickPatternError(
         `Quick pattern ${JSON.stringify(id)} has no firmware pattern mapping.`,

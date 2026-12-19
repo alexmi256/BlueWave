@@ -16,7 +16,13 @@
  * 100 %.
  */
 
-import { LOOP_MODE, WAVEFORM } from './protocol.js';
+import {
+  LOOP_MODE,
+  PATTERN_ENV_SHAPE,
+  PATTERN_FLAG,
+  PATTERN_KIND as FIRMWARE_PATTERN_KIND,
+  WAVEFORM,
+} from './protocol.js';
 import {
   PATTERN_KIND,
   PatternValidationError,
@@ -30,10 +36,14 @@ export const QUICK_PATTERN_IDS = Object.freeze({
   PULSE_BUZZ: 'pulse_buzz',
   TWO_TONE_BEAT: 'two_tone_beat',
   PING_TAP: 'ping_tap',
+  // Chug keeps the original id for config/state compatibility.
   PULSE_TRAIN_THROB: 'pulse_train_throb',
+  CHUG: 'pulse_train_throb',
   SLOW_THROB: 'slow_throb',
-  HEARTBEAT: 'heartbeat',
   SWELL: 'swell',
+  HEARTBEAT: 'heartbeat',
+  RUMBLE: 'rumble',
+  STUTTER: 'stutter',
   MAX_AMP_TEST: 'max_amp_test',
 });
 
@@ -63,59 +73,113 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     off_ms: 0,
     cycles: 1,
     amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
+    rate_mhz: 2000,
+    envelope_shape: PATTERN_ENV_SHAPE.SINE,
+    depth_pct: 0,
   }),
   [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: loopingConfig({
     kind: PATTERN_KIND.TWO_TONE,
-    tone_a_hz: 50,
-    tone_b_hz: 80,
+    tone_a_hz: 48,
+    tone_b_hz: 54,
     switch_ms: 150,
     steps: 16,
     amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.BEAT,
   }),
   [QUICK_PATTERN_IDS.PING_TAP]: loopingConfig({
     kind: PATTERN_KIND.PING,
-    frequency_hz: 65,
-    on_ms: 80,
-    off_ms: 220,
+    frequency_hz: 70,
+    on_ms: 25,
+    off_ms: 375,
     cycles: 8,
     amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.PING,
+    rate_mhz: 2500,
+    attack_ms: 2,
+    sustain_ms: 20,
+    decay_ms: 3,
   }),
   [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: loopingConfig({
     kind: PATTERN_KIND.PULSE_TRAIN,
-    frequency_hz: 65,
-    on_ms: 80,
-    off_ms: 40,
-    cycles: 20,
+    frequency_hz: 40,
+    on_ms: 125,
+    off_ms: 125,
+    cycles: 8,
     amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
+    rate_mhz: 4000,
+    duty_pct: 50,
+    attack_ms: 4,
   }),
   [QUICK_PATTERN_IDS.SLOW_THROB]: loopingConfig({
     kind: PATTERN_KIND.PULSE_TRAIN,
-    frequency_hz: 65,
-    on_ms: 200,
-    off_ms: 250,
+    frequency_hz: 55,
+    waveform: WAVEFORM.TRIANGLE,
+    on_ms: 233,
+    off_ms: 434,
     cycles: 8,
     amplitude_pct: 10,
-  }),
-  [QUICK_PATTERN_IDS.HEARTBEAT]: loopingConfig({
-    kind: PATTERN_KIND.HEARTBEAT,
-    frequency_hz: 65,
-    on_ms: 60,
-    gap_ms: 80,
-    rest_ms: 350,
-    cycles: 6,
-    amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
+    rate_mhz: 1500,
+    duty_pct: 35,
+    attack_ms: 8,
   }),
   [QUICK_PATTERN_IDS.SWELL]: loopingConfig({
     kind: PATTERN_KIND.SWELL,
     frequency_low_hz: 65,
     frequency_high_hz: 65,
-    up_ms: 800,
-    down_ms: 800,
+    up_ms: 416,
+    down_ms: 417,
     steps_up: 8,
     steps_down: 8,
-    amp_min_pct: 2,
+    amp_min_pct: 1,
     amp_max_pct: 10,
     amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
+    rate_mhz: 1200,
+    envelope_shape: PATTERN_ENV_SHAPE.TRIANGLE,
+    depth_pct: 90,
+  }),
+  [QUICK_PATTERN_IDS.HEARTBEAT]: loopingConfig({
+    kind: PATTERN_KIND.HEARTBEAT,
+    frequency_hz: 45,
+    on_ms: 85,
+    gap_ms: 290,
+    rest_ms: 290,
+    cycles: 6,
+    amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.PING,
+    firmware_flags: PATTERN_FLAG.DOUBLE_TAP,
+    rate_mhz: 1333,
+    attack_ms: 5,
+    sustain_ms: 70,
+    decay_ms: 10,
+  }),
+  [QUICK_PATTERN_IDS.RUMBLE]: loopingConfig({
+    kind: PATTERN_KIND.PULSE_TRAIN,
+    frequency_hz: 28,
+    waveform: WAVEFORM.TRIANGLE,
+    on_ms: 1000,
+    off_ms: 0,
+    cycles: 1,
+    amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.SWELL,
+    rate_mhz: 1000,
+    envelope_shape: PATTERN_ENV_SHAPE.SINE,
+    depth_pct: 0,
+  }),
+  [QUICK_PATTERN_IDS.STUTTER]: loopingConfig({
+    kind: PATTERN_KIND.PULSE_TRAIN,
+    frequency_hz: 90,
+    on_ms: 20,
+    off_ms: 80,
+    cycles: 10,
+    amplitude_pct: 10,
+    firmware_kind: FIRMWARE_PATTERN_KIND.GATE,
+    rate_mhz: 10000,
+    duty_pct: 20,
+    attack_ms: 2,
   }),
   [QUICK_PATTERN_IDS.MAX_AMP_TEST]: Object.freeze({
     kind: PATTERN_KIND.PULSE_TRAIN,
@@ -155,7 +219,7 @@ const QUICK_PATTERN_META = Object.freeze([
   }),
   Object.freeze({
     id: QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
-    name: 'Pulse train / throb',
+    name: 'Chug',
     actionLabel: QUICK_PATTERN_ACTION_LABEL,
     oneShot: false,
   }),
@@ -166,14 +230,26 @@ const QUICK_PATTERN_META = Object.freeze([
     oneShot: false,
   }),
   Object.freeze({
+    id: QUICK_PATTERN_IDS.SWELL,
+    name: 'Swell',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
     id: QUICK_PATTERN_IDS.HEARTBEAT,
     name: 'Heartbeat',
     actionLabel: QUICK_PATTERN_ACTION_LABEL,
     oneShot: false,
   }),
   Object.freeze({
-    id: QUICK_PATTERN_IDS.SWELL,
-    name: 'Swell',
+    id: QUICK_PATTERN_IDS.RUMBLE,
+    name: 'Rumble',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.STUTTER,
+    name: 'Stutter',
     actionLabel: QUICK_PATTERN_ACTION_LABEL,
     oneShot: false,
   }),
@@ -202,28 +278,51 @@ export const QUICK_PATTERN_ONE_SHOT_IDS = Object.freeze(
   QUICK_PATTERN_META.filter((entry) => entry.oneShot).map((entry) => entry.id),
 );
 
+function waveformName(waveform) {
+  if (waveform === WAVEFORM.TRIANGLE) return 'Triangle';
+  if (waveform === WAVEFORM.SINE) return 'Sine';
+  return 'Pulse';
+}
+
 function describeQuickPattern(id, config, ceilingPct) {
   switch (id) {
     case QUICK_PATTERN_IDS.PULSE_BUZZ:
-      return `${config.frequency_hz} Hz Pulse at ${config.amplitude_pct} % for ${config.on_ms} ms, looping continuously until stopped.`;
+      return `${config.frequency_hz} Hz Pulse continuous carrier for ${config.on_ms} ms at ${config.amplitude_pct} %, looping continuously until stopped.`;
     case QUICK_PATTERN_IDS.TWO_TONE_BEAT: {
       const delta = Math.abs(config.tone_b_hz - config.tone_a_hz);
       return `${config.tone_a_hz}/${config.tone_b_hz} Hz Pulse alternating every ${config.switch_ms} ms (${config.steps} steps, Δ${delta} Hz) at ${config.amplitude_pct} %, looping until stopped.`;
     }
-    case QUICK_PATTERN_IDS.PING_TAP:
-      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a distinct tap.`;
-    case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB:
-      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a dense throb.`;
-    case QUICK_PATTERN_IDS.SLOW_THROB:
-      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a slower, fuller gate.`;
-    case QUICK_PATTERN_IDS.HEARTBEAT:
-      return `${config.frequency_hz} Hz Pulse double tap ${config.on_ms} ms on / ${config.gap_ms} ms off / ${config.on_ms} ms on / ${config.rest_ms} ms off for ${config.cycles} cycles (${config.cycles * 4} steps) at ${config.amplitude_pct} %.`;
+    case QUICK_PATTERN_IDS.PING_TAP: {
+      const period = config.on_ms + config.off_ms;
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a crisp tick.`;
+    }
+    case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB: {
+      const period = config.on_ms + config.off_ms;
+      const duty = Math.round((config.on_ms / period) * 100);
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a deep slow chug.`;
+    }
+    case QUICK_PATTERN_IDS.SLOW_THROB: {
+      const period = config.off_ms + config.on_ms;
+      const duty = Math.round((config.on_ms / period) * 100);
+      return `${config.frequency_hz} Hz ${waveformName(config.waveform)} ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a softer lower throb.`;
+    }
+    case QUICK_PATTERN_IDS.HEARTBEAT: {
+      const period = config.on_ms * 2 + config.gap_ms + config.rest_ms;
+      return `${config.frequency_hz} Hz Pulse double tap ${config.on_ms} ms on / ${config.gap_ms} ms gap / ${config.on_ms} ms on / ${config.rest_ms} ms rest (${period} ms period) for ${config.cycles} cycles (${config.cycles * 4} steps) at ${config.amplitude_pct} % — low-frequency lub-dub.`;
+    }
     case QUICK_PATTERN_IDS.SWELL: {
       const freq =
         config.frequency_low_hz === config.frequency_high_hz
           ? `${config.frequency_low_hz} Hz`
           : `${config.frequency_low_hz}→${config.frequency_high_hz}→${config.frequency_low_hz} Hz`;
-      return `${freq} Pulse swelling ${config.amp_min_pct} %→${config.amp_max_pct} %→${config.amp_min_pct} % over ${config.up_ms} ms up / ${config.down_ms} ms down (${config.steps_up + config.steps_down} steps).`;
+      return `${freq} Pulse swelling ${config.amp_min_pct} %→${config.amp_max_pct} %→${config.amp_min_pct} % over ${config.up_ms} ms up / ${config.down_ms} ms down (${config.steps_up + config.steps_down} steps) — deeper breathing surge.`;
+    }
+    case QUICK_PATTERN_IDS.RUMBLE:
+      return `${config.frequency_hz} Hz Triangle continuous low-frequency carrier (SWELL depth 0, ${config.on_ms} ms period) at ${config.amplitude_pct} %, looping until stopped — tactile rumble.`;
+    case QUICK_PATTERN_IDS.STUTTER: {
+      const period = config.on_ms + config.off_ms;
+      const duty = Math.round((config.on_ms / period) * 100);
+      return `${config.frequency_hz} Hz Pulse gated ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — rapid stutter bursts.`;
     }
     case QUICK_PATTERN_IDS.MAX_AMP_TEST:
       if (Number.isInteger(ceilingPct) && ceilingPct >= 1) {
@@ -336,7 +435,7 @@ export function generateQuickPattern(id, limits, options = {}) {
   const info = getQuickPatternInfo(id, options);
   if (!info) {
     throw new QuickPatternError(
-      `Unknown quick pattern ${JSON.stringify(id)}; expected pulse_buzz, two_tone_beat, ping_tap, pulse_train_throb, slow_throb, heartbeat, swell or max_amp_test.`,
+      `Unknown quick pattern ${JSON.stringify(id)}; expected pulse_buzz, two_tone_beat, ping_tap, chug/pulse_train_throb, slow_throb, swell, heartbeat, rumble, stutter or max_amp_test.`,
       { field: 'pattern', patternId: id },
     );
   }
