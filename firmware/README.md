@@ -3,12 +3,12 @@
 ESP-IDF (C11) firmware for BlueWave, targeting the **WeAct Studio ESP32-S3 Core N16R8**
 (ESP32-S3-WROOM-1-N16R8: 16 MB flash, 8 MB octal PSRAM) with target `esp32s3`.
 
-This directory is the ESP-IDF project. `main/` currently runs the F1 single-motor
-bring-up firmware (`std_bringup`: standard Philips 2-slot I2S, 16 kHz, 16-bit mono in the
-left slot on GPIO4/5/6, faded sine sweep at a conservative <= 10 % amplitude). Synth,
-protocol, sequencer, presets, I2S and BLE component stubs are owned by later issues;
-pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
-and `docs/05-hardware.md`).
+This directory is the ESP-IDF project. `main/` runs the F1 single-motor bring-up firmware
+(`std_bringup`: standard Philips 2-slot I2S, 16 kHz, 16-bit mono in the left slot on
+GPIO4/5/6, faded sine sweep at a conservative <= 10 % amplitude). The pure 3-voice synth
+engine and shared limits header are implemented (F2); protocol, sequencer, presets, I2S
+and BLE logic are compile stubs owned by later issues; pin/wiring and architecture rules
+live in `docs/` (start with `docs/02-architecture.md` and `docs/05-hardware.md`).
 
 ## Toolchain pin
 
@@ -93,7 +93,7 @@ failure. It is the local check command CI reuses.
 |---|---|
 | `main/` | `app_main` boot skeleton and `BLUEWAVE_VERSION` (`include/bluewave_version.h`) |
 | `components/protocol/` | Pure protocol codec boundary + host test (stub until W1) |
-| `components/synth/` | Pure 3-voice synth engine boundary + host test (stub until F2) |
+| `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
 | `components/sequencer/` | Pure 128-step sequencer boundary + host test (stub until F3) |
 | `components/presets/` | Pure versioned/CRC preset serialization boundary + host test (stub until F7) |
 | `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |
