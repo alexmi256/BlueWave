@@ -202,6 +202,11 @@ test('motor panel dynamically sets slider step 5, number step 1 and 5-step edges
   assert.equal(store.getState().motors[0].frequency_hz, 215);
   assert.equal(frequencySlider.value, '215');
   assert.equal(frequencyNumber.value, '217');
+  // Later store/ACK renders must not clobber the active focused draft.
+  store.setState({ status: makeStatus({ motors: store.getState().motors }) });
+  panel.render(store.getState());
+  assert.equal(frequencyNumber.value, '217');
+  assert.equal(frequencySlider.value, '215');
   frequencyNumber.dispatch('change');
   assert.equal(store.getState().motors[0].frequency_hz, 215);
   assert.equal(frequencyNumber.value, '215');
@@ -354,6 +359,10 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
   assert.equal(store.getState().global.master_amplitude_pct, 35);
   assert.equal(masterNumber.value, '33');
   assert.equal(masterSlider.value, '35');
+  // Subsequent ACK/status renders keep the focused draft intact.
+  panel.render(store.getState());
+  assert.equal(masterNumber.value, '33');
+  assert.equal(masterSlider.value, '35');
   masterNumber.dispatch('change');
   assert.equal(masterNumber.value, '35');
   assert.equal(masterSlider.value, '35');
@@ -379,12 +388,21 @@ test('global bar sliders use step 5, numbers step 1, and rotate-all is 0-355 wit
   assert.equal(panel.getLastDialValue(), 0);
   assert.deepEqual(store.getState().motors.map((m) => m.phase_deg), [10, 20, 30]);
 
-  // Number dial snaps visibly to the 5° grid within 0..355.
+  // Number dial snaps visibly to the 5° grid within 0..355; a focused draft
+  // survives renders until change.
+  doc.activeElement = rotateNumber;
   rotateNumber.value = '37';
   rotateNumber.dispatch('input');
   assert.equal(panel.getLastDialValue(), 35);
+  assert.equal(rotateNumber.value, '37');
+  assert.equal(rotateSlider.value, '35');
+  panel.render(store.getState());
+  assert.equal(rotateNumber.value, '37');
+  assert.equal(rotateSlider.value, '35');
+  rotateNumber.dispatch('change');
   assert.equal(rotateNumber.value, '35');
   assert.equal(rotateSlider.value, '35');
+  doc.activeElement = null;
   assert.deepEqual(store.getState().motors.map((m) => m.phase_deg), [45, 55, 65]);
 
   // 359 clamps visibly to 355 on change; 355 remains a valid edge.

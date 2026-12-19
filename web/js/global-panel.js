@@ -110,9 +110,15 @@ export function mountGlobalControls({
   };
 
   let lastDialValue = 0;
+  const numberDrafts = new Map();
 
   function render(state = store.getState()) {
     const view = buildGlobalControlsViewModel(state);
+    if (view.disabled) {
+      numberDrafts.delete(els.masterNumber);
+      numberDrafts.delete(els.rampNumber);
+    }
+    if (view.rotateDisabled) numberDrafts.delete(els.rotateNumber);
 
     if (els.status) els.status.textContent = view.statusText;
     if (els.status && els.status.dataset) {
@@ -135,7 +141,9 @@ export function mountGlobalControls({
       control.min = '0';
       control.max = '100';
       control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
-      control.value = String(view.masterAmplitudePct);
+      if (isSlider || !numberDrafts.has(control)) {
+        control.value = String(view.masterAmplitudePct);
+      }
       control.disabled = view.disabled;
     }
     setText(els.masterHint, view.amplitudeHint);
@@ -157,7 +165,9 @@ export function mountGlobalControls({
       control.min = String(view.limits.ramp_min_ms);
       control.max = String(view.limits.ramp_max_ms);
       control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
-      control.value = String(view.rampMs);
+      if (isSlider || !numberDrafts.has(control)) {
+        control.value = String(view.rampMs);
+      }
       control.disabled = view.disabled;
     }
     setText(els.rampHint, view.rampHint);
@@ -205,7 +215,9 @@ export function mountGlobalControls({
       // device); the paired number input keeps 1° precision in the same range.
       control.max = String(ROTATE_ALL_MAX_DEG);
       control.step = isSlider ? String(UI_SLIDER_STEP) : '1';
-      control.value = String(lastDialValue);
+      if (isSlider || !numberDrafts.has(control)) {
+        control.value = String(lastDialValue);
+      }
       control.disabled = view.rotateDisabled;
     }
     setText(els.rotateHint, view.rotateHint);
@@ -356,6 +368,38 @@ export function mountGlobalControls({
     render(store.getState());
   }
 
+  function recordNumberDraft(control, rawText, disabled) {
+    if (!disabled && doc && doc.activeElement === control) {
+      numberDrafts.set(control, rawText);
+    } else {
+      numberDrafts.delete(control);
+    }
+  }
+
+  function commitMasterNumberChange() {
+    numberDrafts.delete(els.masterNumber);
+    commitMaster(els.masterNumber.value, {
+      clampOutOfRange: true,
+      snapToStep: true,
+    });
+  }
+
+  function commitRampNumberChange() {
+    numberDrafts.delete(els.rampNumber);
+    commitRamp(els.rampNumber.value, {
+      clampOutOfRange: true,
+      snapToStep: true,
+    });
+  }
+
+  function commitRotateNumberChange() {
+    numberDrafts.delete(els.rotateNumber);
+    commitRotate(els.rotateNumber.value, {
+      clampOutOfRange: true,
+      snapToStep: true,
+    });
+  }
+
   if (els.masterSlider) {
     const commitMasterSlider = () =>
       commitMaster(els.masterSlider.value, {
@@ -369,29 +413,15 @@ export function mountGlobalControls({
     const commitMasterInput = () => {
       const raw = els.masterNumber.value;
       const wasDisabled = buildGlobalControlsViewModel(store.getState()).disabled;
+      recordNumberDraft(els.masterNumber, raw, wasDisabled);
       commitMaster(raw, { snapToStep: true });
-      if (
-        !wasDisabled &&
-        doc &&
-        doc.activeElement === els.masterNumber
-      ) {
-        els.masterNumber.value = raw;
-      }
     };
     els.masterNumber.addEventListener('input', commitMasterInput);
-    els.masterNumber.addEventListener('change', () =>
-      commitMaster(els.masterNumber.value, {
-        clampOutOfRange: true,
-        snapToStep: true,
-      }),
-    );
+    els.masterNumber.addEventListener('change', commitMasterNumberChange);
     els.masterNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitMaster(els.masterNumber.value, {
-          clampOutOfRange: true,
-          snapToStep: true,
-        });
+        commitMasterNumberChange();
         if (typeof els.masterNumber.blur === 'function') {
           els.masterNumber.blur();
         }
@@ -424,29 +454,15 @@ export function mountGlobalControls({
     const commitRampInput = () => {
       const raw = els.rampNumber.value;
       const wasDisabled = buildGlobalControlsViewModel(store.getState()).disabled;
+      recordNumberDraft(els.rampNumber, raw, wasDisabled);
       commitRamp(raw, { snapToStep: true });
-      if (
-        !wasDisabled &&
-        doc &&
-        doc.activeElement === els.rampNumber
-      ) {
-        els.rampNumber.value = raw;
-      }
     };
     els.rampNumber.addEventListener('input', commitRampInput);
-    els.rampNumber.addEventListener('change', () =>
-      commitRamp(els.rampNumber.value, {
-        clampOutOfRange: true,
-        snapToStep: true,
-      }),
-    );
+    els.rampNumber.addEventListener('change', commitRampNumberChange);
     els.rampNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitRamp(els.rampNumber.value, {
-          clampOutOfRange: true,
-          snapToStep: true,
-        });
+        commitRampNumberChange();
         if (typeof els.rampNumber.blur === 'function') {
           els.rampNumber.blur();
         }
@@ -528,29 +544,15 @@ export function mountGlobalControls({
       const raw = els.rotateNumber.value;
       const wasDisabled =
         buildGlobalControlsViewModel(store.getState()).rotateDisabled;
+      recordNumberDraft(els.rotateNumber, raw, wasDisabled);
       commitRotate(raw, { snapToStep: true });
-      if (
-        !wasDisabled &&
-        doc &&
-        doc.activeElement === els.rotateNumber
-      ) {
-        els.rotateNumber.value = raw;
-      }
     };
     els.rotateNumber.addEventListener('input', commitRotateInput);
-    els.rotateNumber.addEventListener('change', () =>
-      commitRotate(els.rotateNumber.value, {
-        clampOutOfRange: true,
-        snapToStep: true,
-      }),
-    );
+    els.rotateNumber.addEventListener('change', commitRotateNumberChange);
     els.rotateNumber.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        commitRotate(els.rotateNumber.value, {
-          clampOutOfRange: true,
-          snapToStep: true,
-        });
+        commitRotateNumberChange();
         if (typeof els.rotateNumber.blur === 'function') {
           els.rotateNumber.blur();
         }

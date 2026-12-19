@@ -317,6 +317,7 @@ export function mountMotorPanel({
   const currentInitial = normalizePanelMotor(
     (store.getState().motors ?? [])[index] ?? DEFAULT_MOTOR_PARAMS,
   );
+  const numberDrafts = new Map();
   let lastWaveform =
     currentInitial.waveform !== WAVEFORM.OFF
       ? currentInitial.waveform
@@ -379,6 +380,7 @@ export function mountMotorPanel({
       }
     }
 
+    if (view.disabled) numberDrafts.clear();
     for (const field of PANEL_FIELDS) {
       const elements = fieldElements[field];
       const limits = view.limits;
@@ -406,7 +408,9 @@ export function mountMotorPanel({
         // 1-unit precision for direct entry.
         input.step =
           input === elements.slider ? String(UI_SLIDER_STEP) : '1';
-        input.value = String(value);
+        if (input !== elements.number || !numberDrafts.has(field)) {
+          input.value = String(value);
+        }
         input.disabled = view.disabled;
       }
       if (elements.hint) {
@@ -541,8 +545,15 @@ export function mountMotorPanel({
       slider.addEventListener('change', commitSlider);
     }
     if (number) {
+      const focused = () =>
+        Boolean(doc && doc.activeElement === number);
       number.addEventListener('input', () => {
         const rawText = number.value;
+        if (focused() && !panelDisabled(store.getState())) {
+          numberDrafts.set(field, rawText);
+        } else {
+          numberDrafts.delete(field);
+        }
         const parsed = parseControlValue(rawText);
         if (parsed === null) return; // let the user finish typing
         const limits = currentLimits();
@@ -555,29 +566,14 @@ export function mountMotorPanel({
           if (roundedInRange(parsed, rawMin, rawMax)) {
             const snapped = snapControlValueToStep(field, parsed, limits);
             commitField(field, snapped === null ? parsed : snapped);
-            if (
-              !panelDisabled(store.getState()) &&
-              doc &&
-              doc.activeElement === number
-            ) {
-              number.value = rawText;
-            }
           }
           return;
         }
         const snapped = snapControlValueToStep(field, parsed, limits);
         commitField(field, snapped === null ? parsed : snapped);
-        // Keep the focused draft text while typing; change/blur commits the
-        // visibly snapped value.
-        if (
-          !panelDisabled(store.getState()) &&
-          doc &&
-          doc.activeElement === number
-        ) {
-          number.value = rawText;
-        }
       });
       const commitNumberChange = () => {
+        numberDrafts.delete(field);
         const limits = currentLimits();
         const snapped = snapControlValueToStep(field, number.value, limits);
         commitField(field, snapped === null ? number.value : snapped);
