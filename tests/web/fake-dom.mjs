@@ -282,6 +282,11 @@ export function createPanelTree() {
     makeFieldRow('frequency_hz', 200, 20, 1000, 'Frequency'),
   );
   fieldset.appendChild(makeFieldRow('amplitude_pct', 0, 0, 100, 'Amplitude'));
+  const effective = new FakeElement('p', {
+    class: 'panel-effective',
+    'data-role': 'effective-amplitude',
+  });
+  fieldset.appendChild(effective);
   fieldset.appendChild(makeFieldRow('phase_deg', 0, 0, 360, 'Phase'));
   fieldset.appendChild(makeFieldRow('ramp_ms', 50, 20, 5000, 'Ramp / glide'));
 

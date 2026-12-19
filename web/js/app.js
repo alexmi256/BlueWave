@@ -40,6 +40,18 @@ import {
 } from './motor-controls.js';
 import { mountMotorPanels } from './motor-panel.js';
 import {
+  DEFAULT_GLOBAL_CONTROLS,
+  buildAllStopCommand,
+  buildRestartLiveCommand,
+  buildSetGlobalCommand,
+  canLinkPhase,
+  createGlobalUpdateCoalescer,
+  createInitialGlobalControls,
+  globalFromStatus,
+  normalizeGlobalControls,
+} from './global-controls.js';
+import { mountGlobalControls } from './global-panel.js';
+import {
   SequenceValidationError,
   cloneSequence,
   createInitialSequence,
@@ -83,6 +95,8 @@ export const INITIAL_APP_STATE = Object.freeze({
   status: null,
   error: null,
   motors: Object.freeze(createInitialMotors()),
+  global: Object.freeze(createInitialGlobalControls()),
+  globalNotice: '',
   sequence: Object.freeze(createInitialSequence()),
   sequenceUpload: Object.freeze(createIdleUploadState()),
   presetLibrary: createInitialPresetLibraryState(),
@@ -92,6 +106,15 @@ export function createAppStore(initial = {}) {
   const motors = Array.isArray(initial.motors)
     ? initial.motors.map((motor) => ({ ...motor }))
     : createInitialMotors();
+  const globalControls = {
+    ...createInitialGlobalControls(),
+    ...(initial.global && typeof initial.global === 'object'
+      ? normalizeGlobalControls({
+          ...DEFAULT_GLOBAL_CONTROLS,
+          ...initial.global,
+        })
+      : {}),
+  };
   const sequence = initial.sequence
     ? cloneSequence(initial.sequence)
     : createInitialSequence();
@@ -112,6 +135,7 @@ export function createAppStore(initial = {}) {
     ...INITIAL_APP_STATE,
     ...initial,
     motors,
+    global: globalControls,
     sequence,
     sequenceUpload,
     presetLibrary,
@@ -148,7 +172,14 @@ function setText(doc, id, text) {
   if (el) el.textContent = text;
 }
 
-function render(doc, state, panels = null, sequenceEditor = null, presetPanel = null) {
+function render(
+  doc,
+  state,
+  panels = null,
+  sequenceEditor = null,
+  presetPanel = null,
+  globalPanel = null,
+) {
   const envOk = state.environment && state.environment.ok === true;
 
   const environmentNotice = doc.getElementById('environment-notice');
@@ -257,6 +288,7 @@ function render(doc, state, panels = null, sequenceEditor = null, presetPanel = 
   } else if (panels) {
     panels.render(state);
   }
+  if (globalPanel) globalPanel.render(state);
   if (sequenceEditor) sequenceEditor.render(state);
   if (presetPanel) presetPanel.render(state);
 }
@@ -290,7 +322,10 @@ export function initApp(doc = document) {
   let panels = [];
   let sequenceEditor = null;
   let presetPanel = null;
+  let globalPanel = null;
   let confirmedMotors = createInitialMotors();
+  let confirmedGlobal = createInitialGlobalControls();
+  let stopEpoch = 0;
   let uploadToken = null;
   let sequenceBaseline = null;
 
@@ -312,7 +347,7 @@ export function initApp(doc = document) {
     return steps > 0;
   }
 
-  function applyDeviceStatus(status) {
+  function applyDeviceStatus(status, { forceGlobalSync = false } = {}) {
     const state = store.getState();
     const patch = { status };
     if (state.deviceInfo) {
@@ -328,11 +363,35 @@ export function initApp(doc = document) {
         (index) => coalescer.isIdle(index),
       );
     }
+    if (
+      globalCoalescer.isIdle() ||
+      (forceGlobalSync && !globalCoalescer.hasPending())
+    ) {
+      const limits = controlLimitsFromInfo(state.deviceInfo);
+      const currentGlobal = normalizeGlobalControls(state.global, limits);
+      const fromStatus = globalFromStatus(status, limits);
+      const activeMask =
+        state.deviceInfo && typeof state.deviceInfo.active_mask === 'number'
+          ? state.deviceInfo.active_mask
+          : status.active_mask;
+      const phase_locked = canLinkPhase(activeMask)
+        ? currentGlobal.phase_locked
+        : false;
+      const syncedGlobal = {
+        ...currentGlobal,
+        master_amplitude_pct: fromStatus.master_amplitude_pct,
+        mute: fromStatus.mute,
+        phase_locked,
+      };
+      patch.global = syncedGlobal;
+      confirmedGlobal = { ...syncedGlobal };
+    }
     store.setState(patch);
   }
 
   const coalescer = createLiveUpdateCoalescer({
     send: async (motorIndex, update) => {
+      const epochAtStart = stopEpoch;
       const current = session;
       if (!current || !current.connected) {
         throw new BleTransportError(
@@ -370,7 +429,13 @@ export function initApp(doc = document) {
           ? normalizePanelMotor(update.motor, limits)
           : motor,
       );
-      if (update.ensureRun && update.motor.waveform !== WAVEFORM.OFF) {
+      if (
+        update.ensureRun &&
+        update.motor.waveform !== WAVEFORM.OFF &&
+        epochAtStart === stopEpoch &&
+        session === current &&
+        current.connected
+      ) {
         const runCommand = buildSetRunCommand(
           1,
           update.motor.ramp_ms,
@@ -411,6 +476,53 @@ export function initApp(doc = document) {
     },
   });
 
+  const globalCoalescer = createGlobalUpdateCoalescer({
+    send: async (update) => {
+      const current = session;
+      if (!current || !current.connected) {
+        throw new BleTransportError(
+          'disconnected',
+          'The Bluetooth link is disconnected.',
+        );
+      }
+      const state = store.getState();
+      if (!state.deviceInfo || !state.status) {
+        throw new Error(
+          'Device info/status is not loaded; the global update was not sent.',
+        );
+      }
+      const limits = controlLimitsFromInfo(state.deviceInfo);
+      const globalState = normalizeGlobalControls(update.global, limits);
+      const command = buildSetGlobalCommand(globalState, limits);
+      await current.transport.sendCommand(command.opcode, command.args);
+      confirmedGlobal = { ...globalState };
+      if (store.getState().error) store.setState({ error: null });
+      if (session === current && current.connected) {
+        await refreshDeviceStatus({ silent: true, forceGlobalSync: true });
+      }
+    },
+    onError: (error) => {
+      const patch = { error: describeError(error), globalNotice: '' };
+      if (
+        !globalCoalescer.hasPending() &&
+        store.getState().connection === 'connected' &&
+        store.getState().deviceInfo &&
+        store.getState().status
+      ) {
+        const state = store.getState();
+        const limits = controlLimitsFromInfo(state.deviceInfo);
+        const currentGlobal = normalizeGlobalControls(state.global, limits);
+        patch.global = {
+          ...currentGlobal,
+          master_amplitude_pct: confirmedGlobal.master_amplitude_pct,
+          mute: confirmedGlobal.mute,
+          ramp_ms: confirmedGlobal.ramp_ms,
+        };
+      }
+      store.setState(patch);
+    },
+  });
+
   // Mount the same reusable component once per motor (1–3 / slots 0–2).
   // The fake documents used by the bootstrap tests have no template, so this
   // is optional there.
@@ -432,6 +544,16 @@ export function initApp(doc = document) {
   }
 
   if (typeof doc.getElementById === 'function') {
+    globalPanel = mountGlobalControls({
+      doc,
+      store,
+      onGlobalChange: (nextGlobal) => handleGlobalChange(nextGlobal),
+      onAllStop: (rampMs) => handleAllStop(rampMs),
+      onRestartLive: (rampMs) => handleRestartLive(rampMs),
+      onMotorUpdate: (motorIndex, update) => {
+        coalescer.queue(motorIndex, update);
+      },
+    });
     sequenceEditor = mountSequenceEditor({
       doc,
       store,
@@ -460,19 +582,125 @@ export function initApp(doc = document) {
     });
   }
 
-  async function refreshDeviceStatus({ silent = false } = {}) {
+  async function refreshDeviceStatus({
+    silent = false,
+    forceGlobalSync = false,
+  } = {}) {
     const current = session;
     if (!current || !current.connected) return null;
     try {
       const response = await current.transport.sendCommand(OPCODE.GET_STATUS);
       if (session !== current) return null;
-      applyDeviceStatus(response.value);
+      applyDeviceStatus(response.value, { forceGlobalSync });
       return response.value;
     } catch (error) {
       if (!silent && session === current) {
         store.setState({ error: describeError(error) });
       }
       return null;
+    }
+  }
+
+  function handleGlobalChange(nextGlobal) {
+    const current = session;
+    if (!current || !current.connected) return false;
+    const state = store.getState();
+    if (!state.deviceInfo || !state.status) return false;
+    const limits = controlLimitsFromInfo(state.deviceInfo);
+    const normalized = normalizeGlobalControls(nextGlobal, limits);
+    globalCoalescer.queue({ global: normalized });
+    return true;
+  }
+
+  async function handleAllStop(rampMs) {
+    const current = session;
+    if (!current || !current.connected) return false;
+    const state = store.getState();
+    if (!state.deviceInfo || !state.status) return false;
+    const limits = controlLimitsFromInfo(state.deviceInfo);
+    const ramp =
+      rampMs === undefined
+        ? normalizeGlobalControls(state.global, limits).ramp_ms
+        : rampMs;
+    // Cancel queued live updates so nothing stale is sent after the stop.
+    globalCoalescer.cancelAll();
+    coalescer.cancelAll();
+    stopEpoch += 1;
+    try {
+      const command = buildAllStopCommand(ramp, limits);
+      await current.transport.sendCommand(command.opcode, command.args);
+      if (session !== current) return false;
+      if (store.getState().error) store.setState({ error: null });
+      const confirmedStatus = await refreshDeviceStatus({ silent: true });
+      if (session !== current) return false;
+      const stopped =
+        confirmedStatus &&
+        (confirmedStatus.mode === MODE.STOPPED ||
+          (confirmedStatus.flags & STATUS_FLAG.RUN_LATCH) === 0);
+      store.setState({
+        globalNotice: confirmedStatus
+          ? stopped
+            ? `All-stop acknowledged by the device (${command.args.ramp_ms} ms ramp); refreshed status reports STOPPED / run latch off. Output stays latched stopped until an explicit restart or sequence start.`
+            : `All-stop acknowledged by the device (${command.args.ramp_ms} ms ramp), but refreshed status did not report STOPPED; re-read device status before assuming output is silent.`
+          : `All-stop acknowledged by the device (${command.args.ramp_ms} ms ramp), but the status refresh failed; re-read device status before assuming output is silent.`,
+      });
+      return true;
+    } catch (error) {
+      if (session !== current) return false;
+      store.setState({ error: describeError(error), globalNotice: '' });
+      if (
+        session &&
+        session.connected &&
+        error &&
+        error.kind !== 'disconnected'
+      ) {
+        await refreshDeviceStatus({ silent: true });
+      }
+      return false;
+    }
+  }
+
+  async function handleRestartLive(rampMs) {
+    const current = session;
+    if (!current || !current.connected) return false;
+    const state = store.getState();
+    if (!state.deviceInfo || !state.status) return false;
+    const limits = controlLimitsFromInfo(state.deviceInfo);
+    const ramp =
+      rampMs === undefined
+        ? normalizeGlobalControls(state.global, limits).ramp_ms
+        : rampMs;
+    try {
+      const command = buildRestartLiveCommand(ramp, limits);
+      await current.transport.sendCommand(command.opcode, command.args);
+      if (session !== current) return false;
+      if (store.getState().error) store.setState({ error: null });
+      const confirmedStatus = await refreshDeviceStatus({ silent: true });
+      if (session !== current) return false;
+      const live =
+        confirmedStatus &&
+        confirmedStatus.mode === MODE.LIVE &&
+        (confirmedStatus.flags & STATUS_FLAG.RUN_LATCH) !== 0;
+      store.setState({
+        globalNotice: confirmedStatus
+          ? live
+            ? `Restart acknowledged by the device (${command.args.ramp_ms} ms ramp); refreshed status reports LIVE with run latch on.`
+            : 'Restart acknowledged by the device, but refreshed status did not report LIVE; re-read device status before assuming output resumed.'
+          : `Restart acknowledged by the device (${command.args.ramp_ms} ms ramp), but the status refresh failed; re-read device status before assuming output resumed.`,
+      });
+      return true;
+    } catch (error) {
+      if (session !== current) return false;
+      store.setState({ error: describeError(error), globalNotice: '' });
+      if (
+        session &&
+        session.connected &&
+        error &&
+        error.kind !== 'disconnected'
+      ) {
+        await refreshDeviceStatus({ silent: true });
+      }
+      return false;
     }
   }
 
@@ -1285,9 +1513,9 @@ export function initApp(doc = document) {
   }
 
   store.subscribe((state) =>
-    render(doc, state, panels, sequenceEditor, presetPanel),
+    render(doc, state, panels, sequenceEditor, presetPanel, globalPanel),
   );
-  render(doc, store.getState(), panels, sequenceEditor, presetPanel);
+  render(doc, store.getState(), panels, sequenceEditor, presetPanel, globalPanel);
 
   async function connectFromGesture() {
     if (!environment.ok || connecting || session) return;
@@ -1298,6 +1526,7 @@ export function initApp(doc = document) {
       connectionText: 'Connecting…',
       notice: 'Choose your BlueWave device in the browser dialog.',
       error: null,
+      globalNotice: '',
       presetLibrary: createInitialPresetLibraryState(),
     });
 
@@ -1314,7 +1543,9 @@ export function initApp(doc = document) {
         onDisconnected: () => {
           session = null;
           sequenceBaseline = null;
+          stopEpoch += 1;
           coalescer.cancelAll();
+          globalCoalescer.cancelAll();
           const patch = {
             connection: 'disconnected',
             connectionText: 'Disconnected',
@@ -1323,6 +1554,7 @@ export function initApp(doc = document) {
             status: null,
             notice: DISCONNECT_NOTE,
             error: null,
+            globalNotice: '',
             presetLibrary: createInitialPresetLibraryState(),
           };
           if (!uploadToken) patch.sequenceUpload = createIdleUploadState();
@@ -1349,6 +1581,7 @@ export function initApp(doc = document) {
           opened.device && opened.device.name ? opened.device.name : 'BlueWave',
         notice: 'Reading device info…',
         error: null,
+        globalNotice: '',
         sequenceUpload: createIdleUploadState(),
         presetLibrary: createInitialPresetLibraryState(),
       });
@@ -1360,11 +1593,24 @@ export function initApp(doc = document) {
         maxFrequencyHz: info.max_frequency_hz,
       });
       opened.transport.startHeartbeat(info.lease_timeout_ms);
-      store.setState({
-        deviceInfo: info,
-        deviceName: info.name || 'BlueWave',
-        notice: 'Reading device status…',
-      });
+      {
+        const infoLimits = controlLimitsFromInfo(info);
+        const currentGlobal = normalizeGlobalControls(
+          store.getState().global,
+          infoLimits,
+        );
+        store.setState({
+          deviceInfo: info,
+          deviceName: info.name || 'BlueWave',
+          notice: 'Reading device status…',
+          global: {
+            ...currentGlobal,
+            phase_locked: canLinkPhase(info.active_mask)
+              ? currentGlobal.phase_locked
+              : false,
+          },
+        });
+      }
 
       const statusResponse = await opened.transport.sendCommand(
         OPCODE.GET_STATUS,
@@ -1374,9 +1620,24 @@ export function initApp(doc = document) {
       const limits = controlLimitsFromInfo(info);
       const statusMotors = motorsFromStatus(status, limits);
       confirmedMotors = statusMotors.map((motor) => ({ ...motor }));
+      const currentGlobal = normalizeGlobalControls(
+        store.getState().global,
+        limits,
+      );
+      const fromStatus = globalFromStatus(status, limits);
+      const syncedGlobal = {
+        ...currentGlobal,
+        master_amplitude_pct: fromStatus.master_amplitude_pct,
+        mute: fromStatus.mute,
+        phase_locked: canLinkPhase(status.active_mask)
+          ? currentGlobal.phase_locked
+          : false,
+      };
+      confirmedGlobal = { ...syncedGlobal };
       store.setState({
         status,
         motors: statusMotors,
+        global: syncedGlobal,
         notice: CONNECTED_NOTE,
       });
       // Read the preset list from the device on every connect; never reuse a
@@ -1390,7 +1651,9 @@ export function initApp(doc = document) {
       } else {
         session = null;
         sequenceBaseline = null;
+        stopEpoch += 1;
         coalescer.cancelAll();
+        globalCoalescer.cancelAll();
         store.setState({
           connection: 'disconnected',
           connectionText: 'Disconnected',
@@ -1399,12 +1662,20 @@ export function initApp(doc = document) {
           status: null,
           notice: '',
           error: described,
+          globalNotice: '',
           presetLibrary: createInitialPresetLibraryState(),
         });
       }
     } finally {
       connecting = false;
-      render(doc, store.getState(), panels, sequenceEditor, presetPanel);
+      render(
+        doc,
+        store.getState(),
+        panels,
+        sequenceEditor,
+        presetPanel,
+        globalPanel,
+      );
     }
   }
 
@@ -1432,11 +1703,20 @@ export function initApp(doc = document) {
     store,
     environment,
     coalescer,
+    globalCoalescer,
     panel,
     panels,
+    globalPanel,
     presetPanel,
     render: () =>
-      render(doc, store.getState(), panels, sequenceEditor, presetPanel),
+      render(
+        doc,
+        store.getState(),
+        panels,
+        sequenceEditor,
+        presetPanel,
+        globalPanel,
+      ),
     getSession: () => session,
   };
 }

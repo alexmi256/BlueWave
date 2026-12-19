@@ -15,14 +15,16 @@ as committed.
 | `js/errors.js` | Human-readable explanations for every protocol error code and transport failure kind. |
 | `js/store.js` | Tiny synchronous page-state store with subscribers (3-motor state shape). |
 | `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
-| `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts all three panels (motor 1/2/3 ↔ TDM slot 0/1/2) from one template and disables panels absent from the device-reported `active_mask`. |
+| `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts all three panels (motor 1/2/3 ↔ TDM slot 0/1/2) from one template and disables panels absent from the device-reported `active_mask`; each panel shows the effective amplitude after global master scaling/mute and couples phase edits when relative-phase locking is on. |
+| `js/global-controls.js` | Pure global-control and phase-link logic: master/mute/ramp normalisation and `SET_GLOBAL`/`ALL_STOP`/`SET_RUN` argument builders, multiplicative effective-amplitude math with the reported ceiling clamp, relative-phase offset/delta/rotate-all math, single-motor disabling, and the dedicated latest-wins ≤20 Hz global coalescer. |
+| `js/global-panel.js` | Global controls bar DOM component: master amplitude slider/number, master mute, global ramp, all-stop and explicit restart, per-motor effective-amplitude readout, relative-phase lock/unlock, offset display and rotate-all dial. |
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
 | `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" dialog with live step-frequency/duration preview and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
 | `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
 | `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
-| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panel, sequence editor and preset panel, sends coalesced live updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
+| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
 
 ## Run locally
 
@@ -84,6 +86,48 @@ columns on medium widths and a single stacked column on mobile.
   stay visible. Connection state and errors are single-sourced in the page header; device error
   codes are shown with the protocol name, hex code and plain-language meaning, and a rejected
   update rolls back only that motor's panel.
+## Global controls and phase linking
+
+- **Master amplitude** is a 0–100 % slider + number box. Changes send only the
+  documented `SET_GLOBAL` command (`master_amplitude_pct`, `mute`, `ramp_ms`)
+  through a dedicated latest-wins coalescer (≤20 Hz, at most one in flight and
+  one pending value). Per-motor stored amplitudes are never rewritten: the
+  effect is purely multiplicative (`stored × master / 100`, muted to 0, then
+  clamped to the device-reported `max_amplitude_pct` ceiling). The global bar
+  and every fitted motor panel display the effective amplitude for the current
+  master value, so restoring master to 100 % reproduces the previous levels.
+  `SET_GLOBAL` is confirmed by the device RESPONSE ACK followed by a
+  `GET_STATUS` readback; rejected updates roll back to the last device-confirmed
+  snapshot and show the mapped protocol error.
+- **Master mute** is a checkbox whose state is synced from the device-reported
+  `Status.flags` mute bit; toggling sends `SET_GLOBAL` with `mute=1/0` and the
+  global ramp (`20..DeviceInfo.max_ramp_ms`, default 50 ms), so the device
+  applies a soft glide rather than a step. Stored per-motor targets are
+  unchanged and effective values show 0 %.
+- **All-stop** sends the documented `ALL_STOP` command with the global ramp and
+  cancels queued live updates first. The UI shows the device-reported STOPPED /
+  `run_latch=0` state after the ACK + `GET_STATUS` readback, disables all-stop
+  and enables an explicit **Restart live output** control, which sends
+  `SET_RUN(1, ramp_ms)`. Stored motor/global values are preserved; a new motor
+  enable or sequence start is also an explicit restart per the protocol.
+  All-stop is disabled while disconnected and when already latched stopped.
+- **Phase linking** (shown only when at least two motors are reported fitted in
+  `active_mask`; hidden and disabled on the single-motor profile) has a
+  **Lock relative phase** toggle, an explicit **Unlock relative phase** button,
+  relative-offset readout per fitted motor (relative to the first fitted motor,
+  modulo 360°) and a single **Rotate all phases** slider + number dial. While
+  locked, editing any fitted motor's phase applies the same delta modulo 360 to
+  the other fitted motors, preserving offsets; editing motor 1/2/3 all follow
+  the same math. Unlocking stops coupling so only the edited motor moves.
+  Rotate-all applies the dial delta to every fitted motor and preserves
+  offsets. Each affected motor is updated through the existing per-motor
+  coalescer (independent latest-wins ≤20 Hz) as ordinary `SET_MOTOR` commands —
+  no extra protocol message exists or is invented. Unfitted panels stay
+  untouched.
+- On disconnect all global/link controls lock while keeping the last displayed
+  values; errors/status are single-sourced in the page header and global notice.
+  No firmware or protocol-wire changes were needed.
+
 ## Sequence editor, upload and playback
 
 - Steps are edited as a local document (up to `DeviceInfo.max_sequence_steps`, default 128) with
@@ -279,4 +323,11 @@ clearing, corruption/missing states), and `initApp` end-to-end over a fake GATT 
 readback, save ACK+LIST+status ordering, save failure, interrupted save/load disconnect, corrupt and
 missing load errors, delete/autoplay ACK+readback, reconnect with no stale list, refresh failure and
 boot corruption states.
+`tests/web/global.test.mjs` covers master scaling/effective values with ceiling+mute, global state
+normalisation and documented command payloads, phase-link delta/wrap/offset preserving math, unlock,
+rotate-all, single/two-motor mask disabling, the ≤20 Hz latest-wins global coalescer, global bar DOM
+rendering/events, linked motor-panel phase edits, and `initApp` end-to-end over a fake GATT responder
+for `SET_GLOBAL`/`GET_STATUS`/`ALL_STOP`/`SET_RUN`/`SET_MOTOR` ordering, mute, all-stop latch and
+explicit restart, linked/unlocked/rotate-all phase commands, error rollback, reconnect single-motor
+profile and no documented-protocol violations.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

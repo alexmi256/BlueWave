@@ -236,6 +236,7 @@
                   0–100 % requested; firmware caps effective output at its
                   reported ceiling.
                 </p>
+                <p class="panel-effective" data-role="effective-amplitude" role="status" aria-live="polite"></p>
               </div>
 
               <div class="control-row">
@@ -302,6 +303,147 @@
             </fieldset>
           </article>
         </template>
+      </section>
+
+      <section class="card wide global-card" id="global-controls-card" aria-labelledby="global-heading">
+        <h2 id="global-heading">Global controls &amp; phase linking</h2>
+        <p id="global-status" class="global-status" role="status" aria-live="polite">
+          Disconnected — global controls locked; last values kept.
+        </p>
+        <p class="hint intro">
+          Master amplitude multiplies each motor’s stored amplitude without
+          changing the stored per-motor target; effective values are shown
+          below. Mute ramps the master gain to zero. All-stop ramps all motors
+          to silence via the protocol stop path and latches the device stopped
+          until an explicit restart. Global updates are coalesced latest-wins
+          at up to 20 Hz and confirmed from the device ACK/status.
+        </p>
+        <div class="global-grid">
+          <div class="control-row">
+            <label for="global-master-amplitude">Master amplitude</label>
+            <div class="control-pair">
+              <input
+                type="range"
+                id="global-master-amplitude-slider"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                aria-label="Master amplitude slider (percent)"
+                aria-describedby="global-master-amplitude-hint"
+              >
+              <input
+                type="number"
+                id="global-master-amplitude"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                inputmode="numeric"
+                aria-describedby="global-master-amplitude-hint"
+              >
+              <span class="unit" aria-hidden="true">%</span>
+            </div>
+            <p id="global-master-amplitude-hint" class="hint"></p>
+          </div>
+          <div class="control-row">
+            <label class="checkbox-label" for="global-master-mute">
+              <input type="checkbox" id="global-master-mute">
+              <span>Master mute (soft ramp to silence)</span>
+            </label>
+            <p id="global-mute-state" class="hint" role="status" aria-live="polite"></p>
+            <div class="control-row">
+              <label for="global-ramp">Global ramp / glide</label>
+              <div class="control-pair">
+                <input
+                  type="range"
+                  id="global-ramp-slider"
+                  min="20"
+                  max="5000"
+                  step="1"
+                  value="50"
+                  aria-label="Global ramp slider (milliseconds)"
+                  aria-describedby="global-ramp-hint"
+                >
+                <input
+                  type="number"
+                  id="global-ramp"
+                  min="20"
+                  max="5000"
+                  step="1"
+                  value="50"
+                  inputmode="numeric"
+                  aria-describedby="global-ramp-hint"
+                >
+                <span class="unit" aria-hidden="true">ms</span>
+              </div>
+              <p id="global-ramp-hint" class="hint"></p>
+            </div>
+          </div>
+        </div>
+        <div class="actions global-stop-actions" role="group" aria-label="Global stop and restart">
+          <button id="all-stop-button" type="button" class="danger">All-stop (soft ramp + latch)</button>
+          <button id="restart-live-button" type="button">Restart live output</button>
+        </div>
+        <p id="global-notice" class="hint" role="status" aria-live="polite" hidden></p>
+
+        <div class="effective-panel">
+          <h3>Effective amplitudes</h3>
+          <ul class="effective-list" aria-label="Effective amplitudes per motor">
+            <li id="global-effective-motor-1">Motor 1: stored 0% → effective 0.0%</li>
+            <li id="global-effective-motor-2">Motor 2: stored 0% → effective 0.0%</li>
+            <li id="global-effective-motor-3">Motor 3: stored 0% → effective 0.0%</li>
+          </ul>
+        </div>
+
+        <div id="phase-link-controls" class="phase-link-panel">
+          <h3>Phase linkage</h3>
+          <div class="control-row">
+            <label class="checkbox-label" for="phase-link-toggle">
+              <input type="checkbox" id="phase-link-toggle">
+              <span>Lock relative phase</span>
+            </label>
+            <div class="actions phase-actions">
+              <button id="phase-link-unlock-button" type="button" hidden>Unlock relative phase</button>
+            </div>
+            <p id="phase-link-status" class="hint" role="status" aria-live="polite"></p>
+          </div>
+          <div class="phase-offsets-wrap">
+            <h4>Relative offsets</h4>
+            <ul class="phase-offsets" aria-label="Relative phase offsets">
+              <li id="phase-offset-motor-1">Motor 1: —</li>
+              <li id="phase-offset-motor-2">Motor 2: —</li>
+              <li id="phase-offset-motor-3">Motor 3: —</li>
+            </ul>
+          </div>
+          <div class="control-row">
+            <label for="rotate-all-phases">Rotate all phases</label>
+            <div class="control-pair">
+              <input
+                type="range"
+                id="rotate-all-phases-slider"
+                min="0"
+                max="359"
+                step="1"
+                value="0"
+                aria-label="Rotate all phases dial (degrees)"
+                aria-describedby="rotate-all-phases-hint"
+              >
+              <input
+                type="number"
+                id="rotate-all-phases"
+                min="0"
+                max="359"
+                step="1"
+                value="0"
+                inputmode="numeric"
+                aria-describedby="rotate-all-phases-hint"
+              >
+              <span class="unit" aria-hidden="true">°</span>
+            </div>
+            <p id="rotate-all-phases-hint" class="hint"></p>
+          </div>
+        </div>
       </section>
 
       <section class="card wide sequence-card" aria-labelledby="sequence-heading">
