@@ -402,6 +402,87 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.MAX_AMP_TEST].amplitude_pct, null);
 });
 
+test('quick pattern card descriptions include retuned firmware parameters and saved overrides drive the sequence fallback', () => {
+  const descriptionChecks = {
+    [QUICK_PATTERN_IDS.PULSE_BUZZ]: [/65 Hz/, /SWELL depth 0/, /2000 mHz/],
+    [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: [/48\/54 Hz/, /Δ6 Hz/],
+    [QUICK_PATTERN_IDS.PING_TAP]: [/70 Hz/, /2500 mHz/, /attack 2 \/ sustain 20 \/ decay 3 ms/],
+    [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: [/40 Hz/, /4000 mHz/, /50 % duty/, /edge 4 ms/],
+    [QUICK_PATTERN_IDS.SLOW_THROB]: [/55 Hz Triangle/, /1500 mHz/, /35 % duty/, /edge 8 ms/],
+    [QUICK_PATTERN_IDS.SWELL]: [/65 Hz/, /1200 mHz/, /triangle/, /depth 90 %/],
+    [QUICK_PATTERN_IDS.HEARTBEAT]: [/45 Hz/, /1333 mHz/, /attack 5 \/ sustain 70 \/ decay 10 ms/, /375 ms half-period/],
+    [QUICK_PATTERN_IDS.RUMBLE]: [/28 Hz Triangle/, /SWELL depth 0/, /1000 mHz/],
+    [QUICK_PATTERN_IDS.STUTTER]: [/90 Hz/, /10000 mHz/, /20 % duty/, /edge 2 ms/],
+  };
+  for (const [id, patterns] of Object.entries(descriptionChecks)) {
+    const info = QUICK_PATTERN_INFO.find((entry) => entry.id === id);
+    assert.ok(info, id);
+    for (const pattern of patterns) {
+      assert.match(info.description, pattern, `${id} description`);
+    }
+  }
+
+  // A saved firmware override (as stored in state.quickPatternConfigs) maps
+  // back into a valid sequence fallback on unsupported/older firmware.
+  const pingOverride = {
+    kind: p.PATTERN_KIND.PING,
+    motor_mask: 0x05,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 75,
+    frequency_b_hz: 0,
+    rate_mhz: 2000,
+    envelope_shape: 0,
+    duty_pct: 0,
+    depth_pct: 0,
+    amplitude_pct: 8,
+    attack_ms: 2,
+    sustain_ms: 20,
+    decay_ms: 3,
+    ramp_ms: 30,
+  };
+  const ping = generateQuickPattern(QUICK_PATTERN_IDS.PING_TAP, LIMITS, {
+    deviceInfo: INFO,
+    override: pingOverride,
+  });
+  assert.equal(validateSequence(ping.sequence, LIMITS).valid, true);
+  assert.equal(ping.sequence.loop_mode, LOOP_MODE.FOREVER);
+  assert.equal(ping.sequence.loop_count, 0);
+  assert.equal(ping.stepCount, 16);
+  assert.equal(ping.steps[0].duration_ms, 25);
+  assert.equal(ping.steps[1].duration_ms, 475);
+  assert.equal(ping.steps[0].motors[0].frequency_hz, 75);
+  assert.equal(ping.steps[0].motors[0].amplitude_pct, 8);
+  assert.equal(ping.steps[0].motors[0].ramp_ms, 30);
+  assert.equal(ping.steps[0].motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(ping.steps[0].motors[2].frequency_hz, 75);
+
+  const swellOverride = {
+    ...pingOverride,
+    kind: p.PATTERN_KIND.SWELL,
+    motor_mask: 0x07,
+    frequency_a_hz: 60,
+    rate_mhz: 1200,
+    envelope_shape: 1,
+    depth_pct: 90,
+    amplitude_pct: 10,
+    attack_ms: 0,
+    sustain_ms: 0,
+    decay_ms: 0,
+    ramp_ms: 50,
+  };
+  const swell = generateQuickPattern(QUICK_PATTERN_IDS.SWELL, LIMITS, {
+    deviceInfo: INFO,
+    override: swellOverride,
+  });
+  assert.equal(validateSequence(swell.sequence, LIMITS).valid, true);
+  assert.equal(swell.steps[0].motors[0].frequency_hz, 60);
+  assert.equal(Math.min(...swell.steps.map((step) => step.motors[0].amplitude_pct)), 1);
+  assert.equal(Math.max(...swell.steps.map((step) => step.motors[0].amplitude_pct)), 10);
+});
+
 test('quick patterns clamp to device limits, reject unknown ids and disable max amp without INFO ceiling', () => {
   const small = { ...LIMITS, max_steps: 8 };
   for (const info of QUICK_PATTERN_INFO) {

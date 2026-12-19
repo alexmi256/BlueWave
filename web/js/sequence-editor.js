@@ -2305,9 +2305,11 @@ export function mountSequenceEditor({
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
     let generated;
     try {
-      generated = generateQuickPattern(id, limits, {
-        deviceInfo: state.deviceInfo,
-      });
+      const quickOptions = { deviceInfo: state.deviceInfo };
+      if (!info.oneShot && state.quickPatternConfigs?.[id]) {
+        quickOptions.override = state.quickPatternConfigs[id];
+      }
+      generated = generateQuickPattern(id, limits, quickOptions);
     } catch (err) {
       store.setState({ error: describeError(err) });
       return { ok: false, error: err };

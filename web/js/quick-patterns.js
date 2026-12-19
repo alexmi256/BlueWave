@@ -22,6 +22,7 @@ import {
   PATTERN_FLAG,
   PATTERN_KIND as FIRMWARE_PATTERN_KIND,
   WAVEFORM,
+  normalizePatternParams,
 } from './protocol.js';
 import {
   PATTERN_KIND,
@@ -287,42 +288,42 @@ function waveformName(waveform) {
 function describeQuickPattern(id, config, ceilingPct) {
   switch (id) {
     case QUICK_PATTERN_IDS.PULSE_BUZZ:
-      return `${config.frequency_hz} Hz Pulse continuous carrier for ${config.on_ms} ms at ${config.amplitude_pct} %, looping continuously until stopped.`;
+      return `${config.frequency_hz} Hz Pulse continuous carrier (SWELL depth 0 %, ${config.rate_mhz} mHz) for ${config.on_ms} ms at ${config.amplitude_pct} %, looping continuously until stopped.`;
     case QUICK_PATTERN_IDS.TWO_TONE_BEAT: {
       const delta = Math.abs(config.tone_b_hz - config.tone_a_hz);
-      return `${config.tone_a_hz}/${config.tone_b_hz} Hz Pulse alternating every ${config.switch_ms} ms (${config.steps} steps, Δ${delta} Hz) at ${config.amplitude_pct} %, looping until stopped.`;
+      return `${config.tone_a_hz}/${config.tone_b_hz} Hz Pulse alternating every ${config.switch_ms} ms (${config.steps} steps, Δ${delta} Hz; firmware simultaneous true beat) at ${config.amplitude_pct} %, looping until stopped.`;
     }
     case QUICK_PATTERN_IDS.PING_TAP: {
       const period = config.on_ms + config.off_ms;
-      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a crisp tick.`;
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a crisp tick (firmware PING ${config.rate_mhz} mHz, attack ${config.attack_ms} / sustain ${config.sustain_ms} / decay ${config.decay_ms} ms).`;
     }
     case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB: {
       const period = config.on_ms + config.off_ms;
       const duty = Math.round((config.on_ms / period) * 100);
-      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a deep slow chug.`;
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a deep slow chug (firmware GATE ${config.rate_mhz} mHz, edge ${config.attack_ms} ms).`;
     }
     case QUICK_PATTERN_IDS.SLOW_THROB: {
       const period = config.off_ms + config.on_ms;
       const duty = Math.round((config.on_ms / period) * 100);
-      return `${config.frequency_hz} Hz ${waveformName(config.waveform)} ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a softer lower throb.`;
+      return `${config.frequency_hz} Hz ${waveformName(config.waveform)} ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a softer lower throb (firmware GATE ${config.rate_mhz} mHz, edge ${config.attack_ms} ms).`;
     }
     case QUICK_PATTERN_IDS.HEARTBEAT: {
       const period = config.on_ms * 2 + config.gap_ms + config.rest_ms;
-      return `${config.frequency_hz} Hz Pulse double tap ${config.on_ms} ms on / ${config.gap_ms} ms gap / ${config.on_ms} ms on / ${config.rest_ms} ms rest (${period} ms period) for ${config.cycles} cycles (${config.cycles * 4} steps) at ${config.amplitude_pct} % — low-frequency lub-dub.`;
+      return `${config.frequency_hz} Hz Pulse double tap ${config.on_ms} ms on / ${config.gap_ms} ms gap / ${config.on_ms} ms on / ${config.rest_ms} ms rest (${period} ms period) for ${config.cycles} cycles (${config.cycles * 4} steps) at ${config.amplitude_pct} % — low-frequency lub-dub (firmware PING ${config.rate_mhz} mHz, attack ${config.attack_ms} / sustain ${config.sustain_ms} / decay ${config.decay_ms} ms, ${Math.round(period / 2)} ms half-period).`;
     }
     case QUICK_PATTERN_IDS.SWELL: {
       const freq =
         config.frequency_low_hz === config.frequency_high_hz
           ? `${config.frequency_low_hz} Hz`
           : `${config.frequency_low_hz}→${config.frequency_high_hz}→${config.frequency_low_hz} Hz`;
-      return `${freq} Pulse swelling ${config.amp_min_pct} %→${config.amp_max_pct} %→${config.amp_min_pct} % over ${config.up_ms} ms up / ${config.down_ms} ms down (${config.steps_up + config.steps_down} steps) — deeper breathing surge.`;
+      return `${freq} Pulse swelling ${config.amp_min_pct} %→${config.amp_max_pct} %→${config.amp_min_pct} % over ${config.up_ms} ms up / ${config.down_ms} ms down (${config.steps_up + config.steps_down} steps) — deeper breathing surge (firmware SWELL ${config.rate_mhz} mHz, triangle, depth ${config.depth_pct} %).`;
     }
     case QUICK_PATTERN_IDS.RUMBLE:
-      return `${config.frequency_hz} Hz Triangle continuous low-frequency carrier (SWELL depth 0, ${config.on_ms} ms period) at ${config.amplitude_pct} %, looping until stopped — tactile rumble.`;
+      return `${config.frequency_hz} Hz Triangle continuous low-frequency carrier (SWELL depth 0, ${config.rate_mhz} mHz, ${config.on_ms} ms fallback step) at ${config.amplitude_pct} %, looping until stopped — tactile rumble.`;
     case QUICK_PATTERN_IDS.STUTTER: {
       const period = config.on_ms + config.off_ms;
       const duty = Math.round((config.on_ms / period) * 100);
-      return `${config.frequency_hz} Hz Pulse gated ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — rapid stutter bursts.`;
+      return `${config.frequency_hz} Hz Pulse gated ${config.on_ms} ms on / ${config.off_ms} ms off (${duty} % duty, ${period} ms period) for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — rapid stutter bursts (firmware GATE ${config.rate_mhz} mHz, edge ${config.attack_ms} ms).`;
     }
     case QUICK_PATTERN_IDS.MAX_AMP_TEST:
       if (Number.isInteger(ceilingPct) && ceilingPct >= 1) {
@@ -409,6 +410,121 @@ export function getQuickPatternInfo(id, options = {}) {
   });
 }
 
+/**
+ * Convert a saved firmware PatternParams override back into a validated
+ * sequence-fallback config so Try loop on unsupported/older firmware still
+ * reflects the card customization (one config drives both paths).
+ */
+function fallbackConfigFromFirmwareOverride(base, override) {
+  const p = normalizePatternParams(override);
+  const shared = {
+    motors: [Boolean(p.motor_mask & 0x01), Boolean(p.motor_mask & 0x02), Boolean(p.motor_mask & 0x04)],
+    waveform: p.waveform,
+    phase_deg: p.phase_deg,
+    ramp_ms: p.ramp_ms,
+    amplitude_pct: p.amplitude_pct,
+  };
+  switch (p.kind) {
+    case FIRMWARE_PATTERN_KIND.GATE: {
+      const periodMs = 1_000_000 / p.rate_mhz;
+      const totalMs = Math.max(1, Math.round(periodMs));
+      const onMs = Math.min(
+        totalMs,
+        Math.max(1, Math.round((periodMs * p.duty_pct) / 100)),
+      );
+      return {
+        ...base,
+        ...shared,
+        kind: PATTERN_KIND.PULSE_TRAIN,
+        frequency_hz: p.frequency_a_hz,
+        on_ms: onMs,
+        off_ms: Math.max(0, totalMs - onMs),
+        cycles: base.cycles ?? 8,
+      };
+    }
+    case FIRMWARE_PATTERN_KIND.PING: {
+      const periodMs = 1_000_000 / p.rate_mhz;
+      const burstMs = Math.max(
+        1,
+        Math.round(p.attack_ms + p.sustain_ms + p.decay_ms),
+      );
+      if ((p.flags & PATTERN_FLAG.DOUBLE_TAP) !== 0) {
+        const totalMs = Math.max(1, Math.round(periodMs));
+        const halfMs = Math.max(1, Math.round(periodMs / 2));
+        const onMs = Math.min(halfMs, burstMs);
+        return {
+          ...base,
+          ...shared,
+          kind: PATTERN_KIND.HEARTBEAT,
+          frequency_hz: p.frequency_a_hz,
+          on_ms: onMs,
+          gap_ms: Math.max(0, halfMs - onMs),
+          rest_ms: Math.max(0, totalMs - halfMs - onMs),
+          cycles: base.cycles ?? 6,
+        };
+      }
+      const totalMs = Math.max(burstMs, Math.round(periodMs));
+      return {
+        ...base,
+        ...shared,
+        kind: PATTERN_KIND.PING,
+        frequency_hz: p.frequency_a_hz,
+        on_ms: burstMs,
+        off_ms: Math.max(0, totalMs - burstMs),
+        cycles: base.cycles ?? 8,
+      };
+    }
+    case FIRMWARE_PATTERN_KIND.SWELL: {
+      if (p.depth_pct === 0) {
+        const totalMs = Math.max(1, Math.round(1_000_000 / p.rate_mhz));
+        return {
+          ...base,
+          ...shared,
+          kind: PATTERN_KIND.PULSE_TRAIN,
+          frequency_hz: p.frequency_a_hz,
+          on_ms: totalMs,
+          off_ms: 0,
+          cycles: 1,
+        };
+      }
+      const periodMs = 1_000_000 / p.rate_mhz;
+      const totalMs = Math.max(2, Math.round(periodMs));
+      const upMs = Math.max(1, Math.round(periodMs / 2));
+      const downMs = Math.max(1, totalMs - upMs);
+      const ampMax = Math.max(0, p.amplitude_pct);
+      const ampMin = Math.max(
+        0,
+        Math.min(ampMax, Math.round(ampMax * (1 - p.depth_pct / 100))),
+      );
+      return {
+        ...base,
+        ...shared,
+        kind: PATTERN_KIND.SWELL,
+        frequency_low_hz: p.frequency_a_hz,
+        frequency_high_hz: p.frequency_a_hz,
+        up_ms: upMs,
+        down_ms: downMs,
+        steps_up: base.steps_up ?? 8,
+        steps_down: base.steps_down ?? 8,
+        amp_min_pct: ampMin,
+        amp_max_pct: ampMax,
+      };
+    }
+    case FIRMWARE_PATTERN_KIND.BEAT:
+      return {
+        ...base,
+        ...shared,
+        kind: PATTERN_KIND.TWO_TONE,
+        tone_a_hz: p.frequency_a_hz,
+        tone_b_hz: p.frequency_b_hz,
+        switch_ms: base.switch_ms ?? 150,
+        steps: base.steps ?? 16,
+      };
+    default:
+      return base;
+  }
+}
+
 function generatePresetPattern(config, limits) {
   switch (config.kind) {
     case PATTERN_KIND.PULSE_TRAIN:
@@ -440,7 +556,24 @@ export function generateQuickPattern(id, limits, options = {}) {
     );
   }
   const resolved = resolvePatternLimits(limits);
-  const config = resolveQuickPatternConfig(id, options);
+  let config = resolveQuickPatternConfig(id, options);
+  if (
+    id !== QUICK_PATTERN_IDS.MAX_AMP_TEST &&
+    options &&
+    options.override &&
+    typeof options.override === 'object'
+  ) {
+    try {
+      config = fallbackConfigFromFirmwareOverride(config, options.override);
+    } catch (err) {
+      throw new QuickPatternError(
+        `Quick pattern “${info.name}” saved firmware parameters are invalid: ${
+          err && err.message ? err.message : String(err)
+        }`,
+        { field: err && err.field ? err.field : 'params', patternId: id },
+      );
+    }
+  }
   let pattern;
   try {
     pattern = generatePresetPattern(config, limits);

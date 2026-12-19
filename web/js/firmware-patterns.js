@@ -286,7 +286,8 @@ function periodMs(rateMhz) {
 function formatPeriodMs(rateMhz) {
   const ms = periodMs(rateMhz);
   if (ms === null) return '';
-  return Number.isInteger(ms) ? `${ms} ms` : `${ms.toFixed(1)} ms`;
+  const rounded = Math.round(ms);
+  return `${rounded} ms`;
 }
 
 function formatRate(rateMhz) {
@@ -310,7 +311,10 @@ export function describeFirmwarePatternParams(params) {
       const doubleTap = (params.flags & PATTERN_FLAG.DOUBLE_TAP) !== 0;
       const burst =
         params.attack_ms + params.sustain_ms + params.decay_ms;
-      return `${params.frequency_a_hz} Hz ${wave} ${doubleTap ? 'double tap' : 'single tap'} at ${formatRate(params.rate_mhz)}, burst attack ${params.attack_ms} / sustain ${params.sustain_ms} / decay ${params.decay_ms} ms (${burst} ms), ${amp}, ${phase}, ${ramp}, ${motors}.`;
+      const halfPeriod = doubleTap
+        ? ` (${Math.round(periodMs(params.rate_mhz) / 2)} ms half-period)`
+        : '';
+      return `${params.frequency_a_hz} Hz ${wave} ${doubleTap ? 'double tap' : 'single tap'}${halfPeriod} at ${formatRate(params.rate_mhz)}, burst attack ${params.attack_ms} / sustain ${params.sustain_ms} / decay ${params.decay_ms} ms (${burst} ms), ${amp}, ${phase}, ${ramp}, ${motors}.`;
     }
     case PATTERN_KIND.SWELL: {
       const minPct = Math.round(
