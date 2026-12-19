@@ -38,6 +38,15 @@ import {
 export const DEFAULT_GLOBAL_RAMP_MS = 50;
 export const MIN_PHASE_LINK_MOTORS = 2;
 
+/**
+ * Rotate-all dial bounds (issue #80). 355° is the largest multiple of the
+ * 5-unit slider step <= 359°, so every range step lands on the 5° grid;
+ * 360° remains equivalent to 0° on the device. The paired 1-unit number
+ * input uses the same 0..355° range.
+ */
+export const ROTATE_ALL_MIN_DEG = 0;
+export const ROTATE_ALL_MAX_DEG = 355;
+
 export const DEFAULT_GLOBAL_CONTROLS = Object.freeze({
   master_amplitude_pct: 100,
   mute: false,
@@ -612,7 +621,7 @@ export function buildGlobalControlsViewModel(state) {
 
   const amplitudeHint = `0–${limits.amplitude_max_pct} % requested; multiplicative on top of each motor’s stored amplitude without changing it. Effective output is capped at ${limits.amplitude_ceiling_pct} % by the device (${info ? 'from device info' : 'protocol defaults'}).`;
   const rampHint = `${limits.ramp_min_ms}–${limits.ramp_max_ms} ms glide for SET_GLOBAL and ALL_STOP (${info ? 'from device info' : 'protocol defaults'}).`;
-  const rotateHint = `0–359° dial: moving it rotates all ${fittedIndices.length} fitted motor${
+  const rotateHint = `${ROTATE_ALL_MIN_DEG}–${ROTATE_ALL_MAX_DEG}° dial in 5° steps (number entry accepts 1° text and snaps visibly to the grid on change; 360° is equivalent to 0°): moving it rotates all ${fittedIndices.length} fitted motor${
     fittedIndices.length === 1 ? '' : 's'
   } by the change since the previous dial value, keeping offsets.`;
 

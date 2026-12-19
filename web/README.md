@@ -69,7 +69,14 @@ columns on medium widths and a single stacked column on mobile.
   `INFO`/`GET_STATUS`, so a profile change updates the panels truthfully.
 - Controls: Enable / run, waveform select (Off, Sine, Triangle, Pulse 50 % square), frequency
   slider + number (Hz), amplitude slider + number (%), phase slider + number (°), and ramp/glide
-  slider + number (ms). Units and clamped ranges come from `INFO` when connected (frequency,
+  slider + number (ms). **All range sliders use `step="5"`** (5 units per thumb/arrow-key
+  movement, aligned with each range's min/max); slider input/change events snap any off-grid
+  value to the nearest 5-unit grid value inside the active min/max and update the paired number,
+  state and command together. Paired number inputs keep `step="1"` so arbitrary 1-unit text can
+  be typed, but committed values snap visibly to the same 5-unit grid (a focused draft keeps the
+  typed text until change/Enter/blur) so state, number box and slider cannot desync in a browser
+  (for example entering 203 Hz commits 205 Hz everywhere). Units and clamped ranges come from
+  `INFO` when connected (frequency,
   ramp and amplitude ceiling) and protocol defaults before `INFO` is read. **Tactile frequency
   ceiling:** the UI exposes and sends only **20–250 Hz** (`UI_FREQ_MAX_HZ`), using
   `min(250, DeviceInfo.max_frequency_hz)` so a device reporting a lower maximum (for example
@@ -98,7 +105,7 @@ columns on medium widths and a single stacked column on mobile.
   update rolls back only that motor's panel.
 ## Global controls and phase linking
 
-- **Master amplitude** is a 0–100 % slider + number box. Changes send only the
+- **Master amplitude** is a 0–100 % slider (`step="5"`) + 1-unit number box. Changes send only the
   documented `SET_GLOBAL` command (`master_amplitude_pct`, `mute`, `ramp_ms`)
   through a dedicated latest-wins coalescer (≤20 Hz, at most one in flight and
   one pending value). Per-motor stored amplitudes are never rewritten: the
@@ -125,7 +132,9 @@ columns on medium widths and a single stacked column on mobile.
   `active_mask`; hidden and disabled on the single-motor profile) has a
   **Lock relative phase** toggle, an explicit **Unlock relative phase** button,
   relative-offset readout per fitted motor (relative to the first fitted motor,
-  modulo 360°) and a single **Rotate all phases** slider + number dial. While
+  modulo 360°) and a single **Rotate all phases** slider (`step="5"`, 0–355°) + number dial
+  (accepts 1-unit text in the same 0–355° range and snaps visibly to the 5° grid on commit;
+  360° is equivalent to 0° on the device, and larger entries clamp to 355° on change/Enter). While
   locked, editing any fitted motor's phase applies the same delta modulo 360 to
   the other fitted motors, preserving offsets; editing motor 1/2/3 all follow
   the same math. Unlocking stops coupling so only the edited motor moves.
@@ -471,7 +480,15 @@ All web tests use Node's built-in test runner and no npm dependencies (Node >= 2
 node --test tests/web/
 ```
 
-`tests/web/protocol.test.mjs` covers the protocol codec and hex fixtures. `tests/web/ble.test.mjs`
+`tests/web/slider-step.test.mjs` checks the 5-unit slider step contract: every static
+`<input type="range">` in `web/index.html` has `step="5"` with 5-divisible bounds/defaults and
+paired number inputs keep `step="1"`; dynamic motor-panel and global-bar renders set slider
+step 5 and number step 1 for every range (including after device limits change); simulated
+slider events on the grid and off-grid snap to the nearest 5-unit value inside min/max and update
+paired numbers, state and commands at range edges; the rotate-all dial is 0–355° on both controls
+(355° accepted, 359 clamps) with 5° slider movement; and number entries snap visibly to the
+same 5-unit grid on commit so browser state, number box and slider stay synced (focused drafts
+wait for change). `tests/web/protocol.test.mjs` covers the protocol codec and hex fixtures. `tests/web/ble.test.mjs`
 covers the pure transport boundary with a mock characteristic and manual timers: chunking, ACK
 ordering/retries, write and response timeouts, frame retries, `SEQ_APPEND` non-retry, notification
 reassembly, bounded queue, heartbeat cadence/skip/stop, disconnect, environment gating, the connect

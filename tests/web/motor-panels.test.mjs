@@ -808,14 +808,15 @@ test('initApp mounts three panels, follows active_mask across reconnects and tar
     const byIndex = new Map(
       setMotors.map((command) => [command.args.motor_index, command.args.params]),
     );
-    assert.equal(byIndex.get(1).amplitude_pct, 9);
+    // Slider values move on the 5-unit grid: 9 snaps to 10.
+    assert.equal(byIndex.get(1).amplitude_pct, 10);
     assert.equal(byIndex.get(1).frequency_hz, MOTOR_1.frequency_hz);
     assert.equal(byIndex.get(2).phase_deg, 210);
     assert.equal(byIndex.get(2).amplitude_pct, MOTOR_2.amplitude_pct);
     assert.equal(byIndex.get(3).waveform, WAVEFORM.SINE);
     assert.equal(byIndex.get(3).frequency_hz, MOTOR_3.frequency_hz);
     const motors = app.store.getState().motors;
-    assert.equal(motors[0].amplitude_pct, 9);
+    assert.equal(motors[0].amplitude_pct, 10);
     assert.equal(motors[1].phase_deg, 210);
     assert.equal(motors[2].waveform, WAVEFORM.SINE);
     assert.equal(motors[0].phase_deg, MOTOR_1.phase_deg);
@@ -842,7 +843,7 @@ test('initApp mounts three panels, follows active_mask across reconnects and tar
       p2.querySelector('[data-field="phase_deg"][data-kind="number"]').value,
       '210',
     );
-    assert.equal(app.store.getState().motors[0].amplitude_pct, 9);
+    assert.equal(app.store.getState().motors[0].amplitude_pct, 10);
     assert.equal(app.store.getState().motors[2].waveform, WAVEFORM.SINE);
 
     fake.state.failMotorIndex = null;

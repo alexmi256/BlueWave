@@ -18,12 +18,14 @@ import {
 } from './protocol.js';
 import {
   UI_FREQ_MAX_HZ,
+  UI_SLIDER_STEP,
   applyMotorControl,
   clampControlValue,
   controlLimitsFromInfo,
   isMotorFitted,
   normalizePanelMotor,
   parseControlValue,
+  snapControlValueToStep,
   updateMotorEnabled,
   updateMotorWaveform,
 } from './motor-controls.js';
@@ -315,6 +317,7 @@ export function mountMotorPanel({
   const currentInitial = normalizePanelMotor(
     (store.getState().motors ?? [])[index] ?? DEFAULT_MOTOR_PARAMS,
   );
+  const numberDrafts = new Map();
   let lastWaveform =
     currentInitial.waveform !== WAVEFORM.OFF
       ? currentInitial.waveform
@@ -377,6 +380,7 @@ export function mountMotorPanel({
       }
     }
 
+    if (view.disabled) numberDrafts.clear();
     for (const field of PANEL_FIELDS) {
       const elements = fieldElements[field];
       const limits = view.limits;
@@ -400,8 +404,13 @@ export function mountMotorPanel({
         if (!input) continue;
         input.min = String(min);
         input.max = String(max);
-        input.step = '1';
-        input.value = String(value);
+        // Range sliders move in 5-unit increments; paired number inputs keep
+        // 1-unit precision for direct entry.
+        input.step =
+          input === elements.slider ? String(UI_SLIDER_STEP) : '1';
+        if (input !== elements.number || !numberDrafts.has(field)) {
+          input.value = String(value);
+        }
         input.disabled = view.disabled;
       }
       if (elements.hint) {
@@ -527,16 +536,25 @@ export function mountMotorPanel({
   for (const field of PANEL_FIELDS) {
     const { slider, number } = fieldElements[field];
     if (slider) {
-      slider.addEventListener('input', () => {
-        commitField(field, slider.value);
-      });
-      slider.addEventListener('change', () => {
-        commitField(field, slider.value);
-      });
+      const commitSlider = () => {
+        const limits = currentLimits();
+        const snapped = snapControlValueToStep(field, slider.value, limits);
+        commitField(field, snapped === null ? slider.value : snapped);
+      };
+      slider.addEventListener('input', commitSlider);
+      slider.addEventListener('change', commitSlider);
     }
     if (number) {
+      const focused = () =>
+        Boolean(doc && doc.activeElement === number);
       number.addEventListener('input', () => {
-        const parsed = parseControlValue(number.value);
+        const rawText = number.value;
+        if (focused() && !panelDisabled(store.getState())) {
+          numberDrafts.set(field, rawText);
+        } else {
+          numberDrafts.delete(field);
+        }
+        const parsed = parseControlValue(rawText);
         if (parsed === null) return; // let the user finish typing
         const limits = currentLimits();
         const clamped = clampControlValue(field, parsed, limits);
@@ -546,14 +564,19 @@ export function mountMotorPanel({
           const rawMin = number.min === '' ? -Infinity : Number(number.min);
           const rawMax = number.max === '' ? Infinity : Number(number.max);
           if (roundedInRange(parsed, rawMin, rawMax)) {
-            commitField(field, parsed);
+            const snapped = snapControlValueToStep(field, parsed, limits);
+            commitField(field, snapped === null ? parsed : snapped);
           }
           return;
         }
-        commitField(field, parsed);
+        const snapped = snapControlValueToStep(field, parsed, limits);
+        commitField(field, snapped === null ? parsed : snapped);
       });
       const commitNumberChange = () => {
-        commitField(field, number.value);
+        numberDrafts.delete(field);
+        const limits = currentLimits();
+        const snapped = snapControlValueToStep(field, number.value, limits);
+        commitField(field, snapped === null ? number.value : snapped);
       };
       number.addEventListener('change', commitNumberChange);
       number.addEventListener('keydown', (event) => {
