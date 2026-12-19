@@ -36,7 +36,6 @@
  */
 
 import {
-  FREQ_MAX_HZ_DEFAULT,
   FREQ_MIN_HZ,
   MAX_SEQUENCE_STEPS,
   MOTOR_COUNT,
@@ -53,6 +52,7 @@ import {
   SEQUENCE_LIMITS_DEFAULT,
   cloneSequence,
 } from './sequence-model.js';
+import { UI_FREQ_MAX_HZ } from './motor-controls.js';
 
 export const SWEEP_PROGRESSION = Object.freeze({
   LINEAR: 'linear',
@@ -70,7 +70,7 @@ export const SWEEP_DEFAULTS = Object.freeze({
   progression: SWEEP_PROGRESSION.LINEAR,
   timing_mode: SWEEP_TIMING_MODE.STEP_COUNT,
   start_hz: FREQ_MIN_HZ,
-  end_hz: FREQ_MAX_HZ_DEFAULT,
+  end_hz: UI_FREQ_MAX_HZ,
   total_duration_ms: 20000,
   step_count: 40,
   step_duration_ms: 500,
@@ -114,9 +114,14 @@ export function resolveSweepLimits(limits) {
     frequency_min_hz = FREQ_MIN_HZ;
   }
   if (!Number.isFinite(frequency_max_hz) || frequency_max_hz < frequency_min_hz) {
-    frequency_max_hz = Math.max(frequency_min_hz, FREQ_MAX_HZ_DEFAULT);
+    frequency_max_hz = Math.max(frequency_min_hz, UI_FREQ_MAX_HZ);
   }
   if (frequency_max_hz > 0xffff) frequency_max_hz = 0xffff;
+  if (frequency_max_hz > UI_FREQ_MAX_HZ) frequency_max_hz = UI_FREQ_MAX_HZ;
+  if (frequency_max_hz < frequency_min_hz) {
+    frequency_min_hz = FREQ_MIN_HZ;
+    frequency_max_hz = UI_FREQ_MAX_HZ;
+  }
   let ramp_min_ms = Math.trunc(Number(merged.ramp_min_ms));
   let ramp_max_ms = Math.trunc(Number(merged.ramp_max_ms));
   if (!Number.isFinite(ramp_min_ms) || ramp_min_ms < RAMP_MIN_MS) {
@@ -296,10 +301,17 @@ export function computeSweepFrequencies({
   step_count,
   progression,
   frequency_min_hz = FREQ_MIN_HZ,
-  frequency_max_hz = FREQ_MAX_HZ_DEFAULT,
+  frequency_max_hz = UI_FREQ_MAX_HZ,
 }) {
-  const min = Math.max(1, Math.trunc(Number(frequency_min_hz)));
-  const max = Math.max(min, Math.trunc(Number(frequency_max_hz)));
+  let min = Math.max(FREQ_MIN_HZ, Math.trunc(Number(frequency_min_hz)));
+  if (!Number.isFinite(min) || min > UI_FREQ_MAX_HZ) min = FREQ_MIN_HZ;
+  let max = Math.trunc(Number(frequency_max_hz));
+  if (!Number.isFinite(max)) max = UI_FREQ_MAX_HZ;
+  if (max > UI_FREQ_MAX_HZ) max = UI_FREQ_MAX_HZ;
+  if (max < min) {
+    min = FREQ_MIN_HZ;
+    max = UI_FREQ_MAX_HZ;
+  }
   const count = Math.trunc(Number(step_count));
   if (!Number.isInteger(count) || count < 1) {
     throw new SweepValidationError('Step count must be at least 1.', {

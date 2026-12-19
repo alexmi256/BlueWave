@@ -1207,6 +1207,10 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
   assert.equal(state.connection, 'connected');
   assert.deepEqual(state.deviceInfo, INFO_FIXTURE);
   assert.deepEqual(state.status, STATUS_AFTER_F4);
+  assert.equal(
+    elements.get('frequency-range').textContent,
+    '20–250 Hz UI tactile range (device reports 20–1000 Hz)',
+  );
   // The store keeps the 3-motor model and renders defaults from GET_STATUS.
   assert.equal(state.motors.length, 3);
   assert.equal(state.motors[0].waveform, WAVEFORM.SINE);
@@ -1383,13 +1387,13 @@ test('initApp mounts motor panel and wires waveform/slider events to SET_MOTOR a
     const beforeSlider = commands.length;
     frequencyNumber.value = '1500';
     frequencyNumber.dispatch('change');
-    assert.equal(app.store.getState().motors[0].frequency_hz, 1000);
-    assert.equal(frequencyNumber.value, '1000');
+    assert.equal(app.store.getState().motors[0].frequency_hz, 250);
+    assert.equal(frequencyNumber.value, '250');
     await waitMs(70);
     await flush();
     assert.equal(commands.length, beforeSlider + 1);
     assert.equal(commands.at(-1).opcode, OPCODE.SET_MOTOR);
-    assert.equal(commands.at(-1).args.params.frequency_hz, 1000);
+    assert.equal(commands.at(-1).args.params.frequency_hz, 250);
   } finally {
     const session = app.getSession();
     if (session) await session.disconnect();
@@ -1424,8 +1428,8 @@ test('failed live update rolls back the panel motor and reports the device error
       '[data-field="frequency_hz"][data-kind="number"]',
     );
 
-    // Rejected SET_MOTOR: optimistic 900 is rolled back to confirmed 200.
-    frequencyNumber.value = '900';
+    // Rejected SET_MOTOR: optimistic 240 is rolled back to confirmed 200.
+    frequencyNumber.value = '240';
     frequencyNumber.dispatch('input');
     await flush();
     assert.equal(app.store.getState().motors[0].frequency_hz, 200);
@@ -1439,24 +1443,24 @@ test('failed live update rolls back the panel motor and reports the device error
     );
 
     // Accepted SET_MOTOR clears the error and advances confirmed state.
-    frequencyNumber.value = '700';
+    frequencyNumber.value = '220';
     frequencyNumber.dispatch('change');
-    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
+    assert.equal(app.store.getState().motors[0].frequency_hz, 220);
     await waitMs(70);
     await flush();
-    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
-    assert.equal(frequencyNumber.value, '700');
+    assert.equal(app.store.getState().motors[0].frequency_hz, 220);
+    assert.equal(frequencyNumber.value, '220');
     assert.equal(app.store.getState().error, null);
     assert.equal(elements.get('error-message').hidden, true);
 
-    // A later failure rolls back to the newly confirmed 700, not the initial 200.
+    // A later failure rolls back to the newly confirmed 220, not the initial 200.
     rejectNext = true;
-    frequencyNumber.value = '800';
+    frequencyNumber.value = '230';
     frequencyNumber.dispatch('change');
     await waitMs(70);
     await flush();
-    assert.equal(app.store.getState().motors[0].frequency_hz, 700);
-    assert.equal(frequencyNumber.value, '700');
+    assert.equal(app.store.getState().motors[0].frequency_hz, 220);
+    assert.equal(frequencyNumber.value, '220');
     assert.equal(app.store.getState().error.code, p.ERR_OUT_OF_RANGE);
     assert.ok(commands.some((command) => command.opcode === OPCODE.SET_MOTOR));
   } finally {

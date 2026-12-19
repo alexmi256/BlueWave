@@ -66,7 +66,7 @@ const MOTOR_DEFAULT = Object.freeze({
 
 const MOTOR_1 = Object.freeze({
   waveform: WAVEFORM.SINE,
-  frequency_hz: 300,
+  frequency_hz: 120,
   amplitude_pct: 8,
   phase_deg: 15,
   ramp_ms: 50,
@@ -74,7 +74,7 @@ const MOTOR_1 = Object.freeze({
 
 const MOTOR_2 = Object.freeze({
   waveform: WAVEFORM.TRIANGLE,
-  frequency_hz: 400,
+  frequency_hz: 180,
   amplitude_pct: 6,
   phase_deg: 90,
   ramp_ms: 80,
@@ -82,7 +82,7 @@ const MOTOR_2 = Object.freeze({
 
 const MOTOR_3 = Object.freeze({
   waveform: WAVEFORM.PULSE,
-  frequency_hz: 500,
+  frequency_hz: 240,
   amplitude_pct: 4,
   phase_deg: 180,
   ramp_ms: 120,
@@ -197,7 +197,7 @@ test('three panels mount from one template with unique ids, values and slot mapp
   try {
     assert.equal(panels.length, 3);
     assert.equal(container.children.length, 3);
-    const expectedValues = [300, 400, 500];
+    const expectedValues = [120, 180, 240];
     for (let index = 0; index < 3; index += 1) {
       const panel = panels[index];
       const root = panel.root;
@@ -272,14 +272,14 @@ test('three panels mount from one template with unique ids, values and slot mapp
     const secondNumber = panels[1].root.querySelector(
       '[data-field="frequency_hz"][data-kind="number"]',
     );
-    secondNumber.value = '650';
+    secondNumber.value = '230';
     secondNumber.dispatch('keydown', { key: 'Enter' });
-    assert.equal(store.getState().motors[1].frequency_hz, 650);
+    assert.equal(store.getState().motors[1].frequency_hz, 230);
     assert.equal(store.getState().motors[0].frequency_hz, MOTOR_1.frequency_hz);
     assert.equal(store.getState().motors[2].frequency_hz, MOTOR_3.frequency_hz);
     assert.equal(updates.length, 1);
     assert.equal(updates[0].motorIndex, 1);
-    assert.equal(updates[0].motor.frequency_hz, 650);
+    assert.equal(updates[0].motor.frequency_hz, 230);
     assert.equal(
       panels[0].root.querySelector('[data-field="frequency_hz"][data-kind="number"]')
         .getAttribute('aria-describedby'),
@@ -344,7 +344,7 @@ test('active_mask 0b001 disables panels 2 and 3 with Not fitted; 0b111 enables a
       const number = root.querySelector(
         '[data-field="frequency_hz"][data-kind="number"]',
       );
-      assert.equal(number.value, index === 1 ? '400' : '500');
+      assert.equal(number.value, index === 1 ? '180' : '240');
     }
 
     // Programmatic events on a disabled panel are ignored (no state change,
@@ -360,7 +360,7 @@ test('active_mask 0b001 disables panels 2 and 3 with Not fitted; 0b111 enables a
     const disabledEnabled = p3.root.querySelector('[data-control="enabled"]');
     disabledEnabled.checked = false;
     disabledEnabled.dispatch('change');
-    assert.equal(store.getState().motors[2].frequency_hz, 500);
+    assert.equal(store.getState().motors[2].frequency_hz, MOTOR_3.frequency_hz);
     assert.equal(store.getState().motors[2].waveform, WAVEFORM.PULSE);
     assert.equal(updates.length, 0);
 
@@ -468,14 +468,14 @@ test('SET_MOTOR targets motor_index 1/2/3 with each panel payload and global SET
     },
     {
       waveform: WAVEFORM.TRIANGLE,
-      frequency_hz: 450,
+      frequency_hz: 180,
       amplitude_pct: 7,
       phase_deg: 120,
       ramp_ms: 100,
     },
     {
       waveform: WAVEFORM.PULSE,
-      frequency_hz: 650,
+      frequency_hz: 240,
       amplitude_pct: 9,
       phase_deg: 300,
       ramp_ms: 200,
@@ -729,7 +729,7 @@ test('initApp mounts three panels, follows active_mask across reconnects and tar
     // injected directly; no SET_MOTOR for its inactive slot reaches the device.
     const statusBefore = app.store.getState().status;
     app.coalescer.queue(1, {
-      motor: { ...MOTOR_2, frequency_hz: 777 },
+      motor: { ...MOTOR_2, frequency_hz: 190 },
       ensureRun: false,
     });
     await flush();
@@ -847,13 +847,13 @@ test('initApp mounts three panels, follows active_mask across reconnects and tar
 
     fake.state.failMotorIndex = null;
     const freq1 = p1.querySelector('[data-field="frequency_hz"][data-kind="number"]');
-    freq1.value = '450';
+    freq1.value = '240';
     freq1.dispatch('change');
     await waitMs(80);
     await flush();
     assert.equal(app.store.getState().error, null);
     assert.equal(elements.get('error-message').hidden, true);
-    assert.equal(app.store.getState().motors[0].frequency_hz, 450);
+    assert.equal(app.store.getState().motors[0].frequency_hz, 240);
     assert.equal(app.store.getState().motors[1].phase_deg, 210);
     assert.equal(app.store.getState().motors[2].frequency_hz, MOTOR_3.frequency_hz);
   } finally {

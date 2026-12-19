@@ -14,7 +14,7 @@ as committed.
 | `js/ble.js` | Web Bluetooth connect flow and chunked GATT transport: service-UUID filter, GATT discovery, Status TX notifications, ≤20-byte chunked writes with Write With Response, bounded retries/timeouts, heartbeat/lease cadence, typed errors. |
 | `js/errors.js` | Human-readable explanations for every protocol error code and transport failure kind. |
 | `js/store.js` | Tiny synchronous page-state store with subscribers (3-motor state shape). |
-| `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
+| `js/motor-controls.js` | Pure control logic: device-derived limits capped to the 20–250 Hz UI tactile band (`UI_FREQ_MAX_HZ = 250`), clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
 | `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts all three panels (motor 1/2/3 ↔ TDM slot 0/1/2) from one template and disables panels absent from the device-reported `active_mask`; each panel shows the effective amplitude after global master scaling/mute and couples phase edits when relative-phase locking is on. |
 | `js/global-controls.js` | Pure global-control and phase-link logic: master/mute/ramp normalisation and `SET_GLOBAL`/`ALL_STOP`/`SET_RUN` argument builders, multiplicative effective-amplitude math with the reported ceiling clamp, relative-phase offset/delta/rotate-all math, single-motor disabling, and the dedicated latest-wins ≤20 Hz global coalescer. |
 | `js/global-panel.js` | Global controls bar DOM component: master amplitude slider/number, master mute, global ramp, all-stop and explicit restart, per-motor effective-amplitude readout, relative-phase lock/unlock, offset display and rotate-all dial. |
@@ -67,8 +67,15 @@ columns on medium widths and a single stacked column on mobile.
 - Controls: Enable / run, waveform select (Off, Sine, Triangle, Pulse 50 % square), frequency
   slider + number (Hz), amplitude slider + number (%), phase slider + number (°), and ramp/glide
   slider + number (ms). Units and clamped ranges come from `INFO` when connected (frequency,
-  ramp and amplitude ceiling) and protocol defaults before `INFO` is read. Requested amplitude
-  stays in the protocol's 0–100 % range; the page shows the firmware's reported
+  ramp and amplitude ceiling) and protocol defaults before `INFO` is read. **Tactile frequency
+  ceiling:** the UI exposes and sends only **20–250 Hz** (`UI_FREQ_MAX_HZ`), using
+  `min(250, DeviceInfo.max_frequency_hz)` so a device reporting a lower maximum (for example
+  200 Hz) narrows the controls further. The protocol/firmware range (currently up to 1000 Hz)
+  is unchanged and `protocol.js` remains range-compatible; above ~250 Hz the FOSTER 643235
+  only produces sound rather than tactile vibration. Direct entries clamp visibly to the active
+  maximum on change/Enter (251 Hz and 1000 Hz clamp to 250 Hz), and a device-reported live value
+  above the ceiling is shown clamped with a visible note in the frequency hint. Requested
+  amplitude stays in the protocol's 0–100 % range; the page shows the firmware's reported
   `max_amplitude_pct` ceiling and lets the device apply it. Each panel has unique ids and
   accessible labels (`motor-1-...`, `motor-2-...`, `motor-3-...`).
 - Enable / run maps to the protocol without extra wire state: enabling uses that motor's chosen
@@ -133,9 +140,11 @@ columns on medium widths and a single stacked column on mobile.
 - Steps are edited as a local document (up to `DeviceInfo.max_sequence_steps`, default 128) with
   add, remove, duplicate, move up/down and per-step `duration_ms` (1..65535) plus all three motors'
   `waveform`, `frequency_hz`, `amplitude_pct`, `phase_deg` and `ramp_ms` (protocol v1 step schema,
-  clamped to reported device limits). Step index, per-step start time and sequence duration totals
-  are shown. Editing and JSON import/export work while disconnected; device actions lock without a
-  connection.
+  clamped to reported device limits). Per-step frequency is limited to the same **20–250 Hz** UI
+  tactile band (or the device-reported lower maximum): inputs show `min`/`max`, typed entries clamp
+  visibly on change/Enter, and validation rejects anything above the cap before upload. Step index,
+  per-step start time and sequence duration totals are shown. Editing and JSON import/export work
+  while disconnected; device actions lock without a connection.
 - Compact-editor deviation from `docs/03-conventions.md` §5: the live motor panel pairs sliders
   with number boxes, but each sequence step uses labelled number inputs only for its duration and
   three motors so a multi-step (up to 128-step) editor stays usable and responsive on mobile; every
@@ -159,18 +168,19 @@ columns on medium widths and a single stacked column on mobile.
   only by device-reported `Status` (responses/notifications); the preemption hint explains that live
   motor/global/run commands preempt a sequence and that a playing sequence must be stopped before
   uploading a new one.
-- "Generate sweep…" opens a dialog (plain `<dialog>`, keyboard/Escape accessible) that builds ordinary
+"Generate sweep…" opens a dialog (plain `<dialog>`, keyboard/Escape accessible) that builds ordinary
   sequence steps using the existing schema — no firmware or protocol change. Inputs: per-motor
   checkboxes (selected motors sweep together; unselected motors are written `waveform=off,
   frequency_hz=0, amplitude_pct=0, phase_deg=0` with the configured ramp), waveform, linear/log
   progression, start/end Hz, total sweep duration, timing basis (step count or step duration),
   amplitude/phase/ramp, optional end hold (one extra step at the end frequency, added to the sweep
-  duration), and the insert position (before any step or at the end). The live preview lists every
-  generated step's frequency and duration, shows summary/warnings and the exact total; frequency and
-  parameter inputs clamp to the reported device limits with visible warnings (20..`max_frequency_hz`,
-  amplitude 0..100 with the firmware ceiling noted, phase 0..360—360° normalises to 0°, ramp/step
-  limits from `INFO`). Linear uses `start + (end-start)·t`; logarithmic uses `start·(end/start)^t`;
-  endpoints are exact after nearest-Hz clamping/rounding. Step-count timing distributes the total
+  duration), and the insert position (before any step or at the end). Defaults span 20→250 Hz. The
+  live preview lists every generated step's frequency and duration, shows summary/warnings and the
+  exact total; frequency and parameter inputs clamp to the reported device limits with visible
+  warnings (20..`min(250, max_frequency_hz)`, amplitude 0..100 with the firmware ceiling noted,
+  phase 0..360—360° normalises to 0°, ramp/step limits from `INFO`). Linear uses
+  `start + (end-start)·t`; logarithmic uses `start·(end/start)^t`; endpoints are exact after
+  nearest-Hz clamping/rounding (250 Hz maximum, or lower if reported by the device). Step-count timing distributes the total
   exactly (base `floor(total/count)` plus +1 ms to the earliest `total mod count` steps); step-duration
   timing uses `ceil(total/step_duration)` steps, keeps the requested duration on every step except
   the last, and puts the remaining 1..`step_duration_ms` on the last step so the total stays exact.
@@ -184,8 +194,15 @@ columns on medium widths and a single stacked column on mobile.
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or
-  protocol defaults), canonicalises protocol normalisation (e.g. phase 360 → 0, ramp <20 → 20) and
-  rejects extra/missing fields with a plain error without changing the current editor sequence.
+  protocol defaults) capped to the 20–250 Hz UI tactile ceiling, canonicalises protocol
+  normalisation (e.g. phase 360 → 0, ramp <20 → 20) and rejects extra/missing fields with a plain
+  error without changing the current editor sequence. Imported values above 250 Hz (for example
+  251 or 1000 Hz) are rejected deterministically with a clear field/value/ceiling message and are
+  never placed in the editor or uploaded. Protocol v1 cannot read sequence or preset step values
+  back from the device, so this page never downloads device step frequencies; preset
+  load/autoplay only reports device status, while live motor values reported above 250 Hz are
+  clamped in the panel with a visible note. Uploads and exports revalidate against the UI cap, so
+  no out-of-band >250 Hz sequence can be sent from the page.
 
 ## Preset library and autoplay
 

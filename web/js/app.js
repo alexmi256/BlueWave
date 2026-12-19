@@ -37,6 +37,7 @@ import {
   isMotorFitted,
   motorsFromStatus,
   normalizePanelMotor,
+  UI_FREQ_MAX_HZ,
 } from './motor-controls.js';
 import { mountMotorPanels } from './motor-panel.js';
 import {
@@ -239,10 +240,11 @@ function render(
     setText(doc, 'protocol-version', `v${info.protocol_version}`);
     setText(doc, 'fitted-motors', fittedMotorsText(info.active_mask));
     setText(doc, 'amplitude-ceiling', `${info.max_amplitude_pct}%`);
+    const uiFrequencyMax = Math.min(info.max_frequency_hz, UI_FREQ_MAX_HZ);
     setText(
       doc,
       'frequency-range',
-      `${info.min_frequency_hz}–${info.max_frequency_hz} Hz`,
+      `${info.min_frequency_hz}–${uiFrequencyMax} Hz UI tactile range (device reports ${info.min_frequency_hz}–${info.max_frequency_hz} Hz)`,
     );
     setText(
       doc,

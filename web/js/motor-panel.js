@@ -17,6 +17,7 @@ import {
   WAVEFORM,
 } from './protocol.js';
 import {
+  UI_FREQ_MAX_HZ,
   applyMotorControl,
   clampControlValue,
   controlLimitsFromInfo,
@@ -116,8 +117,24 @@ export function buildPanelViewModel(state, index) {
   const phaseLinked = Boolean(
     globalControls.phase_locked && canLinkPhase(info?.active_mask),
   );
+  const statusMotor =
+    status && Array.isArray(status.motors) ? status.motors[index] : null;
+  const reportedFrequencies = [
+    statusMotor?.frequency_hz,
+    sourceMotors[index]?.frequency_hz,
+  ].filter((value) => Number.isInteger(value));
+  const reportedFrequencyHz =
+    reportedFrequencies.length > 0 ? Math.max(...reportedFrequencies) : null;
+  const clampedFrequencyFrom =
+    reportedFrequencyHz !== null && reportedFrequencyHz > limits.frequency_max_hz
+      ? reportedFrequencyHz
+      : null;
+  const frequencyClampNotice =
+    clampedFrequencyFrom !== null
+      ? ` Device reports ${clampedFrequencyFrom} Hz; above the ${limits.frequency_max_hz} Hz UI maximum, so it is shown and sent clamped to ${limits.frequency_max_hz} Hz.`
+      : '';
   const hints = {
-    frequency_hz: `${limits.frequency_min_hz}–${limits.frequency_max_hz} Hz (${rangeSource}).`,
+    frequency_hz: `${limits.frequency_min_hz}–${limits.frequency_max_hz} Hz (${rangeSource}; UI tactile ceiling ${UI_FREQ_MAX_HZ} Hz).${frequencyClampNotice}`,
     amplitude_pct: `0–${limits.amplitude_max_pct} % requested; firmware clamps effective output to ${limits.amplitude_ceiling_pct} % (${rangeSource}).`,
     phase_deg: `0–${limits.phase_max_deg}° (360° is normalised to 0° on the device).`,
     ramp_ms: `${limits.ramp_min_ms}–${limits.ramp_max_ms} ms glide/soft-start (${rangeSource}).`,
@@ -145,6 +162,7 @@ export function buildPanelViewModel(state, index) {
     effectiveAmplitude,
     effectiveAmplitudeText: `Effective output: ${formatEffectiveAmplitude(effectiveAmplitude)}.`,
     phaseLinked,
+    clampedFrequencyFrom,
   };
 }
 

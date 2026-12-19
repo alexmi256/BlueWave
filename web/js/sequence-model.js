@@ -10,7 +10,6 @@ import {
   AMPLITUDE_CEILING_DEFAULT_PCT,
   AMPLITUDE_MAX_PCT,
   DEFAULT_MOTOR_PARAMS,
-  FREQ_MAX_HZ_DEFAULT,
   FREQ_MIN_HZ,
   LOOP_MODE,
   MAX_SEQUENCE_STEPS,
@@ -26,6 +25,7 @@ import {
   normalizeSequenceStep,
 } from './protocol.js';
 import {
+  UI_FREQ_MAX_HZ,
   clampControlValue,
   controlLimitsFromInfo,
   normalizePanelMotor,
@@ -40,7 +40,7 @@ export const DEFAULT_STEP_DURATION_MS = 1000;
 
 export const SEQUENCE_LIMITS_DEFAULT = Object.freeze({
   frequency_min_hz: FREQ_MIN_HZ,
-  frequency_max_hz: FREQ_MAX_HZ_DEFAULT,
+  frequency_max_hz: UI_FREQ_MAX_HZ,
   amplitude_min_pct: 0,
   amplitude_max_pct: AMPLITUDE_MAX_PCT,
   amplitude_ceiling_pct: AMPLITUDE_CEILING_DEFAULT_PCT,
@@ -90,7 +90,26 @@ export function sequenceLimitsFromInfo(info) {
 }
 
 function resolveLimits(limits) {
-  return { ...SEQUENCE_LIMITS_DEFAULT, ...(limits && typeof limits === 'object' ? limits : {}) };
+  const merged = {
+    ...SEQUENCE_LIMITS_DEFAULT,
+    ...(limits && typeof limits === 'object' ? limits : {}),
+  };
+  let frequency_min_hz = Number.isInteger(merged.frequency_min_hz)
+    ? Math.max(FREQ_MIN_HZ, merged.frequency_min_hz)
+    : SEQUENCE_LIMITS_DEFAULT.frequency_min_hz;
+  let frequency_max_hz = Number.isInteger(merged.frequency_max_hz)
+    ? merged.frequency_max_hz
+    : SEQUENCE_LIMITS_DEFAULT.frequency_max_hz;
+  if (frequency_max_hz > UI_FREQ_MAX_HZ) frequency_max_hz = UI_FREQ_MAX_HZ;
+  if (frequency_max_hz < frequency_min_hz) {
+    frequency_min_hz = SEQUENCE_LIMITS_DEFAULT.frequency_min_hz;
+    frequency_max_hz = SEQUENCE_LIMITS_DEFAULT.frequency_max_hz;
+  }
+  return {
+    ...merged,
+    frequency_min_hz,
+    frequency_max_hz,
+  };
 }
 
 function protocolOptions(limits) {
@@ -480,6 +499,18 @@ export function validateSequence(sequence, limits) {
           errors.push({
             field: `${prefix}.motors[${m}]`,
             message: `Step ${i + 1} motor ${m + 1} must be an object.`,
+          });
+          continue;
+        }
+        const rawFrequency = rawMotor.frequency_hz;
+        if (Number.isInteger(rawFrequency) && rawFrequency > lim.frequency_max_hz) {
+          const ceilingNote =
+            lim.frequency_max_hz === UI_FREQ_MAX_HZ
+              ? ' (UI tactile ceiling)'
+              : '';
+          errors.push({
+            field: `${prefix}.motors[${m}].frequency_hz`,
+            message: `Step ${i + 1} motor ${m + 1} frequency ${rawFrequency} Hz is above the ${lim.frequency_max_hz} Hz maximum${ceilingNote}; allowed ${lim.frequency_min_hz}–${lim.frequency_max_hz} Hz or 0 (off).`,
           });
           continue;
         }

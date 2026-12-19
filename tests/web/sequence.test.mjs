@@ -40,7 +40,7 @@ import {
 import { mountSequenceEditor } from '../../web/js/sequence-editor.js';
 import { initApp } from '../../web/js/app.js';
 import { createStore } from '../../web/js/store.js';
-import { createInitialMotors } from '../../web/js/motor-controls.js';
+import { UI_FREQ_MAX_HZ, createInitialMotors } from '../../web/js/motor-controls.js';
 import {
   FakeElement,
   createFakeSequenceTemplate,
@@ -113,9 +113,11 @@ function tick() {
 // Model, limits, editor operations
 // ---------------------------------------------------------------------------
 
-test('sequence limits derive from DeviceInfo with protocol defaults', () => {
+test('sequence limits derive from DeviceInfo, capped to the 250 Hz UI tactile ceiling', () => {
   const defaults = sequenceLimitsFromInfo(null);
-  assert.equal(defaults.frequency_max_hz, 1000);
+  assert.equal(UI_FREQ_MAX_HZ, 250);
+  assert.equal(defaults.frequency_min_hz, 20);
+  assert.equal(defaults.frequency_max_hz, 250);
   assert.equal(defaults.ramp_max_ms, 5000);
   assert.equal(defaults.max_steps, 128);
 
@@ -128,22 +130,26 @@ test('sequence limits derive from DeviceInfo with protocol defaults', () => {
     max_sequence_steps: 32,
   });
   assert.equal(derived.frequency_min_hz, 30);
-  assert.equal(derived.frequency_max_hz, 640);
+  assert.equal(derived.frequency_max_hz, 250);
   assert.equal(derived.ramp_min_ms, 25);
   assert.equal(derived.ramp_max_ms, 2000);
   assert.equal(derived.max_steps, 32);
   assert.equal(derived.amplitude_ceiling_pct, 10);
+
+  // A device-reported lower maximum is honoured.
+  const lower = sequenceLimitsFromInfo({ ...INFO, max_frequency_hz: 200 });
+  assert.equal(lower.frequency_max_hz, 200);
 });
 
 test('editor step operations add/remove/duplicate/reorder without mutating input', () => {
   const limits = sequenceLimitsFromInfo(INFO);
   let seq = createInitialSequence();
-  const templateMotors = createInitialMotors().map((m) => ({ ...m, frequency_hz: 440, amplitude_pct: 30 }));
+  const templateMotors = createInitialMotors().map((m) => ({ ...m, frequency_hz: 150, amplitude_pct: 30 }));
   seq = addSequenceStep(seq, limits, templateMotors);
   assert.equal(seq.steps.length, 1);
   assert.equal(seq.steps[0].duration_ms, 1000);
   assert.equal(seq.steps[0].motors.length, 3);
-  assert.equal(seq.steps[0].motors[0].frequency_hz, 440);
+  assert.equal(seq.steps[0].motors[0].frequency_hz, 150);
   assert.equal(seq.steps[0].motors[0].amplitude_pct, 30);
 
   seq = setStepDuration(seq, 0, 500, limits);
@@ -184,7 +190,15 @@ test('editor clamps durations, motor fields and loop values to protocol/device l
   assert.equal(clampStepDurationValue('abc', limits), null);
 
   assert.equal(clampStepMotorFieldValue('frequency_hz', '5', limits), 20);
-  assert.equal(clampStepMotorFieldValue('frequency_hz', '9999', limits), 1000);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '20', limits), 20);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '250', limits), 250);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '251', limits), 250);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '1000', limits), 250);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '9999', limits), 250);
+  const lowerLimits = sequenceLimitsFromInfo({ ...INFO, max_frequency_hz: 200 });
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '200', lowerLimits), 200);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '201', lowerLimits), 200);
+  assert.equal(clampStepMotorFieldValue('frequency_hz', '1000', lowerLimits), 200);
   assert.equal(clampStepMotorFieldValue('amplitude_pct', '-5', limits), 0);
   assert.equal(clampStepMotorFieldValue('amplitude_pct', '150', limits), 100);
   assert.equal(clampStepMotorFieldValue('phase_deg', '400', limits), 360);
@@ -207,7 +221,7 @@ test('editor clamps durations, motor fields and loop values to protocol/device l
   assert.throws(() => setSequenceLoopMode(seq, 3), RangeError);
 
   seq = setStepMotorField(seq, 0, 1, 'frequency_hz', '2000', limits);
-  assert.equal(seq.steps[0].motors[1].frequency_hz, 1000);
+  assert.equal(seq.steps[0].motors[1].frequency_hz, 250);
 });
 
 test('validateSequence accepts protocol schema and reports plain invalid fields', () => {
@@ -233,6 +247,8 @@ test('validateSequence accepts protocol schema and reports plain invalid fields'
     [sequenceWith([]), 'steps'],
     [sequenceWith([step(0)]), 'steps[0].duration_ms'],
     [sequenceWith([step(1000, [motor({ frequency_hz: 10 }), motor(), motor()])]), 'steps[0].motors[0].frequency_hz'],
+    [sequenceWith([step(1000, [motor({ frequency_hz: 251 }), motor(), motor()])]), 'steps[0].motors[0].frequency_hz'],
+    [sequenceWith([step(1000, [motor({ frequency_hz: 1000 }), motor(), motor()])]), 'steps[0].motors[0].frequency_hz'],
     [sequenceWith([step(1000, [motor({ frequency_hz: 2000 }), motor(), motor()])]), 'steps[0].motors[0].frequency_hz'],
     [sequenceWith([step(1000, [motor({ waveform: 7 }), motor(), motor()])]), 'steps[0].motors[0].waveform'],
     [sequenceWith([step(1000, [motor({ amplitude_pct: 101 }), motor(), motor()])]), 'steps[0].motors[0].amplitude_pct'],
@@ -267,6 +283,60 @@ test('validateSequence accepts protocol schema and reports plain invalid fields'
   assert.match(customMax.errors[0].message, /at most 1 steps/);
 });
 
+test('validateSequence and JSON import enforce 20/250 boundaries and lower reported max', () => {
+  const limits = sequenceLimitsFromInfo(INFO);
+  for (const frequency of [20, 250]) {
+    const ok = validateSequence(
+      sequenceWith([step(1000, [motor({ frequency_hz: frequency }), motor(), motor()])]),
+      limits,
+    );
+    assert.equal(ok.valid, true, `frequency ${frequency} accepted`);
+    assert.equal(ok.normalized.steps[0].motors[0].frequency_hz, frequency);
+  }
+  for (const frequency of [251, 1000]) {
+    const bad = validateSequence(
+      sequenceWith([step(1000, [motor({ frequency_hz: frequency }), motor(), motor()])]),
+      limits,
+    );
+    assert.equal(bad.valid, false, `frequency ${frequency} rejected`);
+    assert.equal(bad.errors[0].field, 'steps[0].motors[0].frequency_hz');
+    assert.match(bad.errors[0].message, new RegExp(`${frequency} Hz.*250 Hz maximum.*UI tactile ceiling`));
+  }
+
+  const lowerLimits = sequenceLimitsFromInfo({ ...INFO, max_frequency_hz: 200 });
+  const lowerOk = validateSequence(
+    sequenceWith([step(1000, [motor({ frequency_hz: 200 }), motor(), motor()])]),
+    lowerLimits,
+  );
+  assert.equal(lowerOk.valid, true);
+  for (const frequency of [201, 250, 1000]) {
+    const lowerBad = validateSequence(
+      sequenceWith([step(1000, [motor({ frequency_hz: frequency }), motor(), motor()])]),
+      lowerLimits,
+    );
+    assert.equal(lowerBad.valid, false, `lower max rejects ${frequency}`);
+    assert.equal(lowerBad.errors[0].field, 'steps[0].motors[0].frequency_hz');
+    assert.match(lowerBad.errors[0].message, /200 Hz maximum/);
+  }
+
+  const doc = sequenceToJsonObject(
+    sequenceWith([step(1000, [motor({ frequency_hz: 250 }), motor(), motor()])]),
+    limits,
+  );
+  assert.equal(parseSequenceJson(JSON.stringify(doc), limits).steps[0].motors[0].frequency_hz, 250);
+  for (const frequency of [251, 1000]) {
+    const badDoc = JSON.parse(JSON.stringify(doc));
+    badDoc.steps[0].motors[0].frequency_hz = frequency;
+    assert.throws(
+      () => parseSequenceJson(JSON.stringify(badDoc), limits),
+      (err) =>
+        err instanceof SequenceValidationError &&
+        err.field === 'steps[0].motors[0].frequency_hz' &&
+        new RegExp(`${frequency} Hz.*250 Hz maximum`).test(err.message),
+    );
+  }
+});
+
 test('sequence JSON export/import round-trips all fields and loop modes exactly', () => {
   const limits = sequenceLimitsFromInfo(INFO);
   for (const [loopMode, loopCount] of [
@@ -278,12 +348,12 @@ test('sequence JSON export/import round-trips all fields and loop modes exactly'
       [
         step(1234, [
           motor({ waveform: WAVEFORM.SINE, frequency_hz: 123, amplitude_pct: 45, phase_deg: 90, ramp_ms: 250 }),
-          motor({ waveform: WAVEFORM.TRIANGLE, frequency_hz: 456, amplitude_pct: 67, phase_deg: 180, ramp_ms: 300 }),
-          motor({ waveform: WAVEFORM.PULSE, frequency_hz: 789, amplitude_pct: 89, phase_deg: 270, ramp_ms: 350 }),
+          motor({ waveform: WAVEFORM.TRIANGLE, frequency_hz: 222, amplitude_pct: 67, phase_deg: 180, ramp_ms: 300 }),
+          motor({ waveform: WAVEFORM.PULSE, frequency_hz: 249, amplitude_pct: 89, phase_deg: 270, ramp_ms: 350 }),
         ]),
         step(2500, [
           motor({ waveform: WAVEFORM.OFF, frequency_hz: 0, amplitude_pct: 0, phase_deg: 0, ramp_ms: 20 }),
-          motor({ waveform: WAVEFORM.SINE, frequency_hz: 1000, amplitude_pct: 100, phase_deg: 360, ramp_ms: 5000 }),
+          motor({ waveform: WAVEFORM.SINE, frequency_hz: 250, amplitude_pct: 100, phase_deg: 360, ramp_ms: 5000 }),
           motor({ waveform: WAVEFORM.TRIANGLE, frequency_hz: 20, amplitude_pct: 1, phase_deg: 1, ramp_ms: 21 }),
         ]),
       ],
@@ -347,6 +417,36 @@ test('sequence JSON import rejects malformed schema, invalid values and empty fi
       /duration/i,
     ],
     [JSON.stringify({ ...clone(), steps: new Array(129).fill(clone().steps[0]) }), /maximum/i],
+    [
+      JSON.stringify({
+        ...clone(),
+        steps: [
+          {
+            ...clone().steps[0],
+            motors: [
+              { ...clone().steps[0].motors[0], frequency_hz: 251 },
+              ...clone().steps[0].motors.slice(1),
+            ],
+          },
+        ],
+      }),
+      /251 Hz.*250 Hz maximum.*UI tactile ceiling/i,
+    ],
+    [
+      JSON.stringify({
+        ...clone(),
+        steps: [
+          {
+            ...clone().steps[0],
+            motors: [
+              { ...clone().steps[0].motors[0], frequency_hz: 1000 },
+              ...clone().steps[0].motors.slice(1),
+            ],
+          },
+        ],
+      }),
+      /1000 Hz.*250 Hz maximum.*UI tactile ceiling/i,
+    ],
   ];
   for (const [text, pattern] of badDocs) {
     assert.throws(
@@ -609,21 +709,24 @@ test('device error during append aborts before commit and preserves the active t
 
 test('invalid sequences never send any sequence command', async () => {
   const limits = sequenceLimitsFromInfo(INFO);
-  const invalid = sequenceWith([
-    step(1000, [motor({ frequency_hz: 10 }), motor(), motor()]),
-  ]);
-  let calls = 0;
-  await assert.rejects(
-    uploadSequenceToDevice(invalid, {
-      limits,
-      sendCommand() {
-        calls += 1;
-        return Promise.resolve({});
-      },
-    }),
-    (err) => err instanceof SequenceValidationError && /frequency_hz/.test(err.message),
-  );
-  assert.equal(calls, 0);
+  for (const frequency of [10, 251, 1000]) {
+    const invalid = sequenceWith([
+      step(1000, [motor({ frequency_hz: frequency }), motor(), motor()]),
+    ]);
+    let calls = 0;
+    await assert.rejects(
+      uploadSequenceToDevice(invalid, {
+        limits,
+        sendCommand() {
+          calls += 1;
+          return Promise.resolve({});
+        },
+      }),
+      (err) => err instanceof SequenceValidationError && /frequency_hz/.test(err.message),
+      `frequency ${frequency}`,
+    );
+    assert.equal(calls, 0, `frequency ${frequency} sent no commands`);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -922,10 +1025,16 @@ test('mounted editor adds, edits, clamps, reorders, duplicates and removes steps
     assert.equal(first.duration.value, '65535');
 
     const freq = first.motors[0].inputs.frequency_hz;
+    assert.equal(freq.min, '20');
+    assert.equal(freq.max, '250');
     freq.value = '1500';
     freq.dispatch('change');
-    assert.equal(h.store.getState().sequence.steps[0].motors[0].frequency_hz, 1000);
-    assert.equal(freq.value, '1000');
+    assert.equal(h.store.getState().sequence.steps[0].motors[0].frequency_hz, 250);
+    assert.equal(freq.value, '250');
+    freq.value = '251';
+    freq.dispatch('change');
+    assert.equal(h.store.getState().sequence.steps[0].motors[0].frequency_hz, 250);
+    assert.equal(freq.value, '250');
     const amp = first.motors[1].inputs.amplitude_pct;
     amp.value = '35';
     amp.dispatch('change');
@@ -1009,6 +1118,15 @@ test('mounted editor exports and imports JSON round-trip and reports import erro
     assert.deepEqual(h.store.getState().sequence, beforeBad);
     assert.equal(h.store.getState().error.kind, 'unknown');
     assert.match(h.store.getState().error.message, /Sequence import failed/);
+
+    // Imported JSON above the 250 Hz tactile ceiling is rejected clearly and
+    // never enters the editor or upload path.
+    const overCapDoc = JSON.parse(exportedText);
+    overCapDoc.steps[0].motors[0].frequency_hz = 1000;
+    const overCap = await h.editor.importText(JSON.stringify(overCapDoc));
+    assert.equal(overCap, null);
+    assert.deepEqual(h.store.getState().sequence, beforeBad);
+    assert.match(h.store.getState().error.message, /1000 Hz.*250 Hz maximum.*UI tactile ceiling/);
 
     // Empty sequence export is refused with a plain error.
     h.store.setState({ sequence: createInitialSequence(), error: null });
