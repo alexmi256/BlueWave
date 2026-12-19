@@ -50,6 +50,20 @@ import {
   uploadSequenceToDevice,
 } from './sequence-device.js';
 import { mountSequenceEditor } from './sequence-editor.js';
+import {
+  buildPresetLibraryViewModel,
+  createInitialPresetLibraryState,
+  deletePresetOnDevice,
+  describePresetOperationError,
+  evaluatePresetSave,
+  isConfirmedDeviceRejection,
+  listPresetsFromDevice,
+  loadPresetOnDevice,
+  presetLibraryStateFromList,
+  savePresetOnDevice,
+  setAutoplayOnDevice,
+} from './preset-library.js';
+import { mountPresetPanel } from './preset-panel.js';
 
 export const DISCONNECT_NOTE =
   'Disconnected. Live output stops on the device; a started sequence keeps playing. Click Connect to reconnect.';
@@ -69,6 +83,7 @@ export const INITIAL_APP_STATE = Object.freeze({
   motors: Object.freeze(createInitialMotors()),
   sequence: Object.freeze(createInitialSequence()),
   sequenceUpload: Object.freeze(createIdleUploadState()),
+  presetLibrary: createInitialPresetLibraryState(),
 });
 
 export function createAppStore(initial = {}) {
@@ -84,12 +99,20 @@ export function createAppStore(initial = {}) {
       ? initial.sequenceUpload
       : {}),
   };
+  const presetLibrary = {
+    ...createInitialPresetLibraryState(),
+    ...(initial.presetLibrary && typeof initial.presetLibrary === 'object'
+      ? initial.presetLibrary
+      : {}),
+  };
+  if (Array.isArray(presetLibrary.names)) presetLibrary.names = [...presetLibrary.names];
   return createStore({
     ...INITIAL_APP_STATE,
     ...initial,
     motors,
     sequence,
     sequenceUpload,
+    presetLibrary,
   });
 }
 
@@ -123,7 +146,7 @@ function setText(doc, id, text) {
   if (el) el.textContent = text;
 }
 
-function render(doc, state, panel = null, sequenceEditor = null) {
+function render(doc, state, panel = null, sequenceEditor = null, presetPanel = null) {
   const envOk = state.environment && state.environment.ok === true;
 
   const environmentNotice = doc.getElementById('environment-notice');
@@ -229,6 +252,7 @@ function render(doc, state, panel = null, sequenceEditor = null) {
 
   if (panel) panel.render(state);
   if (sequenceEditor) sequenceEditor.render(state);
+  if (presetPanel) presetPanel.render(state);
 }
 
 function mergeStatusMotors(currentMotors, status, limits, isMotorIdle) {
@@ -258,8 +282,28 @@ export function initApp(doc = document) {
   let connecting = false;
   let panel = null;
   let sequenceEditor = null;
+  let presetPanel = null;
   let confirmedMotors = createInitialMotors();
   let uploadToken = null;
+  let sequenceBaseline = null;
+
+  function sequenceFingerprint(sequence) {
+    try {
+      return JSON.stringify(cloneSequence(sequence));
+    } catch {
+      return JSON.stringify(sequence ?? null);
+    }
+  }
+
+  function hasUnsavedSequenceEdits(state = store.getState()) {
+    const steps = Array.isArray(state.sequence?.steps)
+      ? state.sequence.steps.length
+      : 0;
+    if (sequenceBaseline !== null) {
+      return sequenceFingerprint(state.sequence) !== sequenceBaseline;
+    }
+    return steps > 0;
+  }
 
   function applyDeviceStatus(status) {
     const state = store.getState();
@@ -384,6 +428,16 @@ export function initApp(doc = document) {
         handleSequencePlayback(OPCODE.SEQ_STOP);
       },
     });
+    presetPanel = mountPresetPanel({
+      doc,
+      store,
+      onSave: (name) => handlePresetSave(name),
+      onLoad: (name) => handlePresetLoad(name),
+      onDelete: (name) => handlePresetDelete(name),
+      onSetAutoplay: (enabled, name) => handlePresetAutoplay(enabled, name),
+      onRefresh: () => handlePresetRefresh(),
+      isEditorDirty: () => hasUnsavedSequenceEdits(),
+    });
   }
 
   async function refreshDeviceStatus({ silent = false } = {}) {
@@ -410,6 +464,7 @@ export function initApp(doc = document) {
     if (!state.deviceInfo || !state.status) return;
     if (state.status.mode === MODE.SEQUENCE) return;
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const uploadedSequence = cloneSequence(state.sequence);
     const token = { aborted: false, phase: 'prepare' };
     uploadToken = token;
     const totalSteps = Array.isArray(state.sequence.steps)
@@ -453,6 +508,7 @@ export function initApp(doc = document) {
       });
       if (uploadToken !== token) return;
       uploadToken = null;
+      sequenceBaseline = sequenceFingerprint(uploadedSequence);
       const loopLabel =
         LOOP_MODE_LABELS[result.loop_mode] ?? String(result.loop_mode);
       store.setState({
@@ -531,17 +587,698 @@ export function initApp(doc = document) {
     }
   }
 
-  store.subscribe((state) => render(doc, state, panel, sequenceEditor));
-  render(doc, store.getState(), panel, sequenceEditor);
+  function currentPresetView() {
+    return buildPresetLibraryViewModel(store.getState(), {
+      editorDirty: hasUnsavedSequenceEdits(),
+    });
+  }
+
+  function presetSessionForMutation() {
+    const current = session;
+    if (!current || !current.connected) return null;
+    const state = store.getState();
+    const lib = state.presetLibrary;
+    if (lib.loading || lib.busy) return null;
+    if (state.sequenceUpload && state.sequenceUpload.active) return null;
+    return current;
+  }
+
+  function beginPresetAction(current, busy, busyName, message) {
+    if (session !== current) return false;
+    const lib = store.getState().presetLibrary;
+    store.setState({
+      presetLibrary: {
+        ...createInitialPresetLibraryState(),
+        ...lib,
+        names: Array.isArray(lib.names) ? [...lib.names] : [],
+        loading: false,
+        busy,
+        busyName: busyName || '',
+        message: message || '',
+        error: null,
+      },
+      error: null,
+    });
+    return true;
+  }
+
+  function failPresetAction(current, error, context, message) {
+    if (session !== current) return;
+    const described = describePresetOperationError(error, context);
+    const lib = store.getState().presetLibrary;
+    store.setState({
+      presetLibrary: {
+        ...createInitialPresetLibraryState(),
+        ...lib,
+        names: Array.isArray(lib.names) ? [...lib.names] : [],
+        loading: false,
+        busy: null,
+        busyName: '',
+        message: message || '',
+        error: described,
+      },
+      error: described,
+    });
+  }
+
+  function markPresetListUnavailable(current, error, context, message) {
+    if (session !== current) return;
+    const described = describePresetOperationError(error, context);
+    store.setState({
+      presetLibrary: createInitialPresetLibraryState({
+        loaded: false,
+        names: [],
+        message: message || '',
+        error: described,
+      }),
+      error: described,
+    });
+  }
+
+  function notePresetInterruptedAfterSessionEnded(current, error, context, message) {
+    if (session === current) return false;
+    // A disconnect while a preset command was in flight clears the session in
+    // onDisconnected first; still surface the interrupted operation clearly
+    // while disconnected (never re-display a cached list).
+    if (session === null && store.getState().connection !== 'connected') {
+      const described = describePresetOperationError(error, context);
+      store.setState({
+        presetLibrary: createInitialPresetLibraryState({
+          loaded: false,
+          names: [],
+          message,
+          error: described,
+        }),
+        error: described,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function presetReadbackDisconnected(current, error, context, message) {
+    return notePresetInterruptedAfterSessionEnded(current, error, context, message);
+  }
+
+  function presetLinkDisconnectedError() {
+    return new BleTransportError(
+      'disconnected',
+      'The Bluetooth link is disconnected.',
+    );
+  }
+
+  async function readPresetListFor(current) {
+    if (session !== current || !current.connected) {
+      throw new BleTransportError(
+        'disconnected',
+        'The Bluetooth link is disconnected.',
+      );
+    }
+    return listPresetsFromDevice((opcode, args) => {
+      if (session !== current || !current.connected) {
+        return Promise.reject(
+          new BleTransportError(
+            'disconnected',
+            'The Bluetooth link is disconnected.',
+            { opcode },
+          ),
+        );
+      }
+      return current.transport.sendCommand(opcode, args);
+    });
+  }
+
+  async function refreshPresetListForSession(current, { userInitiated = false } = {}) {
+    if (session !== current || !current.connected) return false;
+    const lib = store.getState().presetLibrary;
+    store.setState({
+      presetLibrary: {
+        ...createInitialPresetLibraryState(),
+        ...lib,
+        names: Array.isArray(lib.names) ? [...lib.names] : [],
+        loading: true,
+        error: null,
+        message: userInitiated ? 'Reading preset list from the device…' : '',
+      },
+    });
+    try {
+      const list = await readPresetListFor(current);
+      if (session !== current || !current.connected) return false;
+      store.setState({
+        presetLibrary: presetLibraryStateFromList(list, {
+          message: userInitiated
+            ? `Preset list refreshed from the device (${list.names.length} preset(s)).`
+            : '',
+        }),
+        error: null,
+      });
+      return true;
+    } catch (error) {
+      if (session !== current || !current.connected) return false;
+      const described = describePresetOperationError(
+        error,
+        'Could not read the preset list from the device; the local preset list was cleared.',
+      );
+      store.setState({
+        presetLibrary: createInitialPresetLibraryState({
+          loaded: false,
+          names: [],
+          error: described,
+        }),
+        error: described,
+      });
+      return false;
+    }
+  }
+
+  async function handlePresetRefresh() {
+    const current = presetSessionForMutation();
+    if (!current) return false;
+    return refreshPresetListForSession(current, { userInitiated: true });
+  }
+
+  async function handlePresetSave(rawName) {
+    const current = presetSessionForMutation();
+    if (!current) return false;
+    const view = currentPresetView();
+    const evaluation = evaluatePresetSave(view, rawName);
+    if (!evaluation.canSubmit) return false;
+    const name = evaluation.name;
+    if (
+      !beginPresetAction(
+        current,
+        'save',
+        name,
+        `Saving preset “${name}” to device NVS; waiting for the device ACK…`,
+      )
+    ) {
+      return false;
+    }
+    try {
+      await savePresetOnDevice(name, {
+        sendCommand: (opcode, args) => {
+          if (session !== current || !current.connected) {
+            return Promise.reject(
+              new BleTransportError(
+                'disconnected',
+                'The Bluetooth link is disconnected.',
+                { opcode },
+              ),
+            );
+          }
+          return current.transport.sendCommand(opcode, args);
+        },
+        limits: view.limits,
+      });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Save preset “${name}” was acknowledged by the device, but the Bluetooth link disconnected before the preset list was read back. The preset list is not updated; reconnect and refresh.`,
+          'Preset save acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      beginPresetAction(
+        current,
+        'save',
+        name,
+        `Preset “${name}” acknowledged by the device. Reading the preset list back…`,
+      );
+      let list;
+      try {
+        list = await readPresetListFor(current);
+      } catch (listError) {
+        if (session !== current) {
+          presetReadbackDisconnected(
+            current,
+            listError,
+            `Save preset “${name}” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+            'Preset save acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+          );
+          return false;
+        }
+        markPresetListUnavailable(
+          current,
+          listError,
+          `Saved preset “${name}” on the device, but reading the preset list back failed. The list is not shown until a successful refresh.`,
+          `Preset “${name}” was saved, but the list could not be re-read from the device.`,
+        );
+        return false;
+      }
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Save preset “${name}” was acknowledged by the device, but the Bluetooth link disconnected during readback. The preset list is not updated; reconnect and refresh.`,
+          'Preset save acknowledged, but readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      await refreshDeviceStatus({ silent: true });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Save preset “${name}” was acknowledged by the device, but device status refresh was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+          'Preset save acknowledged, but status readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      store.setState({
+        presetLibrary: presetLibraryStateFromList(list, {
+          message: `Saved preset “${name}” on the device. Preset list read back from the device.`,
+        }),
+        error: null,
+      });
+      return true;
+    } catch (error) {
+      if (
+        notePresetInterruptedAfterSessionEnded(
+          current,
+          error,
+          `Save preset “${name}” was interrupted by the Bluetooth disconnect; the device did not confirm the save, so it is not listed. Reconnect to read the device preset list.`,
+          'Preset save interrupted; preset list cleared on disconnect.',
+        )
+      ) {
+        return false;
+      }
+      if (session !== current) return false;
+      const context = isConfirmedDeviceRejection(error)
+        ? `Save preset “${name}” was rejected by the device; the preset list was not changed.`
+        : `Save preset “${name}” was interrupted or not confirmed; it is not listed until the preset list is read back from the device.`;
+      failPresetAction(current, error, context, 'Preset list unchanged.');
+      return false;
+    }
+  }
+
+  async function handlePresetLoad(name) {
+    const current = presetSessionForMutation();
+    if (!current) return false;
+    const view = currentPresetView();
+    const item = view.items.find((entry) => entry.name === name);
+    if (!item || !item.canLoad) return false;
+    if (
+      !beginPresetAction(
+        current,
+        'load',
+        name,
+        `Loading preset “${name}” into the device’s active sequence…`,
+      )
+    ) {
+      return false;
+    }
+    try {
+      await loadPresetOnDevice(name, {
+        sendCommand: (opcode, args) => {
+          if (session !== current || !current.connected) {
+            return Promise.reject(
+              new BleTransportError(
+                'disconnected',
+                'The Bluetooth link is disconnected.',
+                { opcode },
+              ),
+            );
+          }
+          return current.transport.sendCommand(opcode, args);
+        },
+        limits: view.limits,
+      });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Load preset “${name}” was acknowledged by the device, but the Bluetooth link disconnected before device status could be read back. Reconnect and read device status before assuming which sequence is active.`,
+          'Preset load acknowledged, but status readback interrupted; preset list and device status cleared on disconnect.',
+        );
+        return false;
+      }
+      // Preset steps loaded on the device no longer correspond to the local
+      // editor snapshot; keep local edits flagged until a fresh upload.
+      sequenceBaseline = null;
+      beginPresetAction(
+        current,
+        'load',
+        name,
+        `Preset “${name}” loaded on the device (not started). Reading device status…`,
+      );
+      let statusRefreshed = false;
+      let statusError = null;
+      try {
+        const statusResponse = await current.transport.sendCommand(OPCODE.GET_STATUS);
+        if (session !== current || !current.connected) {
+          presetReadbackDisconnected(
+            current,
+            presetLinkDisconnectedError(),
+            `Load preset “${name}” was acknowledged by the device, but device status readback was interrupted by the Bluetooth disconnect. Reconnect and read device status before assuming which sequence is active.`,
+            'Preset load acknowledged, but status readback interrupted; preset list and device status cleared on disconnect.',
+          );
+          return false;
+        }
+        applyDeviceStatus(statusResponse.value);
+        statusRefreshed = true;
+      } catch (error) {
+        if (session !== current) {
+          presetReadbackDisconnected(
+            current,
+            error,
+            `Load preset “${name}” was acknowledged by the device, but device status readback was interrupted by the Bluetooth disconnect. Reconnect and read device status before assuming which sequence is active.`,
+            'Preset load acknowledged, but status readback interrupted; preset list and device status cleared on disconnect.',
+          );
+          return false;
+        }
+        statusError = describePresetOperationError(
+          error,
+          'Preset load was acknowledged, but refreshing device status failed.',
+        );
+      }
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          statusError || presetLinkDisconnectedError(),
+          `Load preset “${name}” was acknowledged by the device, but device status readback was interrupted by the Bluetooth disconnect. Reconnect and read device status before assuming which sequence is active.`,
+          'Preset load acknowledged, but status readback interrupted; preset list and device status cleared on disconnect.',
+        );
+        return false;
+      }
+      const lib = store.getState().presetLibrary;
+      const message = statusRefreshed
+        ? `Loaded preset “${name}” into the device’s active sequence (not started). Device status was refreshed; this page’s editor is unchanged because preset steps are not transferred over BLE. Press Play to start the loaded sequence.`
+        : `Loaded preset “${name}” into the device’s active sequence (not started), but refreshing device status failed — reconnect or re-read status before assuming which sequence is active.`;
+      store.setState({
+        presetLibrary: {
+          ...createInitialPresetLibraryState(),
+          ...lib,
+          names: Array.isArray(lib.names) ? [...lib.names] : [],
+          loading: false,
+          busy: null,
+          busyName: '',
+          message,
+          error: statusError,
+        },
+        error: statusError,
+      });
+      return true;
+    } catch (error) {
+      if (
+        notePresetInterruptedAfterSessionEnded(
+          current,
+          error,
+          `Load preset “${name}” was interrupted by the Bluetooth disconnect; the result is unconfirmed. Reconnect and read device status before assuming which sequence is active.`,
+          'Preset load interrupted; preset list and device status cleared on disconnect.',
+        )
+      ) {
+        return false;
+      }
+      if (session !== current) return false;
+      const context = isConfirmedDeviceRejection(error)
+        ? `Load preset “${name}” was rejected by the device; the previous active sequence is unchanged.`
+        : `Load preset “${name}” was interrupted or not confirmed; re-check device status after reconnecting before assuming which sequence is active.`;
+      failPresetAction(current, error, context, 'Preset load failed.');
+      if (
+        session &&
+        session.connected &&
+        error &&
+        error.kind !== 'disconnected'
+      ) {
+        await refreshDeviceStatus({ silent: true });
+      }
+      return false;
+    }
+  }
+
+  async function handlePresetDelete(name) {
+    const current = presetSessionForMutation();
+    if (!current) return false;
+    const view = currentPresetView();
+    const item = view.items.find((entry) => entry.name === name);
+    if (!item || !item.canDelete) return false;
+    const wasAutoplay = Boolean(view.autoplayEnabled && view.autoplayName === name);
+    if (
+      !beginPresetAction(
+        current,
+        'delete',
+        name,
+        `Deleting preset “${name}” from device NVS…`,
+      )
+    ) {
+      return false;
+    }
+    try {
+      await deletePresetOnDevice(name, {
+        sendCommand: (opcode, args) => {
+          if (session !== current || !current.connected) {
+            return Promise.reject(
+              new BleTransportError(
+                'disconnected',
+                'The Bluetooth link is disconnected.',
+                { opcode },
+              ),
+            );
+          }
+          return current.transport.sendCommand(opcode, args);
+        },
+        limits: view.limits,
+      });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Delete preset “${name}” was acknowledged by the device, but the Bluetooth link disconnected before the preset list was read back. The preset list is not updated; reconnect and refresh.`,
+          'Preset delete acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      beginPresetAction(
+        current,
+        'delete',
+        name,
+        `Preset “${name}” deleted on the device. Reading the preset list back…`,
+      );
+      let list;
+      try {
+        list = await readPresetListFor(current);
+      } catch (listError) {
+        if (session !== current) {
+          presetReadbackDisconnected(
+            current,
+            listError,
+            `Delete preset “${name}” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+            'Preset delete acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+          );
+          return false;
+        }
+        markPresetListUnavailable(
+          current,
+          listError,
+          `Deleted preset “${name}” on the device, but reading the preset list back failed. The list is not shown until a successful refresh.`,
+          `Preset “${name}” was deleted, but the list could not be re-read from the device.`,
+        );
+        return false;
+      }
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Delete preset “${name}” was acknowledged by the device, but the Bluetooth link disconnected during readback. The preset list is not updated; reconnect and refresh.`,
+          'Preset delete acknowledged, but readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      const autoplayCleared =
+        wasAutoplay && list.autoplay_enabled === 0;
+      await refreshDeviceStatus({ silent: true });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `Delete preset “${name}” was acknowledged by the device, but device status refresh was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+          'Preset delete acknowledged, but status readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      store.setState({
+        presetLibrary: presetLibraryStateFromList(list, {
+          message: `Deleted preset “${name}” on the device.${
+            autoplayCleared
+              ? ' The device automatically disabled autoplay.'
+              : ''
+          } Preset list read back from the device.`,
+        }),
+        error: null,
+      });
+      return true;
+    } catch (error) {
+      if (
+        notePresetInterruptedAfterSessionEnded(
+          current,
+          error,
+          `Delete preset “${name}” was interrupted by the Bluetooth disconnect; the result is unconfirmed and the preset list was cleared. Reconnect to read the device preset list.`,
+          'Preset delete interrupted; preset list cleared on disconnect.',
+        )
+      ) {
+        return false;
+      }
+      if (session !== current) return false;
+      const context = isConfirmedDeviceRejection(error)
+        ? `Delete preset “${name}” was rejected by the device; the preset list was not changed.`
+        : `Delete preset “${name}” was interrupted or not confirmed; the preset list was not updated.`;
+      failPresetAction(current, error, context, 'Preset list unchanged.');
+      return false;
+    }
+  }
+
+  async function handlePresetAutoplay(enabled, name) {
+    const current = presetSessionForMutation();
+    if (!current) return false;
+    const view = currentPresetView();
+    const enabling = Boolean(enabled);
+    if (enabling) {
+      const item = view.items.find((entry) => entry.name === name);
+      if (!item || !item.canToggleAutoplay) return false;
+    } else if (
+      !view.connected ||
+      !view.listLoaded ||
+      view.operationBusy ||
+      view.uploading
+    ) {
+      return false;
+    }
+    const label = name || view.autoplayName || 'current preset';
+    if (
+      !beginPresetAction(
+        current,
+        'autoplay',
+        label,
+        enabling
+          ? `Enabling autoplay for preset “${label}” at boot…`
+          : `Disabling autoplay for preset “${label}”…`,
+      )
+    ) {
+      return false;
+    }
+    try {
+      await setAutoplayOnDevice(enabling, enabling ? name : '', {
+        sendCommand: (opcode, args) => {
+          if (session !== current || !current.connected) {
+            return Promise.reject(
+              new BleTransportError(
+                'disconnected',
+                'The Bluetooth link is disconnected.',
+                { opcode },
+              ),
+            );
+          }
+          return current.transport.sendCommand(opcode, args);
+        },
+        limits: view.limits,
+      });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `The autoplay change for preset “${label}” was acknowledged by the device, but the Bluetooth link disconnected before the preset list was read back. The preset list is not updated; reconnect and refresh.`,
+          'Autoplay change acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      beginPresetAction(
+        current,
+        'autoplay',
+        label,
+        enabling
+          ? `Autoplay command acknowledged by the device. Reading the preset list back…`
+          : `Disable-autoplay command acknowledged by the device. Reading the preset list back…`,
+      );
+      let list;
+      try {
+        list = await readPresetListFor(current);
+      } catch (listError) {
+        if (session !== current) {
+          presetReadbackDisconnected(
+            current,
+            listError,
+            `The autoplay change for preset “${label}” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+            'Autoplay change acknowledged, but list readback interrupted; preset list cleared on disconnect.',
+          );
+          return false;
+        }
+        markPresetListUnavailable(
+          current,
+          listError,
+          `The autoplay command for preset “${label}” was acknowledged, but reading the preset list back failed. The list is not shown until a successful refresh.`,
+          `Autoplay change was acknowledged, but the list could not be re-read from the device.`,
+        );
+        return false;
+      }
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `The autoplay change for preset “${label}” was acknowledged by the device, but the Bluetooth link disconnected during readback. The preset list is not updated; reconnect and refresh.`,
+          'Autoplay change acknowledged, but readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      const autoplayMessage = list.autoplay_enabled
+        ? `Autoplay is ON for preset “${list.autoplay_name}”: it will start at device power-up without this page connected.`
+        : 'Autoplay is OFF: the device will stay silent at power-up until an explicit live command or SEQ_START.';
+      await refreshDeviceStatus({ silent: true });
+      if (session !== current || !current.connected) {
+        presetReadbackDisconnected(
+          current,
+          presetLinkDisconnectedError(),
+          `The autoplay change for preset “${label}” was acknowledged by the device, but device status refresh was interrupted by the Bluetooth disconnect. The preset list is not updated; reconnect and refresh.`,
+          'Autoplay change acknowledged, but status readback interrupted; preset list cleared on disconnect.',
+        );
+        return false;
+      }
+      store.setState({
+        presetLibrary: presetLibraryStateFromList(list, {
+          message: `${
+            enabling
+              ? `Enabled autoplay for preset “${label}”.`
+              : `Disabled autoplay for preset “${label}”.`
+          } ${autoplayMessage} Preset list read back from the device.`,
+        }),
+        error: null,
+      });
+      return true;
+    } catch (error) {
+      if (
+        notePresetInterruptedAfterSessionEnded(
+          current,
+          error,
+          `Autoplay change for preset “${label}” was interrupted by the Bluetooth disconnect; the result is unconfirmed and the preset list was cleared. Reconnect to read the device preset list.`,
+          'Autoplay change interrupted; preset list cleared on disconnect.',
+        )
+      ) {
+        return false;
+      }
+      if (session !== current) return false;
+      const context = isConfirmedDeviceRejection(error)
+        ? `Autoplay change for preset “${label}” was rejected by the device; autoplay and the preset list were not changed.`
+        : `Autoplay change for preset “${label}” was interrupted or not confirmed; the list and autoplay status were not updated.`;
+      failPresetAction(current, error, context, 'Autoplay unchanged.');
+      return false;
+    }
+  }
+
+  store.subscribe((state) =>
+    render(doc, state, panel, sequenceEditor, presetPanel),
+  );
+  render(doc, store.getState(), panel, sequenceEditor, presetPanel);
 
   async function connectFromGesture() {
     if (!environment.ok || connecting || session) return;
     connecting = true;
+    sequenceBaseline = null;
     store.setState({
       connection: 'connecting',
       connectionText: 'Connecting…',
       notice: 'Choose your BlueWave device in the browser dialog.',
       error: null,
+      presetLibrary: createInitialPresetLibraryState(),
     });
 
     try {
@@ -556,6 +1293,7 @@ export function initApp(doc = document) {
         },
         onDisconnected: () => {
           session = null;
+          sequenceBaseline = null;
           coalescer.cancelAll();
           const patch = {
             connection: 'disconnected',
@@ -565,6 +1303,7 @@ export function initApp(doc = document) {
             status: null,
             notice: DISCONNECT_NOTE,
             error: null,
+            presetLibrary: createInitialPresetLibraryState(),
           };
           if (!uploadToken) patch.sequenceUpload = createIdleUploadState();
           store.setState(patch);
@@ -591,6 +1330,7 @@ export function initApp(doc = document) {
         notice: 'Reading device info…',
         error: null,
         sequenceUpload: createIdleUploadState(),
+        presetLibrary: createInitialPresetLibraryState(),
       });
 
       const infoResponse = await opened.transport.sendCommand(OPCODE.INFO);
@@ -619,6 +1359,9 @@ export function initApp(doc = document) {
         motors: statusMotors,
         notice: CONNECTED_NOTE,
       });
+      // Read the preset list from the device on every connect; never reuse a
+      // previous session's cached list.
+      await refreshPresetListForSession(opened, { userInitiated: false });
     } catch (error) {
       const described = describeError(error);
       if (session && session.connected) {
@@ -626,6 +1369,7 @@ export function initApp(doc = document) {
         store.setState({ error: described });
       } else {
         session = null;
+        sequenceBaseline = null;
         coalescer.cancelAll();
         store.setState({
           connection: 'disconnected',
@@ -635,11 +1379,12 @@ export function initApp(doc = document) {
           status: null,
           notice: '',
           error: described,
+          presetLibrary: createInitialPresetLibraryState(),
         });
       }
     } finally {
       connecting = false;
-      render(doc, store.getState(), panel, sequenceEditor);
+      render(doc, store.getState(), panel, sequenceEditor, presetPanel);
     }
   }
 
@@ -668,7 +1413,9 @@ export function initApp(doc = document) {
     environment,
     coalescer,
     panel,
-    render: () => render(doc, store.getState(), panel, sequenceEditor),
+    presetPanel,
+    render: () =>
+      render(doc, store.getState(), panel, sequenceEditor, presetPanel),
     getSession: () => session,
   };
 }

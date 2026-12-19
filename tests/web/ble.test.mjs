@@ -1171,6 +1171,13 @@ test('initApp connects on click, loads INFO/GET_STATUS, applies notifications an
         return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
           uptime_ms: 123456,
         });
+      case OPCODE.LIST_PRESETS:
+        return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
+          count: 0,
+          autoplay_enabled: 0,
+          autoplay_name: '',
+          names: [],
+        });
       default:
         return p.encodeResponseFrame(
           command.seq,
@@ -1306,6 +1313,13 @@ function wireLiveResponder(fake, { shouldFailSetMotor = () => false } = {}) {
         return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
           uptime_ms: 1000,
         });
+      case OPCODE.LIST_PRESETS:
+        return p.encodeResponseFrame(command.seq, command.opcode, ERR_OK, {
+          count: 0,
+          autoplay_enabled: 0,
+          autoplay_name: '',
+          names: [],
+        });
       case OPCODE.SET_MOTOR:
         return p.encodeResponseFrame(
           command.seq,
@@ -1345,8 +1359,8 @@ test('initApp mounts motor panel and wires waveform/slider events to SET_MOTOR a
       false,
     );
     assert.deepEqual(
-      commands.slice(0, 2).map((command) => command.opcode),
-      [OPCODE.INFO, OPCODE.GET_STATUS],
+      commands.slice(0, 3).map((command) => command.opcode),
+      [OPCODE.INFO, OPCODE.GET_STATUS, OPCODE.LIST_PRESETS],
     );
 
     const root = app.panel.root;
@@ -1354,7 +1368,7 @@ test('initApp mounts motor panel and wires waveform/slider events to SET_MOTOR a
     waveform.value = String(WAVEFORM.TRIANGLE);
     waveform.dispatch('change');
     await flush();
-    const afterWaveform = commands.slice(2).map((command) => command.opcode);
+    const afterWaveform = commands.slice(3).map((command) => command.opcode);
     assert.deepEqual(afterWaveform, [OPCODE.SET_MOTOR, OPCODE.SET_RUN]);
     const setMotor = commands.at(-2);
     assert.equal(setMotor.args.motor_index, 1);

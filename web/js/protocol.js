@@ -719,14 +719,14 @@ function rampValue(value, field = 'ramp_ms') {
   return Math.max(value, RAMP_MIN_MS);
 }
 
-function validateName(name, field = 'name') {
+function validateName(name, field = 'name', maxLength = MAX_PRESET_NAME_LEN) {
   if (typeof name !== 'string') {
     fail(ERR_BAD_ARGUMENT, `${field} must be a string`, { field });
   }
-  if (name.length < 1 || name.length > MAX_PRESET_NAME_LEN) {
+  if (name.length < 1 || name.length > maxLength) {
     fail(
       ERR_BAD_ARGUMENT,
-      `${field} length must be 1..${MAX_PRESET_NAME_LEN}, got ${name.length}`,
+      `${field} length must be 1..${maxLength}, got ${name.length}`,
       { field },
     );
   }
@@ -743,6 +743,41 @@ function validateName(name, field = 'name') {
     bytes[i] = code;
   }
   return { name, bytes };
+}
+
+/**
+ * Validate a preset name (1..maxLength printable ASCII 0x20..0x7E bytes,
+ * case-sensitive, no NUL) per docs/protocol.md §7.4. The caller may pass the
+ * device-reported `maxNameLength` (`DeviceInfo.max_preset_name_len`).
+ * @param {unknown} name
+ * @param {{maxNameLength?: number}} [options]
+ * @returns {{name: string, bytes: Uint8Array, length: number}}
+ */
+export function validatePresetName(name, options = {}) {
+  let maxLength = MAX_PRESET_NAME_LEN;
+  if (options !== undefined && options !== null) {
+    assertObject(options, 'options');
+    if (options.maxNameLength !== undefined) {
+      maxLength = assertIntRange(
+        options.maxNameLength,
+        0,
+        MAX_PRESET_NAME_LEN,
+        'maxNameLength',
+        ERR_BAD_ARGUMENT,
+        'options',
+      );
+    }
+  }
+  if (typeof name !== 'string') {
+    fail(ERR_BAD_ARGUMENT, 'name must be a string', { field: 'name' });
+  }
+  if (maxLength < 1) {
+    fail(ERR_BAD_ARGUMENT, 'preset names are not supported by this device', {
+      field: 'max_preset_name_len',
+    });
+  }
+  const validated = validateName(name, 'name', maxLength);
+  return { name: validated.name, bytes: validated.bytes, length: validated.bytes.length };
 }
 
 function decodeNameBytes(bytes, offset, length, options = {}) {
