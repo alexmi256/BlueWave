@@ -288,3 +288,120 @@ export function createFakeTemplate() {
     },
   };
 }
+
+function makeSimpleInput(attrs) {
+  return new FakeElement('input', attrs);
+}
+
+export function createSequenceStepTree() {
+  const root = new FakeElement('article', {
+    class: 'sequence-step',
+    'data-role': 'sequence-step',
+  });
+  const header = new FakeElement('header', { class: 'sequence-step-header' });
+  const title = new FakeElement('h3', { 'data-role': 'step-title' });
+  header.appendChild(title);
+  const durationRow = new FakeElement('div', { class: 'step-duration-row' });
+  const durationLabel = new FakeElement('label');
+  const duration = makeSimpleInput({
+    type: 'number',
+    'data-step-field': 'duration_ms',
+    min: '1',
+    max: '65535',
+    step: '1',
+    value: '1000',
+  });
+  durationLabel.appendChild(duration);
+  durationRow.appendChild(durationLabel);
+  header.appendChild(durationRow);
+  const actions = new FakeElement('div', {
+    class: 'step-actions',
+    role: 'group',
+    'aria-label': 'Step actions',
+  });
+  for (const action of ['move-up', 'move-down', 'duplicate', 'remove']) {
+    const button = new FakeElement('button', {
+      type: 'button',
+      'data-action': action,
+    });
+    actions.appendChild(button);
+  }
+  header.appendChild(actions);
+  root.appendChild(header);
+  const durationHint = new FakeElement('p', {
+    class: 'hint',
+    'data-role': 'step-duration',
+  });
+  root.appendChild(durationHint);
+
+  const motors = new FakeElement('div', { class: 'step-motors' });
+  for (let index = 0; index < 3; index += 1) {
+    const fieldset = new FakeElement('fieldset', {
+      class: 'step-motor',
+      'data-motor-index': String(index),
+    });
+    const legend = new FakeElement('legend');
+    fieldset.appendChild(legend);
+    const waveformLabel = new FakeElement('label');
+    waveformLabel.textContent = 'Waveform';
+    const waveform = new FakeElement('select', {
+      'data-motor-field': 'waveform',
+    });
+    for (const [value, text] of [
+      [0, 'Off'],
+      [1, 'Sine'],
+      [2, 'Triangle'],
+      [3, 'Pulse'],
+    ]) {
+      const option = new FakeElement('option', { value: String(value) });
+      option.textContent = text;
+      waveform.appendChild(option);
+    }
+    waveformLabel.appendChild(waveform);
+    fieldset.appendChild(waveformLabel);
+    for (const [field, value] of [
+      ['frequency_hz', 200],
+      ['amplitude_pct', 0],
+      ['phase_deg', 0],
+      ['ramp_ms', 50],
+    ]) {
+      const label = new FakeElement('label');
+      label.textContent = field;
+      const input = makeSimpleInput({
+        type: 'number',
+        'data-motor-field': field,
+        min: '0',
+        max: '65535',
+        step: '1',
+        value: String(value),
+      });
+      label.appendChild(input);
+      fieldset.appendChild(label);
+    }
+    const note = new FakeElement('p', {
+      class: 'hint',
+      'data-role': 'motor-note',
+    });
+    fieldset.appendChild(note);
+    motors.appendChild(fieldset);
+  }
+  root.appendChild(motors);
+  return root;
+}
+
+export function createFakeSequenceTemplate() {
+  return {
+    id: 'sequence-step-template',
+    content: {
+      cloneNode() {
+        const tree = createSequenceStepTree();
+        return {
+          children: [tree],
+          querySelector(selector) {
+            return tree.matches(selector) ? tree : tree.querySelector(selector);
+          },
+        };
+      },
+    },
+  };
+}

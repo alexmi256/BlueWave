@@ -363,3 +363,213 @@ input:disabled {
     padding: 0.9rem;
   }
 }
+
+/* Sequence editor & playback (W7a) */
+.sequence-card {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.sequence-card .intro {
+  margin-top: 0.25rem;
+}
+
+.playing-banner {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--ready-border);
+  border-radius: 8px;
+  background: var(--ready-bg);
+  font-weight: 700;
+}
+
+.sequence-status-grid {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.sequence-mode {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.sequence-mode[data-mode="sequence"] {
+  border-color: var(--ready-border);
+  background: var(--ready-bg);
+}
+
+.sequence-mode[data-mode="live"] {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.sequence-controls {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.sequence-controls-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 0.75rem;
+}
+
+.sequence-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.sequence-summary-row .actions {
+  margin: 0;
+}
+
+.sequence-summary {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-progress {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.upload-progress progress {
+  width: 100%;
+  min-height: 1.25rem;
+  accent-color: var(--accent);
+}
+
+.sequence-steps {
+  display: grid;
+  gap: 1rem;
+}
+
+.sequence-step {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.sequence-step-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+
+.sequence-step-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.step-duration-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.step-duration-row label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.step-duration-row input {
+  width: 7.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.step-actions button {
+  padding: 0.4rem 0.65rem;
+  min-height: 2.3rem;
+}
+
+.step-motors {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+
+.step-motor {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 0.7rem;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.step-motor legend {
+  padding: 0 0.35rem;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.step-motor label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.step-motor input[type="number"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-motor input:disabled,
+.step-motor select:disabled {
+  opacity: 0.65;
+}
+
+.sequence-validation[data-state="invalid"],
+#sequence-validation[data-state="invalid"] {
+  color: var(--danger);
+}
+
+@media (max-width: 520px) {
+  .sequence-step-header {
+    align-items: stretch;
+  }
+
+  .step-duration-row input {
+    width: 100%;
+  }
+
+  .step-duration-row label {
+    flex: 1;
+  }
+
+  .sequence-summary-row .actions,
+  .step-actions,
+  .sequence-transfer-actions {
+    width: 100%;
+  }
+}
