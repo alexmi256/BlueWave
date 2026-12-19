@@ -339,6 +339,16 @@ test('view model derives truthful firmware-pattern banner, stop and probe/hint s
   assert.match(unsupported.patternStatusText, /sequence upload fallback/i);
   assert.equal(unsupported.canStopPattern, false);
 
+  const pending = buildSequenceViewModel({
+    ...base,
+    patternSupport: 'unknown',
+    patternStatus: inactivePattern(),
+    status: status(),
+  });
+  assert.equal(pending.patternProbePending, true);
+  assert.equal(pending.canRunQuickPattern, false);
+  assert.match(pending.quickPatternDisabledReason, /Checking firmware pattern support/);
+
   const failed = buildSequenceViewModel({
     ...base,
     patternSupport: 'error',
@@ -1150,6 +1160,25 @@ test('unsupported firmware keeps the sequence Customize dialog and upload fallba
   } finally {
     h.unsubscribe();
   }
+
+  const pending = makeEditorHarness({ patternSupport: 'unknown' });
+  try {
+    const customize = pending.editor.quickCustomizeButtons.get(
+      QUICK_PATTERN_IDS.TWO_TONE_BEAT,
+    );
+    assert.equal(customize.disabled, true);
+    assert.match(customize.title, /Checking firmware pattern support/);
+    assert.equal(
+      pending.editor.customizeQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT),
+      null,
+    );
+    assert.equal(
+      pending.elements.get('sequence-pattern-dialog').hidden,
+      true,
+    );
+  } finally {
+    pending.unsubscribe();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1403,6 +1432,30 @@ test('supported firmware tracks STATUS notifications and clears stale active pat
       'LIVE STATUS notification refreshed GET_PATTERN',
     );
     assert.equal(elements.get('sequence-playing-banner').hidden, true);
+
+    // If the notification-triggered GET_PATTERN refresh fails, surface the
+    // mapped error and stop claiming the old pattern is active.
+    elements
+      .get(quickPatternButtonId(QUICK_PATTERN_IDS.PULSE_BUZZ))
+      .dispatch('click');
+    await waitUntil(
+      () => app.store.getState().patternStatus.active === 1,
+      'pattern active before failed notification refresh',
+    );
+    fake.state.failNextGetPatternAfterSet = p.ERR_OUT_OF_RANGE;
+    fake.notifyStatus(status({ mode: MODE.LIVE }));
+    await waitUntil(
+      () =>
+        app.store.getState().patternStatus.active === 0 &&
+        app.store.getState().error &&
+        app.store.getState().error.code === p.ERR_OUT_OF_RANGE,
+      'failed background pattern refresh surfaced',
+    );
+    assert.equal(elements.get('sequence-playing-banner').hidden, true);
+    assert.match(
+      app.store.getState().patternNotice,
+      /not confirmed active/i,
+    );
   } finally {
     await cleanupApp(app);
   }
@@ -1442,11 +1495,21 @@ test('supported firmware surfaces SET_PATTERN rejection, timeout, disconnect and
     }
   }
 
-  // GET_PATTERN verification failure after ACK.
+  // GET_PATTERN verification failure after ACK must not leave a different
+  // previously active pattern displayed as if the replacement had not applied.
   {
     const fake = makeFakePatternGatt();
     const { app, elements } = await connectApp(fake);
     try {
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.PULSE_BUZZ))
+        .dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().patternStatus.active === 1 &&
+          app.store.getState().patternBusy === false,
+        'old pattern active before replacement',
+      );
       fake.state.failNextGetPatternAfterSet = p.ERR_OUT_OF_RANGE;
       elements
         .get(quickPatternButtonId(QUICK_PATTERN_IDS.SWELL))
@@ -1460,6 +1523,37 @@ test('supported firmware surfaces SET_PATTERN rejection, timeout, disconnect and
       assert.equal(app.store.getState().patternStatus.active, 0);
       assert.equal(elements.get('sequence-playing-banner').hidden, true);
       assert.match(app.store.getState().patternNotice, /not confirmed running/i);
+    } finally {
+      await cleanupApp(app);
+    }
+  }
+
+  // PATTERN_OFF acknowledged but verification GET_PATTERN failure clears the
+  // stale active display instead of keeping Stop/banner based on old state.
+  {
+    const fake = makeFakePatternGatt();
+    const { app, elements } = await connectApp(fake);
+    try {
+      elements
+        .get(quickPatternButtonId(QUICK_PATTERN_IDS.PULSE_BUZZ))
+        .dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().patternStatus.active === 1 &&
+          app.store.getState().patternBusy === false,
+        'pattern active before stop verification failure',
+      );
+      fake.state.failNextGetPatternAfterSet = p.ERR_OUT_OF_RANGE;
+      elements.get('sequence-pattern-stop-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().error &&
+          app.store.getState().patternBusy === false,
+        'stop GET_PATTERN verification error surfaced',
+      );
+      assert.equal(app.store.getState().patternStatus.active, 0);
+      assert.equal(elements.get('sequence-playing-banner').hidden, true);
+      assert.match(app.store.getState().patternNotice, /not confirmed/i);
     } finally {
       await cleanupApp(app);
     }

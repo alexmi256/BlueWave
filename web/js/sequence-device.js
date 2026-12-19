@@ -559,6 +559,7 @@ export function buildSequenceViewModel(state) {
         ? FIRMWARE_PATTERN_BANNER_TEXT
         : '',
     patternSupport,
+    patternProbePending,
     firmwarePatternSupported: patternSupport === 'supported',
     firmwarePatternActive,
     firmwarePatternParams,

@@ -782,6 +782,15 @@ export function initApp(doc = document) {
                   store.getState().status?.mode ?? MODE.IDLE,
                 ),
               });
+            } else {
+              const described = describeError(error);
+              store.setState({
+                patternStatus: createInactivePatternStatus(
+                  store.getState().status?.mode ?? MODE.IDLE,
+                ),
+                error: described,
+                patternNotice: `Could not refresh firmware pattern state: ${described.message} — the pattern is not confirmed active.`,
+              });
             }
             break;
           }
@@ -933,6 +942,9 @@ export function initApp(doc = document) {
         if (store.getState().connection === 'connected') {
           store.setState({
             patternBusy: false,
+            patternStatus: createInactivePatternStatus(
+              store.getState().status?.mode ?? MODE.IDLE,
+            ),
             patternNotice: message,
             error: describeError(error),
           });
@@ -954,11 +966,18 @@ export function initApp(doc = document) {
       } else {
         message = `SET_PATTERN for “${name}” was acknowledged, but the device status refresh failed — the pattern is not confirmed running.`;
       }
-      store.setState({
+      const patch = {
         patternBusy: false,
         patternNotice: message,
         error: described,
-      });
+      };
+      if (phase !== 'set') {
+        // SET_PATTERN was acknowledged, so any previously displayed pattern is stale.
+        patch.patternStatus = createInactivePatternStatus(
+          store.getState().status?.mode ?? MODE.IDLE,
+        );
+      }
+      store.setState(patch);
       return { ok: false, error, message };
     } finally {
       if (store.getState().patternBusy) {
@@ -1029,6 +1048,9 @@ export function initApp(doc = document) {
         if (store.getState().connection === 'connected') {
           store.setState({
             patternBusy: false,
+            patternStatus: createInactivePatternStatus(
+              store.getState().status?.mode ?? MODE.IDLE,
+            ),
             patternNotice: message,
             error: describeError(error),
           });
@@ -1049,11 +1071,18 @@ export function initApp(doc = document) {
         message =
           'PATTERN_OFF was acknowledged, but the device status refresh failed — the pattern stop is not confirmed.';
       }
-      store.setState({
+      const patch = {
         patternBusy: false,
         patternNotice: message,
         error: described,
-      });
+      };
+      if (phase !== 'off') {
+        // PATTERN_OFF was acknowledged; do not keep showing the stale active pattern.
+        patch.patternStatus = createInactivePatternStatus(
+          store.getState().status?.mode ?? MODE.IDLE,
+        );
+      }
+      store.setState(patch);
       return false;
     } finally {
       if (store.getState().patternBusy) {

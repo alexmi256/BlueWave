@@ -1385,6 +1385,9 @@ export function mountSequenceEditor({
     if (info.oneShot && reportedMaxAmplitudePct(state.deviceInfo) === null) {
       return null;
     }
+    if (isFirmwareQuickPatternId(id) && view.patternProbePending) {
+      return null;
+    }
     if (isFirmwareQuickPatternId(id) && patternSupportAvailable(state)) {
       let params;
       try {
@@ -2788,10 +2791,15 @@ export function mountSequenceEditor({
       const customize = quickCustomizeButtons.get(infoEntry.id);
       if (customize) {
         const ceilingMissing = infoEntry.oneShot && ceiling === null;
+        const probePendingLoop =
+          !infoEntry.oneShot && view.patternProbePending;
         const probeFailedLoop =
           !infoEntry.oneShot && view.patternSupport === 'error';
         const disabled =
-          !view.canEditSteps || ceilingMissing || probeFailedLoop;
+          !view.canEditSteps ||
+          ceilingMissing ||
+          probePendingLoop ||
+          probeFailedLoop;
         setDisabled(customize, disabled);
         customize.setAttribute(
           'aria-label',
@@ -2803,7 +2811,7 @@ export function mountSequenceEditor({
           customize.title =
             view.maxAmpTestDisabledReason ||
             'Waiting for device INFO.max_amplitude_pct before customizing the max-amplitude test.';
-        } else if (probeFailedLoop) {
+        } else if (probePendingLoop || probeFailedLoop) {
           customize.title = view.quickPatternDisabledReason;
         } else if (
           !infoEntry.oneShot &&
