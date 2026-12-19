@@ -683,5 +683,6 @@ discharged (power down before touching any wire).
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
 | Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |
 | Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
+| Preset NVS namespace, partition and budget | F7 (#18) | `firmware/partitions.csv` (256 KiB `nvs` at `0x310000`), namespace `bw_presets` (`slot00`..`slot15`, `autoplay`), budget in `docs/02-architecture.md` §3.6 |
 | TDM frame scope captures & channel isolation | F4 | docs/media/F4/ + comment |
 | Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |

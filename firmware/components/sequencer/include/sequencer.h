@@ -149,6 +149,16 @@ bw_seq_result_t bw_sequencer_commit(bw_sequencer_t *seq, uint8_t loop_mode,
                                    uint16_t loop_count);
 
 /*
+ * LOAD_PRESET / autoplay load: atomically replace the active table and loop
+ * metadata from a validated snapshot and clear staging. Rejected with
+ * BW_SEQ_ERR_INVALID_STATE while PLAYING; invalid/empty table or loop
+ * metadata is rejected without mutation. Playback state (IDLE/STOPPED,
+ * current step, loop count) and the synth are otherwise untouched.
+ */
+bw_seq_result_t bw_sequencer_load_active(bw_sequencer_t *seq,
+                                         const bw_seq_table_t *table);
+
+/*
  * SEQ_START / autoplay start: requires an active table (>= 1 step), else
  * BW_SEQ_ERR_INVALID_STATE. Starts or restarts at step 0 on the next render
  * call: state PLAYING, loops_completed cleared to 0, and all three motors

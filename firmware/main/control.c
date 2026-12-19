@@ -38,9 +38,27 @@ void bw_control_init(bw_control_t *ctrl, const bw_control_config_t *cfg)
         .fw_minor = cfg != NULL ? cfg->fw_minor : 1u,
         .fw_patch = cfg != NULL ? cfg->fw_patch : 0u,
         .autoplay_enabled = 0u,
+        .preset_backend = cfg != NULL ? cfg->preset_backend : NULL,
     };
     bw_exec_init(&ctrl->exec, &exec_cfg);
+    if (cfg != NULL) {
+        ctrl->preset_ctx = cfg->preset_ctx;
+        ctrl->preset_submit = cfg->preset_submit;
+        ctrl->preset_poll = cfg->preset_poll;
+    }
     ctrl->notify_seq = 0u;
+}
+
+bool bw_control_boot(bw_control_t *ctrl)
+{
+    if (ctrl == NULL) {
+        return false;
+    }
+    bool changed = bw_exec_boot(&ctrl->exec);
+    if (changed) {
+        ctrl->status_dirty = true;
+    }
+    return changed;
 }
 
 void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms)
@@ -52,7 +70,9 @@ void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms)
     ctrl->notifications_enabled = false;
     ctrl->lease_active = true;
     ctrl->lease_deadline_ms = now_ms + BW_LEASE_TIMEOUT_MS;
-    ctrl->status_dirty = false;
+    /* Reconnect reports a latched boot/preset error promptly; sequence mode
+     * is also covered by poll_status's first-notification rule. */
+    ctrl->status_dirty = (ctrl->exec.error_code != (uint8_t)BW_ERR_OK);
     ctrl->status_sent_once = false;
     ctrl->last_status_ms = 0u;
 }
@@ -121,6 +141,60 @@ void bw_control_tick(bw_control_t *ctrl, uint32_t now_ms)
     }
 }
 
+static bool is_preset_opcode(uint8_t opcode)
+{
+    return opcode == (uint8_t)BW_OP_SAVE_PRESET ||
+           opcode == (uint8_t)BW_OP_LOAD_PRESET ||
+           opcode == (uint8_t)BW_OP_DELETE_PRESET ||
+           opcode == (uint8_t)BW_OP_LIST_PRESETS ||
+           opcode == (uint8_t)BW_OP_SET_AUTOPLAY;
+}
+
+bool bw_control_preset_busy(const bw_control_t *ctrl)
+{
+    return ctrl != NULL && ctrl->preset_pending;
+}
+
+bool bw_control_poll_preset_result(bw_control_t *ctrl, uint8_t *response_out,
+                                   size_t response_cap, size_t *response_len)
+{
+    if (ctrl == NULL || response_out == NULL || response_len == NULL) {
+        return false;
+    }
+    *response_len = 0u;
+    if (!ctrl->preset_pending || ctrl->preset_poll == NULL) {
+        return false;
+    }
+    if (!ctrl->preset_poll(ctrl->preset_ctx, &ctrl->preset_result)) {
+        return false;
+    }
+
+    bool deliver = ctrl->connected &&
+                   ctrl->preset_link_epoch == ctrl->link_epoch;
+    uint16_t seq = ctrl->preset_seq;
+    uint8_t opcode = ctrl->preset_opcode;
+    bw_exec_result_t result;
+    bw_exec_apply_preset_job_result(&ctrl->exec, &ctrl->preset_request,
+                                    &ctrl->preset_result, &result);
+    ctrl->preset_pending = false;
+    if (result.state_changed) {
+        ctrl->status_dirty = true;
+    }
+    if (!deliver) {
+        return true;
+    }
+
+    uint16_t written = 0u;
+    if (!bw_proto_encode_response(
+            seq, opcode, result.result,
+            result.data_len > 0u ? result.data : NULL, result.data_len,
+            response_out, (uint16_t)response_cap, &written)) {
+        return true;
+    }
+    *response_len = written;
+    return true;
+}
+
 uint8_t bw_control_process_frame(bw_control_t *ctrl, const uint8_t *frame,
                                  size_t frame_len, uint32_t now_ms,
                                  uint8_t *response_out, size_t response_cap,
@@ -178,6 +252,53 @@ uint8_t bw_control_process_frame(bw_control_t *ctrl, const uint8_t *frame,
             return (uint8_t)BW_ERR_BAD_FRAME;
         }
         *response_len = written;
+        return (uint8_t)BW_ERR_OK;
+    }
+
+    if (ctrl->preset_submit != NULL && ctrl->preset_poll != NULL &&
+        is_preset_opcode(cmd.opcode)) {
+        if (ctrl->preset_pending) {
+            uint16_t written = 0u;
+            if (!bw_proto_encode_response(seq, cmd.opcode, BW_ERR_BUSY, NULL,
+                                          0u, response_out,
+                                          (uint16_t)response_cap, &written)) {
+                return (uint8_t)BW_ERR_BAD_FRAME;
+            }
+            *response_len = written;
+            return (uint8_t)BW_ERR_OK;
+        }
+        bw_exec_result_t immediate;
+        if (!bw_exec_begin_preset_job(&ctrl->exec, &cmd,
+                                      &ctrl->preset_request, &immediate)) {
+            if (immediate.state_changed) {
+                ctrl->status_dirty = true;
+            }
+            uint16_t written = 0u;
+            if (!bw_proto_encode_response(
+                    seq, cmd.opcode, immediate.result,
+                    immediate.data_len > 0u ? immediate.data : NULL,
+                    immediate.data_len, response_out,
+                    (uint16_t)response_cap, &written)) {
+                return (uint8_t)BW_ERR_BAD_FRAME;
+            }
+            *response_len = written;
+            return (uint8_t)BW_ERR_OK;
+        }
+        if (!ctrl->preset_submit(ctrl->preset_ctx, &ctrl->preset_request)) {
+            uint16_t written = 0u;
+            if (!bw_proto_encode_response(seq, cmd.opcode, BW_ERR_BUSY, NULL,
+                                          0u, response_out,
+                                          (uint16_t)response_cap, &written)) {
+                return (uint8_t)BW_ERR_BAD_FRAME;
+            }
+            *response_len = written;
+            return (uint8_t)BW_ERR_OK;
+        }
+        ctrl->preset_pending = true;
+        ctrl->preset_seq = seq;
+        ctrl->preset_opcode = cmd.opcode;
+        ctrl->preset_link_epoch = ctrl->link_epoch;
+        *response_len = 0u;
         return (uint8_t)BW_ERR_OK;
     }
 

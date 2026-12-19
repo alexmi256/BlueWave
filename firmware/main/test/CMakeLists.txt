@@ -5,6 +5,7 @@ add_executable(test_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/sequencer/sequencer.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/presets/presets.c
 )
 
 target_include_directories(test_control PRIVATE
@@ -13,6 +14,7 @@ target_include_directories(test_control PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/protocol/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/sequencer/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/presets/include
     ${CMAKE_SOURCE_DIR}/include
 )
 
@@ -28,7 +30,9 @@ endif()
 
 set(CONTROL_TESTS
     control_fixture_matrix
-    control_deferred_and_errors
+    control_preset_and_errors
+    control_preset_offload_render_path
+    control_boot_autoplay_no_ble
     control_sequence_command_fixtures
     control_sequence_upload_errors_and_atomic_commit
     control_sequence_chunk_transport_errors

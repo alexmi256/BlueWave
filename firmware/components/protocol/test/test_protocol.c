@@ -725,7 +725,7 @@ static void test_parameter_ranges(void)
     BW_TEST_ASSERT(decode_fixture_command(
         "01 01 04 00 0a 00 10 01 01 c8 00 14 5a 00 32 00 d0 a2", &frame,
         &cmd, &err));
-    BW_TEST_ASSERT(!cmd.deferred && cmd.opcode == BW_OP_SET_MOTOR);
+    BW_TEST_ASSERT(cmd.opcode == BW_OP_SET_MOTOR);
     BW_TEST_ASSERT(cmd.args.set_motor.motor_index == 1u);
     BW_TEST_ASSERT(cmd.args.set_motor.params.waveform == BW_WAVE_SINE);
     BW_TEST_ASSERT(cmd.args.set_motor.params.frequency_hz == 200u);
@@ -902,7 +902,7 @@ static void test_parameter_ranges(void)
     BW_TEST_PASS("parameter ranges and normalisation match protocol");
 }
 
-static void test_lengths_and_deferred(void)
+static void test_lengths_and_commands(void)
 {
     bw_proto_frame_t frame;
     bw_proto_command_t cmd;
@@ -1033,7 +1033,10 @@ static void test_lengths_and_deferred(void)
     memcpy(autoplay + 3, "demo", 4);
     BW_TEST_ASSERT(bw_proto_command_length_ok(autoplay, 7u, &err));
     BW_TEST_ASSERT(bw_proto_decode_command(autoplay, 7u, &cmd, &err));
-    BW_TEST_ASSERT(cmd.deferred && cmd.opcode == BW_OP_SET_AUTOPLAY);
+    BW_TEST_ASSERT(cmd.opcode == BW_OP_SET_AUTOPLAY);
+    BW_TEST_ASSERT(cmd.args.set_autoplay.enabled == 1u);
+    BW_TEST_ASSERT(cmd.args.set_autoplay.name_len == 4u);
+    BW_TEST_ASSERT(strcmp(cmd.args.set_autoplay.name, "demo") == 0);
     BW_TEST_ASSERT(!bw_proto_command_length_ok(autoplay, 6u, &err));
     BW_TEST_ASSERT(err == BW_ERR_BAD_ARGUMENT);
 
@@ -1054,12 +1057,11 @@ static void test_lengths_and_deferred(void)
     commit[2] = 2;
     commit[3] = 0;
     BW_TEST_ASSERT(bw_proto_decode_command(commit, 4u, &cmd, &err));
-    BW_TEST_ASSERT(!cmd.deferred && cmd.opcode == BW_OP_SEQ_COMMIT);
+    BW_TEST_ASSERT(cmd.opcode == BW_OP_SEQ_COMMIT);
     BW_TEST_ASSERT(cmd.args.seq_commit.loop_mode == BW_LOOP_REPEAT);
     BW_TEST_ASSERT(cmd.args.seq_commit.loop_count == 2u);
 
-    /* Sequence commands decode for execution; preset commands remain
-     * deferred until the preset/NVS issue (#18). */
+    /* Sequence and preset commands decode for execution. */
     const char *sequence_fixtures[] = {
         "01 01 08 00 01 00 20 70 1d",
         "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
@@ -1078,7 +1080,6 @@ static void test_lengths_and_deferred(void)
          i++) {
         BW_TEST_ASSERT(decode_fixture_command(sequence_fixtures[i], &frame,
                                               &cmd, &err));
-        BW_TEST_ASSERT(!cmd.deferred);
         BW_TEST_ASSERT(cmd.opcode == sequence_ops[i]);
     }
 
@@ -1097,7 +1098,7 @@ static void test_lengths_and_deferred(void)
         BW_TEST_ASSERT(step[18] == BW_WAVE_OFF);           /* motor 3 */
     }
 
-    const char *deferred_fixtures[] = {
+    const char *preset_fixtures[] = {
         "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
         "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69",
         "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65",
@@ -1109,19 +1110,27 @@ static void test_lengths_and_deferred(void)
         BW_OP_LIST_PRESETS, BW_OP_SET_AUTOPLAY,
     };
     for (size_t i = 0;
-         i < sizeof(deferred_fixtures) / sizeof(deferred_fixtures[0]); i++) {
+         i < sizeof(preset_fixtures) / sizeof(preset_fixtures[0]); i++) {
         BW_TEST_ASSERT(
-            decode_fixture_command(deferred_fixtures[i], &frame, &cmd, &err));
-        BW_TEST_ASSERT(cmd.deferred);
+            decode_fixture_command(preset_fixtures[i], &frame, &cmd, &err));
         BW_TEST_ASSERT(cmd.opcode == expected_ops[i]);
+        if (i < 3u) {
+            BW_TEST_ASSERT(cmd.args.preset.name_len == 4u);
+            BW_TEST_ASSERT(strcmp(cmd.args.preset.name, "demo") == 0);
+        }
     }
+    BW_TEST_ASSERT(decode_fixture_command(preset_fixtures[4], &frame, &cmd,
+                                          &err));
+    BW_TEST_ASSERT(cmd.args.set_autoplay.enabled == 1u);
+    BW_TEST_ASSERT(cmd.args.set_autoplay.name_len == 4u);
+    BW_TEST_ASSERT(strcmp(cmd.args.set_autoplay.name, "demo") == 0);
 
     /* F21 unknown opcode frame. */
     BW_TEST_ASSERT(!decode_fixture_command(
         "01 01 15 00 01 00 7e 6b 83", &frame, &cmd, &err));
     BW_TEST_ASSERT(err == BW_ERR_UNKNOWN_OPCODE);
 
-    BW_TEST_PASS("command lengths, range errors and deferred opcodes");
+    BW_TEST_PASS("command lengths, range errors and preset opcodes");
 }
 
 static void test_sequence_status_encoding(void)
@@ -1345,7 +1354,7 @@ static const test_case_t tests[] = {
     {"protocol_reassembly_and_chunks", test_reassembly_and_chunks},
     {"protocol_reassembly_errors", test_reassembly_errors},
     {"protocol_parameter_ranges", test_parameter_ranges},
-    {"protocol_lengths_and_deferred", test_lengths_and_deferred},
+    {"protocol_lengths_and_commands", test_lengths_and_commands},
     {"protocol_sequence_status_encoding", test_sequence_status_encoding},
     {"protocol_fuzz_lengths", test_fuzz_lengths},
     {"protocol_no_dynamic_allocation", test_no_dynamic_allocation},

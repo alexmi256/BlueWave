@@ -11,8 +11,10 @@ left slot on GPIO4/5/6, `active_mask=0x01`, motor 1 only). The F1 self-running s
 bring-up app remains available with `-DBW_APP_MODE=std_bringup`. The pure synth engine
 (F2), pure 128-step sequence engine (F3), and protocol/executor modules are implemented,
 including sequence upload/commit/start/stop/status and autonomous playback wired through the
-ble_srv executor (`docs/protocol.md` sections 6.3 and 7.3); presets and I2S profile selection
-are still compile stubs owned by later issues.
+ble_srv executor (`docs/protocol.md` sections 6.3 and 7.3), and NVS preset persistence plus
+validated power-up autoplay (`docs/protocol.md` section 7.4, issue #18). The NVS partition is
+256 KiB (see `partitions.csv`) and the dedicated namespace is `bw_presets`; remaining I2S profile
+selection is still a compile stub owned by later issues.
 Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
 and `docs/05-hardware.md`).
 
@@ -96,6 +98,19 @@ The script configures and runs the host CTest suite, runs
 exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-tests`,
 `firmware-build` and `web-tests`) defined in `.github/workflows/ci.yml`.
 
+## Preset NVS and test hook
+
+Presets are stored in the dedicated NVS namespace `bw_presets`: `slot00`..`slot15` hold the
+BWP1-format blobs (versioned, length-checked, CRC-16 protected; max 3366 B each) and `autoplay`
+holds the versioned+CRC enabled flag and name. Boot opens/reads NVS on the main task before the
+audio task exists; subsequent BLE preset commands run on a dedicated `bw_presets` worker task so
+the audio/render task never performs flash/NVS I/O. The partition table reserves 256 KiB for NVS
+(`partitions.csv`), documented with the budget in `docs/02-architecture.md` §3.6. For a
+corrupt-blob bench check, configure with `idf.py -DBW_TEST_CORRUPT_AUTOPLAY_BLOB=ON build` (project
+option in `CMakeLists.txt`) to flip the stored CRC on every NVS slot read; boot must then stay
+silent and report `ERR_PRESET_INVALID` on reconnect. Do not enable the hook in a release build;
+reconfigure with `-D...=OFF` (or remove `build/`) afterwards.
+
 ## Layout
 
 | Path | Role |
@@ -104,10 +119,11 @@ exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-te
 | `components/protocol/` | Pure protocol frame/chunk codec, reassembly, command validation and host tests |
 | `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
 | `components/sequencer/` | Pure 128-step sequence engine (staging/active tables, looping, sample-accurate stepping) + host tests (F3) |
-| `components/presets/` | Pure versioned/CRC preset serialization boundary + host test (stub until F7) |
+| `components/presets/` | Pure BWP1 preset serialization/store, thin NVS adapter (`presets_nvs.c`) and host tests |
 | `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |
 | `components/ble_srv/` | NimBLE GATT transport adapter + pure live-command executor/lease state and host tests |
 | `host/` | Host-only CMake/CTest build and assertion header |
+| `partitions.csv` | Custom flash layout: 3 MiB app + 256 KiB NVS for presets (`docs/02` §3.6) |
 | `sdkconfig.defaults` | Board defaults for the WeAct N16R8 |
 | `idf-version.txt` | ESP-IDF pin (`v6.1.1`) |
 

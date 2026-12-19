@@ -44,6 +44,7 @@ extern "C" {
 #define BW_PROTO_SEQUENCE_STATUS_LEN 16u
 #define BW_PROTO_STATUS_NOTIFY_OPCODE 0x70u
 #define BW_PROTO_STATUS_NOTIFY_BODY_LEN (1u + BW_PROTO_STATUS_LEN)
+#define BW_PROTO_PRESET_LIST_MAX_LEN 427u
 
 /* Frame types. */
 enum {
@@ -278,7 +279,6 @@ bw_proto_feed_result_t bw_proto_reassembler_feed(
 /* Decoded command payloads (docs/protocol.md section 7). */
 typedef struct {
     uint8_t opcode;
-    bool deferred; /* preset opcode not wired in this build (#18) */
     union {
         struct {
             uint8_t start_index;
@@ -308,6 +308,15 @@ typedef struct {
         struct {
             uint16_t ramp_ms;
         } all_stop;
+        struct {
+            uint8_t name_len;
+            char name[BW_MAX_PRESET_NAME_LEN + 1u];
+        } preset;
+        struct {
+            uint8_t enabled;
+            uint8_t name_len;
+            char name[BW_MAX_PRESET_NAME_LEN + 1u];
+        } set_autoplay;
     } args;
 } bw_proto_command_t;
 
@@ -321,9 +330,9 @@ bool bw_proto_command_length_ok(const uint8_t *payload, uint16_t payload_len,
                                 uint8_t *error);
 
 /*
- * Step 5: validate/normalise arguments. On success fills *out (with
- * deferred=true for preset opcodes 0x30..0x34). On failure returns false and
- * sets *error; *out is not modified.
+ * Step 5: validate/normalise arguments. On success fills *out, including
+ * decoded preset names for SAVE/LOAD/DELETE_PRESET and SET_AUTOPLAY. On
+ * failure returns false and sets *error; *out is not modified.
  */
 bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
                              bw_proto_command_t *out, uint8_t *error);
