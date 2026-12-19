@@ -4,8 +4,9 @@ ESP-IDF (C11) firmware for BlueWave, targeting the **WeAct Studio ESP32-S3 Core 
 (ESP32-S3-WROOM-1-N16R8: 16 MB flash, 8 MB octal PSRAM) with target `esp32s3`.
 
 This directory is the F0 scaffold: component boundaries, build configuration, host test
-harness, and a boot-silent `app_main` that logs the version. Synth, protocol, sequencer,
-presets, I2S and BLE logic are compile stubs owned by later issues; pin/wiring and
+harness, and a boot-silent `app_main` that logs the version. The pure 3-voice synth engine
+and shared limits header are implemented (F2); protocol, sequencer, presets, I2S and BLE
+logic are compile stubs owned by later issues; pin/wiring and
 architecture rules live in `docs/` (start with `docs/02-architecture.md` and
 `docs/05-hardware.md`).
 
@@ -89,7 +90,7 @@ failure. It is the local check command CI reuses.
 |---|---|
 | `main/` | `app_main` boot skeleton and `BLUEWAVE_VERSION` (`include/bluewave_version.h`) |
 | `components/protocol/` | Pure protocol codec boundary + host test (stub until W1) |
-| `components/synth/` | Pure 3-voice synth engine boundary + host test (stub until F2) |
+| `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
 | `components/sequencer/` | Pure 128-step sequencer boundary + host test (stub until F3) |
 | `components/presets/` | Pure versioned/CRC preset serialization boundary + host test (stub until F7) |
 | `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |

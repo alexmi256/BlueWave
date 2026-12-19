@@ -2,16 +2,155 @@
 #define BLUEWAVE_SYNTH_H
 
 /*
- * Synth engine boundary (docs/02-architecture.md section 3).
- * Compile stub only: oscillator, ramp and limit logic is implemented by F2.
+ * Pure 3-voice synth engine (docs/02-architecture.md section 3.2,
+ * docs/protocol.md section 5). No ESP-IDF calls, no heap allocation.
+ *
+ * Motor 1/2/3 map to voices 0/1/2 and TDM slots 0/1/2. The engine always
+ * computes all three voices; active_mask is an output-backend concern.
  */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "safety_limits.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Scaffold placeholder; removed when F2 lands the engine. */
-const char *bw_synth_scaffold_id(void);
+#define BW_SYNTH_VOICES 3u
+#define BW_SYNTH_SAMPLE_RATE_HZ BW_SAMPLE_RATE_HZ
+#define BW_SYNTH_PCM_MAX 32767
+
+/* Wire enum from docs/protocol.md section 5.1; pulse is a 50 % square (Q5). */
+typedef enum {
+    BW_WAVEFORM_OFF = 0,
+    BW_WAVEFORM_SINE = 1,
+    BW_WAVEFORM_TRIANGLE = 2,
+    BW_WAVEFORM_PULSE = 3
+} bw_waveform_t;
+
+/*
+ * Motor parameters in the units and ranges of docs/protocol.md section 5.1.
+ * This is internal state, not a packed wire struct: serialization lives in
+ * the protocol/preset modules. `ramp_ms` is stored as the effective value
+ * max(wire value, BW_RAMP_MIN_MS); `phase_deg` is normalised 0..359.
+ * Amplitude is the stored target 0..100 % (not pre-clamped by the safety
+ * ceiling; the ceiling applies after all scaling at render time).
+ */
+typedef struct {
+    uint8_t waveform;      /* bw_waveform_t: 0 off, 1 sine, 2 triangle, 3 pulse */
+    uint16_t frequency_hz; /* 0 (silence) or 20..1000 Hz */
+    uint8_t amplitude_pct; /* 0..100 % */
+    uint16_t phase_deg;    /* 0..359 degrees (360 normalises to 0) */
+    uint16_t ramp_ms;      /* 20..5000 ms */
+} bw_motor_params_t;
+
+/* Global state from docs/protocol.md sections 5.2 and 6.1. */
+typedef struct {
+    uint8_t master_amplitude_pct; /* 0..100 %, default 100 */
+    uint8_t mute;                 /* 0/1, default 0; 1 ramps master gain to 0 */
+    uint8_t run_latch;            /* 1 running (default), 0 latched stopped */
+} bw_global_params_t;
+
+/*
+ * Fixed-point linear glide state. Values use Q16 in the parameter's own unit
+ * (Hz, %, degrees, or normalised weight 0..65536). All arithmetic is integer;
+ * no floating point is used in the render path.
+ */
+typedef struct {
+    int32_t current;
+    int32_t target;
+    int32_t step;
+    int32_t rem;
+    int32_t accum;
+    int32_t total;
+    uint32_t remaining;
+} bw_synth_glide_t;
+
+typedef struct {
+    bw_motor_params_t params;          /* stored normalised target */
+    uint32_t phase;                    /* 32-bit phase accumulator */
+    bw_synth_glide_t freq_q16;         /* Q16 Hz */
+    bw_synth_glide_t amp_q16;          /* Q16 percent */
+    bw_synth_glide_t phase_q16;        /* Q16 degrees */
+    bw_synth_glide_t wave_q16[3];      /* Q16 weights: sine, triangle, pulse */
+} bw_synth_voice_t;
+
+/*
+ * Complete engine state (fixed size, safe to allocate statically). Fields are
+ * exposed for static allocation and host inspection; callers should use the
+ * API below rather than mutating them directly.
+ */
+typedef struct {
+    bw_synth_voice_t voices[BW_SYNTH_VOICES];
+    bw_global_params_t global;
+    bw_synth_glide_t master_gain_q16;  /* 0..100 % Q16, mute folded into target */
+    bw_synth_glide_t output_gate_q16;  /* 0..1 Q16, run latch soft stop/start */
+} bw_synth_t;
+
+/* Defaults from docs/protocol.md sections 5.1-5.2. */
+bw_motor_params_t bw_synth_default_motor_params(void);
+bw_global_params_t bw_synth_default_global_params(void);
+
+/*
+ * Protocol-boundary normalisation/validation for MotorParams
+ * (docs/protocol.md section 5.1). Returns false (leaving *params unchanged)
+ * for out-of-range waveform, frequency (1..19 or > max), amplitude, phase or
+ * ramp. On success writes the normalised values: frequency 0 forces
+ * waveform=off and frequency=0, phase 360 becomes 0, ramp below 20 becomes 20.
+ */
+bool bw_synth_normalize_motor_params(bw_motor_params_t *params);
+
+/*
+ * Boot-silent initialisation: all voices off with the documented defaults,
+ * master 100 %, unmuted, run latch 1, phase accumulators at 0.
+ */
+void bw_synth_init(bw_synth_t *synth);
+
+/*
+ * Apply a new stored live target for voice 0..2. The update is applied at the
+ * next render block boundary (call between render calls); frequency,
+ * amplitude, phase offset and waveform crossfade glide from their current
+ * instantaneous values over params->ramp_ms. Defensive safety clamping is
+ * applied even if the caller bypassed protocol validation. Returns false only
+ * for a null pointer or invalid voice index.
+ */
+bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
+                        const bw_motor_params_t *params);
+
+/*
+ * Apply global master amplitude/mute. Master gain (mute folded into a zero
+ * target) glides over ramp_ms; per-motor stored targets are untouched.
+ */
+bool bw_synth_set_global(bw_synth_t *synth, uint8_t master_amplitude_pct,
+                         uint8_t mute, uint16_t ramp_ms);
+
+/*
+ * Set the global run latch. run=0 ramps the output gate to exact silence over
+ * ramp_ms and preserves stored targets (ALL_STOP / SET_RUN(0)). run=1 latches
+ * running and glides the output gate from its current level back in over
+ * ramp_ms (SET_RUN(1)); from a stopped state this is the soft start.
+ */
+bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms);
+
+/* ALL_STOP helper: same as bw_synth_set_run(synth, 0, ramp_ms). */
+bool bw_synth_stop_all(bw_synth_t *synth, uint16_t ramp_ms);
+
+/*
+ * Render `frames` samples into three channel buffers (channel-major,
+ * out[voice][0..frames-1], signed 16-bit PCM at BW_SYNTH_SAMPLE_RATE_HZ).
+ * No allocation, no blocking calls, no ESP-IDF calls. `out[voice]` may be NULL
+ * to skip writing that channel while still advancing its voice state.
+ */
+void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
+                     size_t frames);
+
+/* Read-only accessors for stored targets and global state. */
+const bw_motor_params_t *bw_synth_motor_params(const bw_synth_t *synth,
+                                               uint8_t voice);
+const bw_global_params_t *bw_synth_global_params(const bw_synth_t *synth);
 
 #ifdef __cplusplus
 }
