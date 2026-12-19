@@ -23,6 +23,8 @@
 extern "C" {
 #endif
 
+typedef uint32_t (*bw_exec_random_seed_fn)(void *ctx);
+
 typedef struct {
     uint8_t active_mask;
     uint8_t fw_major;
@@ -30,6 +32,10 @@ typedef struct {
     uint8_t fw_patch;
     uint8_t autoplay_enabled; /* optional initial status flag (boot overrides) */
     const bw_preset_backend_t *preset_backend; /* persistent preset storage */
+    /* Random Sequence seed source (real firmware: esp_random()). NULL uses a
+     * fixed deterministic seed for host tests. */
+    bw_exec_random_seed_fn random_seed;
+    void *random_seed_ctx;
 } bw_exec_config_t;
 
 typedef struct {

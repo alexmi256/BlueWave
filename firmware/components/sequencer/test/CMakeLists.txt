@@ -3,6 +3,7 @@ add_executable(test_sequencer
     ${CMAKE_CURRENT_SOURCE_DIR}/../sequencer.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/waveform.c
 )
 

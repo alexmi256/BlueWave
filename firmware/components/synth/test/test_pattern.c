@@ -1,5 +1,6 @@
 #include "bw_test.h"
 #include "pattern.h"
+#include "pattern_random.h"
 #include "safety_limits.h"
 #include "synth.h"
 #include "waveform.h"
@@ -634,6 +635,351 @@ static void test_pattern_no_dynamic_allocation(void)
     BW_TEST_PASS("pattern module performs no dynamic allocation");
 }
 
+static bw_random_params_t random_full_params(void)
+{
+    bw_random_params_t p = {
+        .kind = BW_PATTERN_KIND_RANDOM,
+        .motor_mask = 0x07,
+        .kind_mask = 0x0F,
+        .waveform_mask = 0x07,
+        .envelope_mask = 0x07,
+        .duration_min_s = 1,
+        .duration_max_s = 3,
+        .frequency_min_10hz = 2,
+        .frequency_max_10hz = 25,
+        .rate_min_half_hz = 1,
+        .rate_max_half_hz = 20,
+        .duty_min_pct = 5,
+        .duty_max_pct = 95,
+        .depth_min_pct = 0,
+        .depth_max_pct = 100,
+        .amplitude_min_pct = 0,
+        .amplitude_max_pct = 100,
+    };
+    return p;
+}
+
+static bool pattern_params_same(const bw_pattern_params_t *a,
+                                const bw_pattern_params_t *b)
+{
+    return a->kind == b->kind && a->motor_mask == b->motor_mask &&
+           a->waveform == b->waveform && a->flags == b->flags &&
+           a->phase_deg == b->phase_deg &&
+           a->phase_spread_deg == b->phase_spread_deg &&
+           a->frequency_a_hz == b->frequency_a_hz &&
+           a->frequency_b_hz == b->frequency_b_hz &&
+           a->rate_mhz == b->rate_mhz &&
+           a->envelope_shape == b->envelope_shape &&
+           a->duty_pct == b->duty_pct && a->depth_pct == b->depth_pct &&
+           a->amplitude_pct == b->amplitude_pct &&
+           a->attack_ms == b->attack_ms && a->sustain_ms == b->sustain_ms &&
+           a->decay_ms == b->decay_ms && a->ramp_ms == b->ramp_ms;
+}
+
+static void test_random_validation(void)
+{
+    bw_random_params_t valid = random_full_params();
+    BW_TEST_ASSERT(bw_random_normalize_params(&valid));
+
+    bw_random_params_t bad;
+#define EXPECT_RANDOM_INVALID(mutation)                    \
+    do {                                                   \
+        bad = valid;                                       \
+        mutation;                                          \
+        bw_random_params_t before = bad;                   \
+        BW_TEST_ASSERT(!bw_random_normalize_params(&bad)); \
+        BW_TEST_ASSERT(memcmp(&before, &bad, sizeof(bad)) == 0); \
+    } while (0)
+
+    EXPECT_RANDOM_INVALID(bad.kind = 0u);
+    EXPECT_RANDOM_INVALID(bad.kind = 4u);
+    EXPECT_RANDOM_INVALID(bad.kind = 6u);
+    EXPECT_RANDOM_INVALID(bad.motor_mask = 0u);
+    EXPECT_RANDOM_INVALID(bad.motor_mask = 0x08u);
+    EXPECT_RANDOM_INVALID(bad.kind_mask = 0u);
+    EXPECT_RANDOM_INVALID(bad.kind_mask = 0x10u);
+    EXPECT_RANDOM_INVALID(bad.waveform_mask = 0u);
+    EXPECT_RANDOM_INVALID(bad.waveform_mask = 0x08u);
+    EXPECT_RANDOM_INVALID(bad.envelope_mask = 0u);
+    EXPECT_RANDOM_INVALID(bad.envelope_mask = 0x08u);
+    EXPECT_RANDOM_INVALID(bad.duration_min_s = 0u);
+    EXPECT_RANDOM_INVALID(bad.duration_min_s = 31u);
+    EXPECT_RANDOM_INVALID(bad.duration_max_s = 0u);
+    EXPECT_RANDOM_INVALID(bad.duration_max_s = 31u);
+    EXPECT_RANDOM_INVALID(bad.duration_min_s = 10u; bad.duration_max_s = 9u);
+    EXPECT_RANDOM_INVALID(bad.frequency_min_10hz = 1u);
+    EXPECT_RANDOM_INVALID(bad.frequency_min_10hz = 26u);
+    EXPECT_RANDOM_INVALID(bad.frequency_max_10hz = 1u);
+    EXPECT_RANDOM_INVALID(bad.frequency_max_10hz = 26u);
+    EXPECT_RANDOM_INVALID(bad.frequency_min_10hz = 10u;
+                          bad.frequency_max_10hz = 9u);
+    EXPECT_RANDOM_INVALID(bad.rate_min_half_hz = 0u);
+    EXPECT_RANDOM_INVALID(bad.rate_min_half_hz = 21u);
+    EXPECT_RANDOM_INVALID(bad.rate_max_half_hz = 0u);
+    EXPECT_RANDOM_INVALID(bad.rate_max_half_hz = 21u);
+    EXPECT_RANDOM_INVALID(bad.rate_min_half_hz = 10u;
+                          bad.rate_max_half_hz = 9u);
+    EXPECT_RANDOM_INVALID(bad.duty_min_pct = 0u);
+    EXPECT_RANDOM_INVALID(bad.duty_min_pct = 7u);
+    EXPECT_RANDOM_INVALID(bad.duty_min_pct = 100u);
+    EXPECT_RANDOM_INVALID(bad.duty_max_pct = 4u);
+    EXPECT_RANDOM_INVALID(bad.duty_max_pct = 96u);
+    EXPECT_RANDOM_INVALID(bad.duty_min_pct = 50u; bad.duty_max_pct = 45u);
+    EXPECT_RANDOM_INVALID(bad.depth_min_pct = 105u);
+    EXPECT_RANDOM_INVALID(bad.depth_min_pct = 3u);
+    EXPECT_RANDOM_INVALID(bad.depth_max_pct = 105u);
+    EXPECT_RANDOM_INVALID(bad.depth_min_pct = 50u; bad.depth_max_pct = 45u);
+    EXPECT_RANDOM_INVALID(bad.amplitude_min_pct = 105u);
+    EXPECT_RANDOM_INVALID(bad.amplitude_min_pct = 3u);
+    EXPECT_RANDOM_INVALID(bad.amplitude_max_pct = 105u);
+    EXPECT_RANDOM_INVALID(bad.amplitude_min_pct = 50u;
+                          bad.amplitude_max_pct = 45u);
+    EXPECT_RANDOM_INVALID(bad.kind_mask = 0x08u; bad.frequency_min_10hz = 10u;
+                          bad.frequency_max_10hz = 10u);
+    EXPECT_RANDOM_INVALID(bad.kind_mask = 0x01u; bad.rate_max_half_hz = 1u;
+                          bad.rate_min_half_hz = 1u);
+#undef EXPECT_RANDOM_INVALID
+
+    /* BEAT needs exactly two distinct tones minimum; other kinds may have a
+     * single tone and PING/SWELL allow the 0.5 Hz rate floor. */
+    bw_random_params_t p = valid;
+    p.kind_mask = 0x08u;
+    p.frequency_min_10hz = 10u;
+    p.frequency_max_10hz = 11u;
+    BW_TEST_ASSERT(bw_random_normalize_params(&p));
+    p.kind_mask = 0x01u;
+    p.rate_min_half_hz = 1u;
+    p.rate_max_half_hz = 2u;
+    BW_TEST_ASSERT(bw_random_normalize_params(&p));
+    p.kind_mask = 0x02u;
+    p.rate_max_half_hz = 1u;
+    BW_TEST_ASSERT(bw_random_normalize_params(&p));
+    p.kind_mask = 0x04u;
+    BW_TEST_ASSERT(bw_random_normalize_params(&p));
+
+    BW_TEST_PASS("RandomParams validation ranges, grids, masks and kind rules");
+}
+
+static void test_random_generation_bounds_distribution(void)
+{
+    bw_random_params_t cfg = random_full_params();
+    BW_TEST_ASSERT(bw_random_normalize_params(&cfg));
+
+    /* Deterministic: same seed produces identical first segment. */
+    bw_pattern_params_t a = {0};
+    bw_pattern_params_t b = {0};
+    uint8_t da = 0u, db = 0u;
+    bw_random_rng_t rng1, rng2;
+    bw_random_rng_init(&rng1, 0x12345678u);
+    bw_random_rng_init(&rng2, 0x12345678u);
+    BW_TEST_ASSERT(bw_random_generate_segment(&cfg, NULL, false, &rng1, &a, &da));
+    BW_TEST_ASSERT(bw_random_generate_segment(&cfg, NULL, false, &rng2, &b, &db));
+    BW_TEST_ASSERT(da == db && pattern_params_same(&a, &b));
+
+    unsigned kind_seen[5] = {0};
+    unsigned wave_seen[4] = {0};
+    unsigned env_seen[3] = {0};
+    unsigned dur_seen[31] = {0};
+    unsigned double_seen[2] = {0};
+    unsigned freq_seen[26] = {0};
+    unsigned amp_seen[21] = {0};
+
+    bw_random_rng_t rng;
+    bw_random_rng_init(&rng, 0x12345678u);
+    bw_pattern_params_t prev = {0};
+    bool has_prev = false;
+    const unsigned iterations = 6000u;
+    for (unsigned i = 0; i < iterations; i++) {
+        bw_pattern_params_t seg = {0};
+        uint8_t dur = 0u;
+        BW_TEST_ASSERT(bw_random_generate_segment(
+            &cfg, has_prev ? &prev : NULL, has_prev, &rng, &seg, &dur));
+        bw_pattern_params_t normalized = seg;
+        BW_TEST_ASSERT(bw_pattern_normalize_params(&normalized));
+        BW_TEST_ASSERT(pattern_params_same(&seg, &normalized));
+
+        BW_TEST_ASSERT(dur >= cfg.duration_min_s && dur <= cfg.duration_max_s);
+        dur_seen[dur]++;
+        BW_TEST_ASSERT(seg.kind >= 1u && seg.kind <= 4u);
+        BW_TEST_ASSERT((cfg.kind_mask & (uint8_t)(1u << (seg.kind - 1u))) != 0u);
+        BW_TEST_ASSERT(seg.motor_mask == cfg.motor_mask);
+        BW_TEST_ASSERT(seg.phase_deg == 0u && seg.phase_spread_deg == 0u);
+        BW_TEST_ASSERT(seg.ramp_ms == 50u);
+        BW_TEST_ASSERT(seg.waveform >= 1u && seg.waveform <= 3u);
+        BW_TEST_ASSERT((cfg.waveform_mask &
+                        (uint8_t)(1u << (seg.waveform - 1u))) != 0u);
+        BW_TEST_ASSERT(seg.amplitude_pct <= 100u &&
+                       (seg.amplitude_pct % 5u) == 0u);
+        BW_TEST_ASSERT(seg.frequency_a_hz >= 20u &&
+                       seg.frequency_a_hz <= 250u &&
+                       (seg.frequency_a_hz % 10u) == 0u);
+        if (has_prev) {
+            BW_TEST_ASSERT(seg.kind != prev.kind);
+            BW_TEST_ASSERT(seg.frequency_a_hz != prev.frequency_a_hz);
+            BW_TEST_ASSERT(!pattern_params_same(&seg, &prev));
+        }
+
+        switch (seg.kind) {
+        case BW_PATTERN_KIND_GATE:
+            BW_TEST_ASSERT(seg.flags == 0u && seg.frequency_b_hz == 0u &&
+                           seg.envelope_shape == 0u && seg.depth_pct == 0u &&
+                           seg.sustain_ms == 0u && seg.decay_ms == 0u);
+            BW_TEST_ASSERT(seg.rate_mhz >= 1000u && seg.rate_mhz <= 10000u &&
+                           (seg.rate_mhz % 500u) == 0u);
+            BW_TEST_ASSERT(seg.duty_pct >= 5u && seg.duty_pct <= 95u &&
+                           (seg.duty_pct % 5u) == 0u);
+            BW_TEST_ASSERT(seg.attack_ms >= 5u && seg.attack_ms <= 50u &&
+                           (seg.attack_ms % 5u) == 0u);
+            break;
+        case BW_PATTERN_KIND_PING: {
+            BW_TEST_ASSERT(seg.frequency_b_hz == 0u &&
+                           seg.envelope_shape == 0u && seg.duty_pct == 0u &&
+                           seg.depth_pct == 0u);
+            BW_TEST_ASSERT(seg.rate_mhz >= 500u && seg.rate_mhz <= 10000u &&
+                           (seg.rate_mhz % 500u) == 0u);
+            BW_TEST_ASSERT(seg.attack_ms >= 5u && seg.attack_ms <= 20u &&
+                           (seg.attack_ms % 5u) == 0u);
+            BW_TEST_ASSERT(seg.sustain_ms >= 10u && seg.sustain_ms <= 80u &&
+                           (seg.sustain_ms % 5u) == 0u);
+            BW_TEST_ASSERT(seg.decay_ms >= 5u && seg.decay_ms <= 20u &&
+                           (seg.decay_ms % 5u) == 0u);
+            BW_TEST_ASSERT(seg.flags == 0u || seg.flags == BW_PATTERN_FLAG_DOUBLE_TAP);
+            uint32_t period = (BW_SAMPLE_RATE_HZ * 1000u) / seg.rate_mhz;
+            uint32_t trigger = (seg.flags & BW_PATTERN_FLAG_DOUBLE_TAP) != 0u
+                                   ? period / 2u
+                                   : period;
+            uint32_t burst = (uint32_t)seg.attack_ms + seg.sustain_ms +
+                             seg.decay_ms;
+            BW_TEST_ASSERT(burst * (BW_SAMPLE_RATE_HZ / 1000u) <= trigger);
+            double_seen[(seg.flags & BW_PATTERN_FLAG_DOUBLE_TAP) != 0u ? 1u : 0u]++;
+            break;
+        }
+        case BW_PATTERN_KIND_SWELL:
+            BW_TEST_ASSERT(seg.flags == 0u && seg.frequency_b_hz == 0u &&
+                           seg.duty_pct == 0u && seg.attack_ms == 0u &&
+                           seg.sustain_ms == 0u && seg.decay_ms == 0u);
+            BW_TEST_ASSERT(seg.rate_mhz >= 500u && seg.rate_mhz <= 10000u &&
+                           (seg.rate_mhz % 500u) == 0u);
+            BW_TEST_ASSERT(seg.depth_pct <= 100u &&
+                           (seg.depth_pct % 5u) == 0u);
+            BW_TEST_ASSERT(seg.envelope_shape <= 2u);
+            BW_TEST_ASSERT((cfg.envelope_mask &
+                            (uint8_t)(1u << seg.envelope_shape)) != 0u);
+            break;
+        case BW_PATTERN_KIND_BEAT:
+            BW_TEST_ASSERT(seg.flags == 0u && seg.rate_mhz == 0u &&
+                           seg.envelope_shape == 0u && seg.duty_pct == 0u &&
+                           seg.depth_pct == 0u && seg.attack_ms == 0u &&
+                           seg.sustain_ms == 0u && seg.decay_ms == 0u);
+            BW_TEST_ASSERT(seg.frequency_b_hz >= 20u &&
+                           seg.frequency_b_hz <= 250u &&
+                           (seg.frequency_b_hz % 10u) == 0u);
+            BW_TEST_ASSERT(seg.frequency_b_hz != seg.frequency_a_hz);
+            break;
+        default:
+            BW_TEST_ASSERT(false);
+        }
+        kind_seen[seg.kind]++;
+        wave_seen[seg.waveform]++;
+        if (seg.kind == BW_PATTERN_KIND_SWELL) {
+            env_seen[seg.envelope_shape]++;
+        }
+        freq_seen[seg.frequency_a_hz / 10u]++;
+        amp_seen[seg.amplitude_pct / 5u]++;
+        prev = seg;
+        has_prev = true;
+    }
+
+    for (unsigned k = 1; k <= 4; k++) BW_TEST_ASSERT(kind_seen[k] > 0);
+    for (unsigned w = 1; w <= 3; w++) BW_TEST_ASSERT(wave_seen[w] > 0);
+    for (unsigned e = 0; e <= 2; e++) BW_TEST_ASSERT(env_seen[e] > 0);
+    BW_TEST_ASSERT(dur_seen[1] && dur_seen[2] && dur_seen[3]);
+    BW_TEST_ASSERT(double_seen[0] > 0 && double_seen[1] > 0);
+    BW_TEST_ASSERT(freq_seen[2] > 0 && freq_seen[25] > 0);
+    BW_TEST_ASSERT(amp_seen[0] > 0 && amp_seen[20] > 0);
+
+    BW_TEST_PASS("random segment generation bounds, grids, distribution and anti-repeat");
+}
+
+static void test_random_ping_beat_gate_edges(void)
+{
+    /* GATE rate range starting at 0.5 Hz still picks >= 1 Hz. */
+    bw_random_params_t cfg = random_full_params();
+    cfg.kind_mask = 0x01u;
+    cfg.rate_min_half_hz = 1u;
+    cfg.rate_max_half_hz = 2u;
+    cfg.duration_min_s = 1u;
+    cfg.duration_max_s = 1u;
+    bw_random_rng_t rng;
+    bw_random_rng_init(&rng, 77u);
+    bw_pattern_params_t prev = {0};
+    bool has_prev = false;
+    for (unsigned i = 0; i < 200u; i++) {
+        bw_pattern_params_t seg = {0};
+        uint8_t dur = 0u;
+        BW_TEST_ASSERT(bw_random_generate_segment(
+            &cfg, has_prev ? &prev : NULL, has_prev, &rng, &seg, &dur));
+        BW_TEST_ASSERT(seg.rate_mhz == 1000u);
+        BW_TEST_ASSERT(seg.frequency_a_hz != (has_prev ? prev.frequency_a_hz : 0u));
+        prev = seg;
+        has_prev = true;
+    }
+
+    /* PING at the maximum 10 Hz rate validates for single and double tap. */
+    cfg = random_full_params();
+    cfg.kind_mask = 0x02u;
+    cfg.frequency_min_10hz = 20u;
+    cfg.frequency_max_10hz = 20u;
+    cfg.rate_min_half_hz = 20u;
+    cfg.rate_max_half_hz = 20u;
+    cfg.duration_min_s = 1u;
+    cfg.duration_max_s = 1u;
+    bw_random_rng_init(&rng, 99u);
+    has_prev = false;
+    unsigned doubles = 0u;
+    for (unsigned i = 0; i < 1000u; i++) {
+        bw_pattern_params_t seg = {0};
+        uint8_t dur = 0u;
+        BW_TEST_ASSERT(bw_random_generate_segment(
+            &cfg, has_prev ? &prev : NULL, has_prev, &rng, &seg, &dur));
+        bw_pattern_params_t n = seg;
+        BW_TEST_ASSERT(bw_pattern_normalize_params(&n));
+        BW_TEST_ASSERT(seg.rate_mhz == 10000u);
+        if ((seg.flags & BW_PATTERN_FLAG_DOUBLE_TAP) != 0u) doubles++;
+        prev = seg;
+        has_prev = true;
+    }
+    BW_TEST_ASSERT(doubles > 0u && doubles < 1000u);
+
+    /* BEAT with only two tones alternates fA and keeps fB distinct. */
+    cfg = random_full_params();
+    cfg.kind_mask = 0x08u;
+    cfg.frequency_min_10hz = 10u;
+    cfg.frequency_max_10hz = 11u;
+    cfg.duration_min_s = 1u;
+    cfg.duration_max_s = 1u;
+    bw_random_rng_init(&rng, 123u);
+    has_prev = false;
+    for (unsigned i = 0; i < 100u; i++) {
+        bw_pattern_params_t seg = {0};
+        uint8_t dur = 0u;
+        BW_TEST_ASSERT(bw_random_generate_segment(
+            &cfg, has_prev ? &prev : NULL, has_prev, &rng, &seg, &dur));
+        BW_TEST_ASSERT(seg.frequency_a_hz == 100u || seg.frequency_a_hz == 110u);
+        BW_TEST_ASSERT(seg.frequency_b_hz == 100u || seg.frequency_b_hz == 110u);
+        BW_TEST_ASSERT(seg.frequency_b_hz != seg.frequency_a_hz);
+        if (has_prev) {
+            BW_TEST_ASSERT(seg.frequency_a_hz != prev.frequency_a_hz);
+        }
+        bw_pattern_params_t n = seg;
+        BW_TEST_ASSERT(bw_pattern_normalize_params(&n));
+        prev = seg;
+        has_prev = true;
+    }
+
+    BW_TEST_PASS("random GATE rate floor, PING fit/double-tap and BEAT distinct tones");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -648,6 +994,11 @@ static const test_case_t tests[] = {
     {"pattern_phase_mask_continuity", test_pattern_phase_mask_continuity},
     {"pattern_safety_bounds", test_pattern_safety_bounds},
     {"pattern_no_dynamic_allocation", test_pattern_no_dynamic_allocation},
+    {"pattern_random_validation", test_random_validation},
+    {"pattern_random_generation_bounds_distribution",
+     test_random_generation_bounds_distribution},
+    {"pattern_random_ping_beat_gate_edges",
+     test_random_ping_beat_gate_edges},
 };
 
 int main(int argc, char **argv)

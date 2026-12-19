@@ -5,6 +5,7 @@ add_executable(test_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/pattern_random.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/waveform.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/sequencer/sequencer.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/presets/presets.c

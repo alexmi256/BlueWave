@@ -1616,6 +1616,196 @@ static void test_limiter_pattern_envelope_interaction(void)
     BW_TEST_PASS("limiter respects pattern envelope and master scaling");
 }
 
+static bw_random_params_t synth_random_full(void)
+{
+    bw_random_params_t p = {
+        .kind = BW_PATTERN_KIND_RANDOM,
+        .motor_mask = 0x07,
+        .kind_mask = 0x0F,
+        .waveform_mask = 0x07,
+        .envelope_mask = 0x07,
+        .duration_min_s = 1,
+        .duration_max_s = 1,
+        .frequency_min_10hz = 10,
+        .frequency_max_10hz = 25,
+        .rate_min_half_hz = 2,
+        .rate_max_half_hz = 10,
+        .duty_min_pct = 25,
+        .duty_max_pct = 50,
+        .depth_min_pct = 20,
+        .depth_max_pct = 60,
+        .amplitude_min_pct = 10,
+        .amplitude_max_pct = 20,
+    };
+    return p;
+}
+
+static void test_synth_random_pattern_lifecycle(void)
+{
+    bw_random_params_t cfg = synth_random_full();
+    BW_TEST_ASSERT(bw_random_normalize_params(&cfg));
+
+    /* Invalid config is rejected atomically and leaves no pattern active. */
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_random_params_t bad = cfg;
+    bad.kind_mask = 0x08u;
+    bad.frequency_min_10hz = 20u;
+    bad.frequency_max_10hz = 20u;
+    BW_TEST_ASSERT(!bw_synth_set_random(&synth, &bad, 1u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&synth) == NULL);
+
+    /* 2 s duration timer: switch happens after exactly 2*16000 samples. */
+    cfg.duration_min_s = 2u;
+    cfg.duration_max_s = 2u;
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 0xABCD1234u));
+    BW_TEST_ASSERT(bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(bw_synth_pattern_is_random(&synth));
+    const bw_random_params_t *stored = bw_synth_random_params(&synth);
+    BW_TEST_ASSERT(stored != NULL && stored->duration_min_s == 2u &&
+                   stored->kind_mask == cfg.kind_mask);
+    const bw_pattern_params_t *seg = bw_synth_pattern_params(&synth);
+    BW_TEST_ASSERT(seg != NULL && seg->kind >= 1u && seg->kind <= 4u);
+    bw_pattern_params_t first = *seg;
+    BW_TEST_ASSERT(synth.random_segment_remaining == 32000u);
+
+    render_into_global(&synth, 16000u);
+    BW_TEST_ASSERT(synth.random_segment_remaining == 16000u);
+    render_into_global(&synth, 16000u);
+    BW_TEST_ASSERT(synth.random_segment_remaining == 0u);
+    BW_TEST_ASSERT(bw_synth_pattern_params(&synth)->kind == first.kind);
+    /* Next sample starts the new segment with the existing crossfade. */
+    render_into_global(&synth, 1u);
+    const bw_pattern_params_t *second = bw_synth_pattern_params(&synth);
+    BW_TEST_ASSERT(second != NULL);
+    BW_TEST_ASSERT(second->kind != first.kind);
+    BW_TEST_ASSERT(second->frequency_a_hz != first.frequency_a_hz);
+    BW_TEST_ASSERT(synth.random_segment_remaining == 31999u);
+    BW_TEST_ASSERT(stored->duration_min_s == 2u &&
+                   stored->kind_mask == cfg.kind_mask);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&synth));
+
+    /* Crossfade across a segment boundary has no step discontinuity. */
+    cfg = synth_random_full();
+    cfg.amplitude_min_pct = 20u;
+    cfg.amplitude_max_pct = 20u;
+    cfg.frequency_min_10hz = 10u; /* 100 Hz */
+    cfg.frequency_max_10hz = 25u; /* 250 Hz */
+    bw_synth_t cont;
+    bw_synth_init(&cont);
+    BW_TEST_ASSERT(bw_synth_set_random(&cont, &cfg, 0x55AA55AAu));
+    memset(g_long, 0, sizeof(g_long));
+    render_long_at(&cont, 0u, 16000u);
+    int16_t prev = g_long[0][15999u];
+    bool has_prev = true;
+    render_long_at(&cont, 16000u, 16000u);
+    int32_t max_step = max_sample_step(g_long[0], 32000u, prev, &has_prev);
+    /* Natural 250 Hz at 20 % moves ~640 PCM/sample; the 50 ms phase-continuous
+     * crossfade must stay well below an un-glided segment step. */
+    BW_TEST_ASSERT(max_step < 2200);
+    BW_TEST_ASSERT(cont.pattern_is_random);
+
+    /* Unselected motors stay silent; stored live targets stay untouched. */
+    cfg = synth_random_full();
+    cfg.motor_mask = 0x05u;
+    cfg.amplitude_min_pct = 20u;
+    cfg.amplitude_max_pct = 20u;
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 42u));
+    render_into_global(&synth, 16000u);
+    BW_TEST_ASSERT(all_zero(g_ch[1], 16000u));
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][2000], 12000u) > 1000);
+    BW_TEST_ASSERT(peak_abs(&g_ch[2][2000], 12000u) > 1000);
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(bw_synth_motor_params(&synth, v)->waveform ==
+                           BW_WAVEFORM_OFF &&
+                       bw_synth_motor_params(&synth, v)->amplitude_pct == 0u);
+    }
+
+    /* Clear/off/stop all drop the active Random Sequence slot. */
+    BW_TEST_ASSERT(bw_synth_clear_pattern(&synth, 20u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&synth) == NULL);
+    render_into_global(&synth, 1000u);
+
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 43u));
+    BW_TEST_ASSERT(bw_synth_pattern_off(&synth, 20u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&synth));
+    render_into_global(&synth, 1000u);
+
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 44u));
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 20u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&synth));
+
+    /* A normal kind replaces Random Sequence cleanly. */
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 45u));
+    bw_pattern_params_t gate = synth_pattern_gate();
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &gate));
+    BW_TEST_ASSERT(bw_synth_pattern_active(&synth));
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&synth) == NULL);
+    BW_TEST_ASSERT(bw_synth_pattern_params(&synth)->kind == BW_PATTERN_KIND_GATE);
+
+    BW_TEST_PASS("random pattern lifecycle, 16 kHz duration timer, crossfade, mask and preemption");
+}
+
+static void test_synth_random_safety_limiter(void)
+{
+    int16_t expected50 = (int16_t)((BW_SYNTH_PCM_MAX * 50 + 50) / 100);
+    int16_t expected75 = (int16_t)((BW_SYNTH_PCM_MAX * 75 + 50) / 100);
+
+    bw_random_params_t cfg = {
+        .kind = BW_PATTERN_KIND_RANDOM,
+        .motor_mask = 0x07,
+        .kind_mask = 0x04, /* SWELL only */
+        .waveform_mask = 0x01, /* sine only */
+        .envelope_mask = 0x01,
+        .duration_min_s = 30,
+        .duration_max_s = 30,
+        .frequency_min_10hz = 20, /* 200 Hz */
+        .frequency_max_10hz = 20,
+        .rate_min_half_hz = 2, /* 1 Hz */
+        .rate_max_half_hz = 2,
+        .duty_min_pct = 50,
+        .duty_max_pct = 50,
+        .depth_min_pct = 0, /* constant 100 % envelope */
+        .depth_max_pct = 0,
+        .amplitude_min_pct = 100,
+        .amplitude_max_pct = 100,
+    };
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 7u));
+    render_long_at(&synth, 0u, LIMITER_LONG_FRAMES);
+
+    int16_t early = peak_abs(&g_long[0][16000u], 16000u);
+    BW_TEST_ASSERT(early >= 32000);
+    int16_t mid = peak_abs(&g_long[0][48000u], 16000u); /* 3-4 s */
+    BW_TEST_ASSERT(mid <= expected75 + 40 && mid >= expected75 - 100);
+    int16_t late = peak_abs(&g_long[0][83200u], 12800u); /* 5.2-6 s */
+    BW_TEST_ASSERT(late <= expected50 + 40 && late >= expected50 - 100);
+    const bw_random_params_t *stored = bw_synth_random_params(&synth);
+    BW_TEST_ASSERT(stored != NULL && stored->amplitude_max_pct == 100u);
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        BW_TEST_ASSERT(bw_synth_motor_params(&synth, v)->amplitude_pct == 0u);
+    }
+
+    /* Master 50 % scales random segments down; limiter timers stay idle. */
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_global(&synth, 50u, 0u, 20u));
+    BW_TEST_ASSERT(bw_synth_set_random(&synth, &cfg, 8u));
+    render_long_at(&synth, 0u, LIMITER_LONG_FRAMES);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_high_samples == 0u);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples == 0u);
+
+    BW_TEST_PASS("random pattern safety ceiling, master scaling and limiter interaction");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -1649,6 +1839,10 @@ static const test_case_t tests[] = {
      test_limiter_independence_and_reset},
     {"synth_limiter_pattern_envelope_interaction",
      test_limiter_pattern_envelope_interaction},
+    {"synth_random_pattern_lifecycle",
+     test_synth_random_pattern_lifecycle},
+    {"synth_random_safety_limiter",
+     test_synth_random_safety_limiter},
 };
 
 int main(int argc, char **argv)

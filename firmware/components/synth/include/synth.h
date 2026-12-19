@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "pattern.h"
+#include "pattern_random.h"
 #include "safety_limits.h"
 
 #ifdef __cplusplus
@@ -116,6 +117,16 @@ typedef struct {
     bw_synth_glide_t pattern_presence_q16; /* live -> pattern crossfade */
     bool output_gate_cleanup_pending;      /* finish silence fade at gate==0 */
     bool output_gate_auto_reopen;          /* PATTERN_OFF reopens silent gate */
+
+    /* Random Sequence pattern kind 5 (docs/protocol.md section 7.6, #85).
+     * `pattern_cur` always holds the currently generated kind 1..4 segment;
+     * the RandomParams config is kept unchanged for GET_PATTERN. */
+    bool pattern_is_random;
+    bw_random_params_t random_params;
+    bw_random_rng_t random_rng;
+    bw_pattern_params_t random_prev;
+    bool random_has_prev;
+    uint32_t random_segment_remaining; /* samples until next segment */
 } bw_synth_t;
 
 /* Defaults from docs/protocol.md sections 5.1-5.2. */
@@ -202,10 +213,21 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
  */
 bool bw_synth_set_pattern(bw_synth_t *synth,
                           const bw_pattern_params_t *params);
+/*
+ * Random Sequence pattern (kind 5): validate the RandomParams config, seed
+ * the deterministic RNG with `seed`, generate the first kind 1..4 segment and
+ * start/replace the active pattern exactly like bw_synth_set_pattern() with a
+ * 50 ms phase-continuous crossfade. Subsequent segments are generated
+ * automatically on the 16 kHz sample clock at each segment's duration.
+ */
+bool bw_synth_set_random(bw_synth_t *synth,
+                         const bw_random_params_t *params, uint32_t seed);
 bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms);
 bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms);
 bool bw_synth_pattern_active(const bw_synth_t *synth);
 const bw_pattern_params_t *bw_synth_pattern_params(const bw_synth_t *synth);
+bool bw_synth_pattern_is_random(const bw_synth_t *synth);
+const bw_random_params_t *bw_synth_random_params(const bw_synth_t *synth);
 
 /* Read-only accessors for stored targets and global state. */
 const bw_motor_params_t *bw_synth_motor_params(const bw_synth_t *synth,

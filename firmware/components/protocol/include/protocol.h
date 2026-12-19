@@ -44,6 +44,9 @@ extern "C" {
 #define BW_PROTO_SEQUENCE_STATUS_LEN 16u
 #define BW_PROTO_PATTERN_PARAMS_LEN 26u
 #define BW_PROTO_PATTERN_STATUS_LEN 28u
+#define BW_PROTO_RANDOM_PARAMS_LEN BW_PROTO_PATTERN_PARAMS_LEN
+#define BW_PROTO_FEATURES_LEN 4u
+#define BW_PROTO_FEATURE_RANDOM_PATTERN 0x00000001u
 #define BW_PROTO_STATUS_NOTIFY_OPCODE 0x70u
 #define BW_PROTO_STATUS_NOTIFY_BODY_LEN (1u + BW_PROTO_STATUS_LEN)
 #define BW_PROTO_PRESET_LIST_MAX_LEN 427u
@@ -67,6 +70,7 @@ enum {
     BW_OP_SET_PATTERN = 0x14,
     BW_OP_PATTERN_OFF = 0x15,
     BW_OP_GET_PATTERN = 0x16,
+    BW_OP_GET_FEATURES = 0x17,
     BW_OP_SEQ_CLEAR = 0x20,
     BW_OP_SEQ_APPEND = 0x21,
     BW_OP_SEQ_COMMIT = 0x22,
@@ -122,7 +126,8 @@ enum {
     BW_PROTO_PATTERN_KIND_GATE = 1,
     BW_PROTO_PATTERN_KIND_PING = 2,
     BW_PROTO_PATTERN_KIND_SWELL = 3,
-    BW_PROTO_PATTERN_KIND_BEAT = 4
+    BW_PROTO_PATTERN_KIND_BEAT = 4,
+    BW_PROTO_PATTERN_KIND_RANDOM = 5
 };
 
 enum {
@@ -225,10 +230,35 @@ typedef struct {
     uint16_t ramp_ms;
 } bw_proto_pattern_params_t;
 
+/* Random Sequence RandomParams (docs/protocol.md section 7.6.1a): the same
+ * 26-byte envelope as PatternParams reinterpreted when kind=5. */
+typedef struct {
+    uint8_t kind;               /* BW_PROTO_PATTERN_KIND_RANDOM (5) */
+    uint8_t motor_mask;         /* 0x01..0x07 */
+    uint8_t kind_mask;          /* bits 0..3 = GATE/PING/SWELL/BEAT */
+    uint8_t waveform_mask;      /* bits 0..2 = sine/triangle/pulse */
+    uint8_t envelope_mask;      /* bits 0..2 = sine/triangle/ramp */
+    uint8_t duration_min_s;     /* 1..30 */
+    uint8_t duration_max_s;     /* 1..30, >= min */
+    uint8_t frequency_min_10hz; /* 2..25 */
+    uint8_t frequency_max_10hz; /* 2..25, >= min */
+    uint8_t rate_min_half_hz;   /* 1..20 */
+    uint8_t rate_max_half_hz;   /* 1..20, >= min */
+    uint8_t duty_min_pct;       /* 5..95, multiple of 5 */
+    uint8_t duty_max_pct;       /* 5..95, multiple of 5, >= min */
+    uint8_t depth_min_pct;      /* 0..100, multiple of 5 */
+    uint8_t depth_max_pct;      /* 0..100, multiple of 5, >= min */
+    uint8_t amplitude_min_pct;  /* 0..100, multiple of 5 */
+    uint8_t amplitude_max_pct;  /* 0..100, multiple of 5, >= min */
+} bw_proto_random_params_t;
+
 typedef struct {
     uint8_t active; /* 0/1 */
     uint8_t mode;   /* BW_MODE_*; must be LIVE when active */
     bw_proto_pattern_params_t params;
+    /* Populated when params.kind == BW_PROTO_PATTERN_KIND_RANDOM; the 26-byte
+     * wire body is then encoded/decoded as RandomParams instead of params. */
+    bw_proto_random_params_t random_params;
 } bw_proto_pattern_status_t;
 
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0. */
@@ -253,6 +283,13 @@ bool bw_proto_decode_pattern_params(
 bool bw_proto_encode_pattern_status(
     const bw_proto_pattern_status_t *status,
     uint8_t out[BW_PROTO_PATTERN_STATUS_LEN]);
+bool bw_proto_normalize_random_params(bw_proto_random_params_t *params);
+void bw_proto_encode_random_params(
+    const bw_proto_random_params_t *params,
+    uint8_t out[BW_PROTO_RANDOM_PARAMS_LEN]);
+bool bw_proto_decode_random_params(
+    const uint8_t in[BW_PROTO_RANDOM_PARAMS_LEN],
+    bw_proto_random_params_t *out);
 
 /* Frame encode/decode (docs/protocol.md section 4.2, 4.3). */
 typedef struct {
@@ -370,7 +407,10 @@ typedef struct {
             uint16_t ramp_ms;
         } all_stop;
         struct {
+            /* params.kind selects the wire interpretation: 1..4 normal
+             * PatternParams, 5 RandomParams (random_params). */
             bw_proto_pattern_params_t params;
+            bw_proto_random_params_t random_params;
         } set_pattern;
         struct {
             uint16_t ramp_ms;

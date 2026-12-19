@@ -68,7 +68,9 @@ export const DEVICE_INFO_LEN = 42;
 export const STATUS_LEN = 44;
 export const SEQUENCE_STATUS_LEN = 16;
 export const PATTERN_PARAMS_LEN = 26;
+export const RANDOM_PARAMS_LEN = 26;
 export const PATTERN_STATUS_LEN = 28;
+export const FEATURES_LEN = 4;
 export const MAX_PRESET_LIST_LEN = 427;
 export const PRESET_BLOB_MAGIC = Object.freeze([0x42, 0x57, 0x50, 0x31]); // "BWP1"
 export const PRESET_BLOB_VERSION = 1;
@@ -102,7 +104,33 @@ export const PATTERN_KIND = Object.freeze({
   PING: 2,
   SWELL: 3,
   BEAT: 4,
+  RANDOM: 5,
 });
+
+export const PATTERN_KIND_MASK = Object.freeze({
+  GATE: 0x01,
+  PING: 0x02,
+  SWELL: 0x04,
+  BEAT: 0x08,
+});
+
+export const WAVEFORM_MASK = Object.freeze({
+  SINE: 0x01,
+  TRIANGLE: 0x02,
+  PULSE: 0x04,
+});
+
+export const ENVELOPE_MASK = Object.freeze({
+  SINE: 0x01,
+  TRIANGLE: 0x02,
+  RAMP: 0x04,
+});
+
+export const FEATURE_FLAG = Object.freeze({
+  RANDOM_PATTERN: 0x01,
+});
+
+export const FEATURE_RANDOM_PATTERN = 0x01;
 
 export const PATTERN_ENV_SHAPE = Object.freeze({
   SINE: 0,
@@ -143,6 +171,7 @@ export const OPCODE = Object.freeze({
   SET_PATTERN: 0x14,
   PATTERN_OFF: 0x15,
   GET_PATTERN: 0x16,
+  GET_FEATURES: 0x17,
   SEQ_CLEAR: 0x20,
   SEQ_APPEND: 0x21,
   SEQ_COMMIT: 0x22,
@@ -1606,6 +1635,9 @@ export function decodePresetList(input) {
  */
 export function normalizePatternParams(params, options = {}) {
   assertObject(params, 'PatternParams');
+  if (params.kind === PATTERN_KIND.RANDOM) {
+    return normalizeRandomParams(params, options);
+  }
   const maxFrequencyHz = maxFrequencyOption(options);
   const p = {
     kind: uintField(params, 'kind', 8, 'PatternParams'),
@@ -1743,9 +1775,162 @@ export function normalizePatternParams(params, options = {}) {
   return p;
 }
 
-/** Encode PatternParams to 26 bytes. */
+/**
+ * Validate RandomParams (docs/protocol.md section 7.6, kind 5): stepped
+ * grids, min<=max, nonzero masks with reserved bits zero, BEAT needs two
+ * distinct 10 Hz tones, GATE needs a rate >= 1 Hz in range.
+ * @param {object} params
+ */
+export function normalizeRandomParams(params) {
+  assertObject(params, 'RandomParams');
+  const p = {
+    kind: uintField(params, 'kind', 8, 'RandomParams'),
+    motor_mask: uintField(params, 'motor_mask', 8, 'RandomParams'),
+    kind_mask: uintField(params, 'kind_mask', 8, 'RandomParams'),
+    waveform_mask: uintField(params, 'waveform_mask', 8, 'RandomParams'),
+    envelope_mask: uintField(params, 'envelope_mask', 8, 'RandomParams'),
+    duration_min_s: uintField(params, 'duration_min_s', 8, 'RandomParams'),
+    duration_max_s: uintField(params, 'duration_max_s', 8, 'RandomParams'),
+    frequency_min_10hz: uintField(params, 'frequency_min_10hz', 8, 'RandomParams'),
+    frequency_max_10hz: uintField(params, 'frequency_max_10hz', 8, 'RandomParams'),
+    rate_min_half_hz: uintField(params, 'rate_min_half_hz', 8, 'RandomParams'),
+    rate_max_half_hz: uintField(params, 'rate_max_half_hz', 8, 'RandomParams'),
+    duty_min_pct: uintField(params, 'duty_min_pct', 8, 'RandomParams'),
+    duty_max_pct: uintField(params, 'duty_max_pct', 8, 'RandomParams'),
+    depth_min_pct: uintField(params, 'depth_min_pct', 8, 'RandomParams'),
+    depth_max_pct: uintField(params, 'depth_max_pct', 8, 'RandomParams'),
+    amplitude_min_pct: uintField(params, 'amplitude_min_pct', 8, 'RandomParams'),
+    amplitude_max_pct: uintField(params, 'amplitude_max_pct', 8, 'RandomParams'),
+  };
+  const failRange = (message, field) =>
+    fail(ERR_OUT_OF_RANGE, message, { field });
+  const onGrid5 = (value) => value % 5 === 0;
+
+  if (p.kind !== PATTERN_KIND.RANDOM) {
+    failRange('RandomParams.kind must be 5 (RANDOM)', 'kind');
+  }
+  if (p.motor_mask < 1 || (p.motor_mask & ~0x07) !== 0) {
+    failRange('RandomParams.motor_mask must select motors 1..3 (bits 0..2)', 'motor_mask');
+  }
+  if (p.kind_mask < 1 || (p.kind_mask & ~0x0f) !== 0) {
+    failRange('RandomParams.kind_mask must be a nonzero bits 0..3 mask', 'kind_mask');
+  }
+  if (p.waveform_mask < 1 || (p.waveform_mask & ~0x07) !== 0) {
+    failRange('RandomParams.waveform_mask must be a nonzero bits 0..2 mask', 'waveform_mask');
+  }
+  if (p.envelope_mask < 1 || (p.envelope_mask & ~0x07) !== 0) {
+    failRange('RandomParams.envelope_mask must be a nonzero bits 0..2 mask', 'envelope_mask');
+  }
+  if (p.duration_min_s < 1 || p.duration_min_s > 30 ||
+      p.duration_max_s < 1 || p.duration_max_s > 30 ||
+      p.duration_max_s < p.duration_min_s) {
+    failRange('RandomParams duration must be 1..30 s with max >= min', 'duration_min_s');
+  }
+  if (p.frequency_min_10hz < 2 || p.frequency_min_10hz > 25 ||
+      p.frequency_max_10hz < 2 || p.frequency_max_10hz > 25 ||
+      p.frequency_max_10hz < p.frequency_min_10hz) {
+    failRange(
+      'RandomParams frequency range must be 2..25 (20..250 Hz step 10) with max >= min',
+      'frequency_min_10hz',
+    );
+  }
+  if (p.rate_min_half_hz < 1 || p.rate_min_half_hz > 20 ||
+      p.rate_max_half_hz < 1 || p.rate_max_half_hz > 20 ||
+      p.rate_max_half_hz < p.rate_min_half_hz) {
+    failRange(
+      'RandomParams rate range must be 1..20 (0.5..10 Hz step 0.5) with max >= min',
+      'rate_min_half_hz',
+    );
+  }
+  if (p.duty_min_pct < 5 || p.duty_min_pct > 95 ||
+      p.duty_max_pct < 5 || p.duty_max_pct > 95 ||
+      p.duty_max_pct < p.duty_min_pct ||
+      !onGrid5(p.duty_min_pct) || !onGrid5(p.duty_max_pct)) {
+    failRange('RandomParams duty must be 5..95 % in steps of 5 with max >= min', 'duty_min_pct');
+  }
+  if (p.depth_min_pct > 100 || p.depth_max_pct > 100 ||
+      p.depth_max_pct < p.depth_min_pct ||
+      !onGrid5(p.depth_min_pct) || !onGrid5(p.depth_max_pct)) {
+    failRange('RandomParams depth must be 0..100 % in steps of 5 with max >= min', 'depth_min_pct');
+  }
+  if (p.amplitude_min_pct > 100 || p.amplitude_max_pct > 100 ||
+      p.amplitude_max_pct < p.amplitude_min_pct ||
+      !onGrid5(p.amplitude_min_pct) || !onGrid5(p.amplitude_max_pct)) {
+    failRange('RandomParams amplitude must be 0..100 % in steps of 5 with max >= min', 'amplitude_min_pct');
+  }
+  if ((p.kind_mask & PATTERN_KIND_MASK.BEAT) !== 0 &&
+      p.frequency_max_10hz < p.frequency_min_10hz + 1) {
+    failRange('RandomParams BEAT requires at least two distinct 10 Hz tones', 'frequency_max_10hz');
+  }
+  if ((p.kind_mask & PATTERN_KIND_MASK.GATE) !== 0 && p.rate_max_half_hz < 2) {
+    failRange('RandomParams GATE requires rate_max_half_hz >= 2 (>= 1 Hz)', 'rate_max_half_hz');
+  }
+  return p;
+}
+
+/** Encode RandomParams to the 26-byte PatternParams envelope. */
+export function encodeRandomParams(params) {
+  const p = normalizeRandomParams(params);
+  const out = new Uint8Array(RANDOM_PARAMS_LEN);
+  out[0] = p.kind;
+  out[1] = p.motor_mask;
+  out[2] = p.kind_mask;
+  out[3] = p.waveform_mask;
+  out[4] = p.envelope_mask;
+  out[5] = p.duration_min_s;
+  out[6] = p.duration_max_s;
+  out[7] = p.frequency_min_10hz;
+  out[8] = p.frequency_max_10hz;
+  out[9] = p.rate_min_half_hz;
+  out[10] = p.rate_max_half_hz;
+  out[11] = p.duty_min_pct;
+  out[12] = p.duty_max_pct;
+  out[13] = p.depth_min_pct;
+  out[14] = p.depth_max_pct;
+  out[15] = p.amplitude_min_pct;
+  out[16] = p.amplitude_max_pct;
+  return out;
+}
+
+/** Decode 26-byte RandomParams (reserved bytes 17..25 must be zero). */
+export function decodeRandomParams(input) {
+  const bytes = bytesOf(input, ERR_BAD_FRAME, 'RandomParams');
+  requireLength(bytes, RANDOM_PARAMS_LEN, 'RandomParams');
+  for (let i = 17; i < RANDOM_PARAMS_LEN; i += 1) {
+    if (bytes[i] !== 0) {
+      fail(ERR_OUT_OF_RANGE, 'RandomParams reserved bytes must be zero', {
+        field: 'reserved',
+        offset: i,
+      });
+    }
+  }
+  return normalizeRandomParams({
+    kind: bytes[0],
+    motor_mask: bytes[1],
+    kind_mask: bytes[2],
+    waveform_mask: bytes[3],
+    envelope_mask: bytes[4],
+    duration_min_s: bytes[5],
+    duration_max_s: bytes[6],
+    frequency_min_10hz: bytes[7],
+    frequency_max_10hz: bytes[8],
+    rate_min_half_hz: bytes[9],
+    rate_max_half_hz: bytes[10],
+    duty_min_pct: bytes[11],
+    duty_max_pct: bytes[12],
+    depth_min_pct: bytes[13],
+    depth_max_pct: bytes[14],
+    amplitude_min_pct: bytes[15],
+    amplitude_max_pct: bytes[16],
+  });
+}
+
+/** Encode PatternParams to 26 bytes (kind 5 dispatches to RandomParams). */
 export function encodePatternParams(params, options = {}) {
   const p = normalizePatternParams(params, options);
+  if (p.kind === PATTERN_KIND.RANDOM) {
+    return encodeRandomParams(p);
+  }
   const out = new Uint8Array(PATTERN_PARAMS_LEN);
   out[0] = p.kind;
   out[1] = p.motor_mask;
@@ -1771,6 +1956,9 @@ export function encodePatternParams(params, options = {}) {
 export function decodePatternParams(input, options = {}) {
   const bytes = bytesOf(input, ERR_BAD_FRAME, 'PatternParams');
   requireLength(bytes, PATTERN_PARAMS_LEN, 'PatternParams');
+  if (bytes[0] === PATTERN_KIND.RANDOM) {
+    return decodeRandomParams(bytes);
+  }
   return normalizePatternParams(
     {
       kind: bytes[0],
@@ -1922,6 +2110,7 @@ export function encodeCommandPayload(opcode, args = {}, options = {}) {
     case OPCODE.SEQ_STOP:
     case OPCODE.SEQ_STATUS:
     case OPCODE.GET_PATTERN:
+    case OPCODE.GET_FEATURES:
     case OPCODE.LIST_PRESETS: {
       assertNoArgs(args, Object.keys(OPCODE).find((k) => OPCODE[k] === opcode));
       return Uint8Array.of(opcode);
@@ -2148,6 +2337,7 @@ export function decodeCommandPayload(input, options = {}) {
     case OPCODE.SEQ_STOP:
     case OPCODE.SEQ_STATUS:
     case OPCODE.GET_PATTERN:
+    case OPCODE.GET_FEATURES:
     case OPCODE.LIST_PRESETS:
       requirePayloadLength(1);
       return { opcode, args: {} };
@@ -2368,6 +2558,18 @@ function encodeResponseData(opcode, value, options) {
       return encodeSequenceStatus(value);
     case OPCODE.GET_PATTERN:
       return encodePatternStatus(value, options);
+    case OPCODE.GET_FEATURES: {
+      const obj = assertObject(value, 'GET_FEATURES response');
+      const feature_flags = uintField(obj, 'feature_flags', 32, 'GET_FEATURES response');
+      if ((feature_flags & 0xfffffffe) !== 0) {
+        fail(ERR_OUT_OF_RANGE, 'GET_FEATURES reserved bits 1..31 must be zero', {
+          field: 'feature_flags',
+        });
+      }
+      const out = new Uint8Array(FEATURES_LEN);
+      writeU32(out, 0, feature_flags);
+      return out;
+    }
     case OPCODE.LIST_PRESETS:
       return encodePresetList(value);
     case OPCODE.SET_MOTOR:
@@ -2422,6 +2624,16 @@ function decodeResponseData(opcode, data, options) {
     case OPCODE.GET_PATTERN:
       requireDataLength(PATTERN_STATUS_LEN);
       return decodePatternStatus(data, options);
+    case OPCODE.GET_FEATURES: {
+      requireDataLength(FEATURES_LEN);
+      const feature_flags = readU32(data, 0);
+      if ((feature_flags & 0xfffffffe) !== 0) {
+        fail(ERR_OUT_OF_RANGE, 'GET_FEATURES reserved bits 1..31 must be zero', {
+          field: 'feature_flags',
+        });
+      }
+      return { feature_flags };
+    }
     case OPCODE.LIST_PRESETS:
       return decodePresetList(data);
     case OPCODE.SET_MOTOR:

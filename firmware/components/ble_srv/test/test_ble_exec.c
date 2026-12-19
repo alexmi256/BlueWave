@@ -417,6 +417,46 @@ static bw_proto_pattern_params_t exec_pattern_beat(void)
     return p;
 }
 
+static bw_proto_random_params_t exec_pattern_random(void)
+{
+    bw_proto_random_params_t p = {
+        .kind = BW_PROTO_PATTERN_KIND_RANDOM,
+        .motor_mask = 0x07,
+        .kind_mask = 0x0F,
+        .waveform_mask = 0x07,
+        .envelope_mask = 0x07,
+        .duration_min_s = 1,
+        .duration_max_s = 1,
+        .frequency_min_10hz = 10,
+        .frequency_max_10hz = 25,
+        .rate_min_half_hz = 2,
+        .rate_max_half_hz = 10,
+        .duty_min_pct = 25,
+        .duty_max_pct = 50,
+        .depth_min_pct = 20,
+        .depth_max_pct = 60,
+        .amplitude_min_pct = 10,
+        .amplitude_max_pct = 20,
+    };
+    return p;
+}
+
+static bw_exec_result_t run_set_pattern_random(
+    bw_exec_t *exec, const bw_proto_random_params_t *p)
+{
+    uint8_t payload[1u + BW_PROTO_RANDOM_PARAMS_LEN];
+    payload[0] = (uint8_t)BW_OP_SET_PATTERN;
+    bw_proto_random_params_t copy = *p;
+    BW_TEST_ASSERT(bw_proto_normalize_random_params(&copy));
+    bw_proto_encode_random_params(&copy, payload + 1u);
+    return run_payload(exec, payload, (uint16_t)sizeof(payload));
+}
+
+static bw_exec_result_t run_get_features(bw_exec_t *exec)
+{
+    return run_simple(exec, (uint8_t)BW_OP_GET_FEATURES);
+}
+
 static bw_exec_result_t run_set_pattern_raw(bw_exec_t *exec,
                                             const bw_proto_pattern_params_t *p)
 {
@@ -1952,6 +1992,175 @@ static void test_pattern_commands_and_lease(void)
     BW_TEST_PASS("pattern command, GET_PATTERN, PATTERN_OFF and lease safety");
 }
 
+static void test_random_pattern_and_features(void)
+{
+    bw_exec_t exec;
+    bw_exec_config_t cfg = fixture_config();
+    bw_exec_init(&exec, &cfg);
+
+    /* GET_FEATURES reports bit0 RANDOM_PATTERN, reserved bits zero. */
+    bw_exec_result_t r = run_get_features(&exec);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(r.data_len == BW_PROTO_FEATURES_LEN);
+    BW_TEST_ASSERT(rd_le32(r.data) == BW_PROTO_FEATURE_RANDOM_PATTERN);
+    BW_TEST_ASSERT(r.data[0] == 0x01u && r.data[1] == 0u &&
+                   r.data[2] == 0u && r.data[3] == 0u);
+
+    bw_proto_random_params_t random = exec_pattern_random();
+    bw_proto_random_params_t normalized = random;
+    BW_TEST_ASSERT(bw_proto_normalize_random_params(&normalized));
+
+    setup_live_targets(&exec);
+    bw_proto_status_t before_status;
+    bw_exec_build_status(&exec, true, 3000u, &before_status);
+
+    r = run_set_pattern_random(&exec, &random);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK && r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_pattern_is_random(&exec.synth));
+    const bw_random_params_t *stored = bw_synth_random_params(&exec.synth);
+    BW_TEST_ASSERT(stored != NULL);
+    BW_TEST_ASSERT(stored->kind_mask == random.kind_mask &&
+                   stored->duration_min_s == 1u &&
+                   stored->frequency_max_10hz == 25u);
+
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(r.data_len == BW_PROTO_PATTERN_STATUS_LEN);
+    BW_TEST_ASSERT(r.data[0] == 1u && r.data[1] == BW_MODE_LIVE);
+    bw_proto_random_params_t got_random;
+    BW_TEST_ASSERT(bw_proto_decode_random_params(r.data + 2u, &got_random));
+    BW_TEST_ASSERT(got_random.kind_mask == normalized.kind_mask &&
+                   got_random.motor_mask == normalized.motor_mask &&
+                   got_random.duration_max_s == normalized.duration_max_s &&
+                   got_random.frequency_min_10hz ==
+                       normalized.frequency_min_10hz &&
+                   got_random.rate_max_half_hz ==
+                       normalized.rate_max_half_hz &&
+                   got_random.duty_max_pct == normalized.duty_max_pct &&
+                   got_random.depth_max_pct == normalized.depth_max_pct &&
+                   got_random.amplitude_max_pct ==
+                       normalized.amplitude_max_pct);
+
+    /* Stored live targets are preserved and segment rotation needs no BLE
+     * traffic; GET_PATTERN keeps reporting the RandomParams config. */
+    bw_proto_status_t after_status;
+    bw_exec_build_status(&exec, true, 3000u, &after_status);
+    for (uint8_t v = 0; v < BW_PROTO_MOTOR_COUNT; v++) {
+        BW_TEST_ASSERT(proto_motor_fields_eq(
+            &after_status.motors[v], before_status.motors[v].waveform,
+            before_status.motors[v].frequency_hz,
+            before_status.motors[v].amplitude_pct,
+            before_status.motors[v].phase_deg,
+            before_status.motors[v].ramp_ms));
+    }
+    bw_pattern_params_t segment_before = exec.synth.pattern_cur.params;
+    render_into_global(&exec, TEST_RENDER_MAX); /* exactly 1 s */
+    BW_TEST_ASSERT(exec.synth.random_segment_remaining == 0u);
+    render_into_global(&exec, 1u);
+    BW_TEST_ASSERT(!(exec.synth.pattern_cur.params.kind == segment_before.kind &&
+                     exec.synth.pattern_cur.params.frequency_a_hz ==
+                         segment_before.frequency_a_hz));
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 1u && r.data[1] == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_proto_decode_random_params(r.data + 2u, &got_random));
+    BW_TEST_ASSERT(got_random.kind_mask == normalized.kind_mask &&
+                   got_random.duration_max_s == normalized.duration_max_s);
+    BW_TEST_ASSERT(rd_le32(r.data + 2u + 17u) == 0u);
+
+    /* Preemption by a normal SET_PATTERN replaces kind 5 cleanly. */
+    bw_proto_pattern_params_t gate = exec_pattern_gate();
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(!bw_synth_pattern_is_random(&exec.synth));
+    r = run_get_pattern(&exec);
+    bw_proto_pattern_params_t decoded_pattern;
+    BW_TEST_ASSERT(bw_proto_decode_pattern_params(r.data + 2u,
+                                                  &decoded_pattern));
+    BW_TEST_ASSERT(decoded_pattern.kind == BW_PROTO_PATTERN_KIND_GATE);
+
+    /* PATTERN_OFF clears Random Sequence to IDLE with zero params. */
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    r = run_pattern_off(&exec, 100u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK && r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_IDLE);
+    for (uint16_t i = 2u; i < BW_PROTO_PATTERN_STATUS_LEN; i++) {
+        BW_TEST_ASSERT(r.data[i] == 0u);
+    }
+
+    /* Live commands preempt Random Sequence and drop the random slot. */
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_set_motor(&exec, 1u,
+                                 ble_motor(BW_WAVEFORM_SINE, 210u, 12u, 0u, 40u))
+                       .result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_set_global(&exec, 70u, 0u, 40u).result == BW_ERR_OK);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_set_run(&exec, 1u, 40u).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_set_run(&exec, 0u, 40u).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_STOPPED);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_all_stop(&exec, 40u).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_STOPPED);
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+
+    /* Sequence playback <-> Random Sequence preemption both ways. */
+    bw_sequencer_step_t steps[2] = {
+        ble_step(100u, ble_motor(BW_WAVEFORM_SINE, 180u, 10u, 0u, 20u),
+                 ble_off(20u), ble_off(20u)),
+        ble_step(100u, ble_motor(BW_WAVEFORM_SINE, 220u, 10u, 0u, 20u),
+                 ble_off(20u), ble_off(20u)),
+    };
+    load_playing_sequence(&exec, steps, 2u, BW_LOOP_FOREVER, 0u);
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_is_random(&exec.synth));
+    BW_TEST_ASSERT(run_simple(&exec, (uint8_t)BW_OP_SEQ_START).result ==
+                   BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_SEQUENCE);
+
+    /* Lease expiry and disconnect clear and silence an active kind 5. */
+    BW_TEST_ASSERT(run_simple(&exec, (uint8_t)BW_OP_SEQ_STOP).result ==
+                   BW_ERR_OK);
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_update_link(&exec, true, false));
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    BW_TEST_ASSERT(bw_synth_random_params(&exec.synth) == NULL);
+
+    BW_TEST_ASSERT(run_set_pattern_random(&exec, &random).result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_update_link(&exec, false, false));
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_IDLE);
+
+    BW_TEST_PASS("Random Sequence lifecycle, GET_PATTERN config, GET_FEATURES and preemption");
+}
+
 static void test_pattern_preemption_state_machine(void)
 {
     bw_exec_t exec;
@@ -2146,6 +2355,8 @@ static const test_case_t tests[] = {
      test_pattern_commands_and_lease},
     {"ble_exec_pattern_preemption_state_machine",
      test_pattern_preemption_state_machine},
+    {"ble_exec_random_pattern_and_features",
+     test_random_pattern_and_features},
     {"ble_exec_lease_and_disconnect", test_lease_and_disconnect},
     {"ble_exec_no_dynamic_allocation", test_no_dynamic_allocation},
     {"ble_exec_limiter_live_sequence_pattern_autoplay",

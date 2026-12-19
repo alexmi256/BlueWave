@@ -36,6 +36,8 @@ typedef struct {
     void *preset_ctx;
     bw_control_preset_submit_fn preset_submit;
     bw_control_preset_poll_fn preset_poll;
+    bw_exec_random_seed_fn random_seed;
+    void *random_seed_ctx;
 } bw_control_config_t;
 
 typedef struct {

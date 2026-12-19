@@ -1711,6 +1711,27 @@ static void test_pattern_dispatch_and_notifications(void)
                                          &ferr));
     BW_TEST_ASSERT(nf.payload[1] == BW_MODE_IDLE);
 
+    /* F31 GET_FEATURES reports RANDOM_PATTERN support through the dispatcher. */
+    send_hex(&ctrl, "01 01 1f 00 01 00 17 4a 38", 1210u,
+             "01 02 1f 00 06 00 17 00 01 00 00 00 a2 c1");
+
+    /* F29/F30 Random Sequence kind 5 dispatches, stays leased and reports the
+     * unchanged config via GET_PATTERN. */
+    send_hex(&ctrl,
+             "01 01 1d 00 1b 00 14 05 07 0f 07 07 01 1e 02 19 01 14 05 5f 00 "
+             "64 05 64 00 00 00 00 00 00 00 00 00 77 9b",
+             1220u, "01 02 1d 00 02 00 14 00 16 60");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&ctrl.exec.synth));
+    BW_TEST_ASSERT(bw_synth_pattern_is_random(&ctrl.exec.synth));
+    send_hex(&ctrl, "01 01 1e 00 01 00 16 3a 82", 1230u,
+             "01 02 1e 00 1e 00 16 00 01 01 05 07 0f 07 07 01 1e 02 19 01 14 "
+             "05 5f 00 64 05 64 00 00 00 00 00 00 00 00 00 f6 b1");
+    send_hex(&ctrl, "01 01 1a 00 03 00 15 64 00 18 f1", 1240u,
+             "01 02 1a 00 02 00 15 00 66 9b");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&ctrl.exec.synth));
+
     /* Disconnect while a pattern is active silences it (leased LIVE output). */
     send_hex(&ctrl,
              "01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 "
