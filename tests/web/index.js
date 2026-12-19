@@ -9,3 +9,4 @@ import './quick-patterns.test.mjs';
 import './preset.test.mjs';
 import './global.test.mjs';
 import './pattern-protocol.test.mjs';
+import './firmware-patterns.test.mjs';
