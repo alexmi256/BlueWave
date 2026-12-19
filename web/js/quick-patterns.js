@@ -410,15 +410,31 @@ export function getQuickPatternInfo(id, options = {}) {
   });
 }
 
+function fittedMotorMask(options = {}) {
+  const info = options && options.deviceInfo;
+  const status = options && options.status;
+  let mask = null;
+  if (info && Number.isInteger(info.active_mask)) mask = info.active_mask;
+  else if (status && Number.isInteger(status.active_mask)) mask = status.active_mask;
+  return mask === null ? 0x07 : mask & 0x07;
+}
+
 /**
  * Convert a saved firmware PatternParams override back into a validated
- * sequence-fallback config so Try loop on unsupported/older firmware still
- * reflects the card customization (one config drives both paths).
+ * sequence-fallback config so Try loop and fallback Customize… on
+ * unsupported/older firmware still reflect the card customization.
  */
-function fallbackConfigFromFirmwareOverride(base, override) {
+function fallbackConfigFromFirmwareOverride(base, override, fittedMask = 0x07) {
   const p = normalizePatternParams(override);
+  const mask = p.motor_mask & fittedMask;
+  if (mask === 0) {
+    throw new QuickPatternError(
+      'Saved firmware pattern motor mask selects no fitted motors for this device (active_mask).',
+      { field: 'motor_mask', unavailable: true },
+    );
+  }
   const shared = {
-    motors: [Boolean(p.motor_mask & 0x01), Boolean(p.motor_mask & 0x02), Boolean(p.motor_mask & 0x04)],
+    motors: [Boolean(mask & 0x01), Boolean(mask & 0x02), Boolean(mask & 0x04)],
     waveform: p.waveform,
     phase_deg: p.phase_deg,
     ramp_ms: p.ramp_ms,
@@ -525,6 +541,33 @@ function fallbackConfigFromFirmwareOverride(base, override) {
   }
 }
 
+function configWithFirmwareOverride(id, options) {
+  const base = resolveQuickPatternConfig(id, options);
+  if (
+    id === QUICK_PATTERN_IDS.MAX_AMP_TEST ||
+    !options ||
+    !options.override ||
+    typeof options.override !== 'object'
+  ) {
+    return base;
+  }
+  try {
+    return fallbackConfigFromFirmwareOverride(
+      base,
+      options.override,
+      fittedMotorMask(options),
+    );
+  } catch (err) {
+    const info = getQuickPatternInfo(id, options);
+    throw new QuickPatternError(
+      `Quick pattern “${info ? info.name : id}” saved firmware parameters are invalid: ${
+        err && err.message ? err.message : String(err)
+      }`,
+      { field: err && err.field ? err.field : 'params', patternId: id },
+    );
+  }
+}
+
 function generatePresetPattern(config, limits) {
   switch (config.kind) {
     case PATTERN_KIND.PULSE_TRAIN:
@@ -556,24 +599,7 @@ export function generateQuickPattern(id, limits, options = {}) {
     );
   }
   const resolved = resolvePatternLimits(limits);
-  let config = resolveQuickPatternConfig(id, options);
-  if (
-    id !== QUICK_PATTERN_IDS.MAX_AMP_TEST &&
-    options &&
-    options.override &&
-    typeof options.override === 'object'
-  ) {
-    try {
-      config = fallbackConfigFromFirmwareOverride(config, options.override);
-    } catch (err) {
-      throw new QuickPatternError(
-        `Quick pattern “${info.name}” saved firmware parameters are invalid: ${
-          err && err.message ? err.message : String(err)
-        }`,
-        { field: err && err.field ? err.field : 'params', patternId: id },
-      );
-    }
-  }
+  const config = configWithFirmwareOverride(id, options);
   let pattern;
   try {
     pattern = generatePresetPattern(config, limits);
@@ -654,7 +680,7 @@ export function getQuickPatternCustomizePrefill(id, options = {}) {
       patternId: id,
     });
   }
-  const config = resolveQuickPatternConfig(id, options);
+  const config = configWithFirmwareOverride(id, options);
   const shared = {
     motors: [...config.motors],
     waveform: config.waveform,

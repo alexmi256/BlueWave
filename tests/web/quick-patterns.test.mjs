@@ -483,6 +483,98 @@ test('quick pattern card descriptions include retuned firmware parameters and sa
   assert.equal(Math.max(...swell.steps.map((step) => step.motors[0].amplitude_pct)), 10);
 });
 
+test('saved overrides map GATE/HEARTBEAT/BEAT to fallback sequences and intersect the fitted mask', () => {
+  const baseOverride = {
+    kind: p.PATTERN_KIND.GATE,
+    motor_mask: 0x06,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 45,
+    frequency_b_hz: 0,
+    rate_mhz: 4000,
+    envelope_shape: 0,
+    duty_pct: 50,
+    depth_pct: 0,
+    amplitude_pct: 10,
+    attack_ms: 4,
+    sustain_ms: 0,
+    decay_ms: 0,
+    ramp_ms: 50,
+  };
+  const gateInfo = { ...INFO, active_mask: 0x06 };
+  const gate = generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+    deviceInfo: gateInfo,
+    override: baseOverride,
+  });
+  assert.equal(validateSequence(gate.sequence, LIMITS).valid, true);
+  assert.equal(gate.steps[0].duration_ms, 125);
+  assert.equal(gate.steps[1].duration_ms, 125);
+  assert.equal(gate.steps[0].motors[0].waveform, WAVEFORM.OFF);
+  assert.equal(gate.steps[0].motors[1].frequency_hz, 45);
+  assert.equal(gate.steps[0].motors[2].frequency_hz, 45);
+
+  // A hardware-profile change re-intersects the saved mask with active_mask.
+  const narrowed = generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+    deviceInfo: { ...INFO, active_mask: 0x04 },
+    override: baseOverride,
+  });
+  assert.equal(narrowed.steps[0].motors[0].waveform, WAVEFORM.OFF);
+  assert.equal(narrowed.steps[0].motors[1].waveform, WAVEFORM.OFF);
+  assert.equal(narrowed.steps[0].motors[2].frequency_hz, 45);
+  assert.throws(
+    () =>
+      generateQuickPattern(QUICK_PATTERN_IDS.CHUG, LIMITS, {
+        deviceInfo: { ...INFO, active_mask: 0x01 },
+        override: baseOverride,
+      }),
+    (err) => err instanceof QuickPatternError && /no fitted motors/i.test(err.message),
+  );
+
+  const heartbeatOverride = {
+    ...baseOverride,
+    kind: p.PATTERN_KIND.PING,
+    motor_mask: 0x07,
+    flags: p.PATTERN_FLAG.DOUBLE_TAP,
+    frequency_a_hz: 50,
+    rate_mhz: 1333,
+    duty_pct: 0,
+    attack_ms: 5,
+    sustain_ms: 70,
+    decay_ms: 10,
+  };
+  const heartbeat = generateQuickPattern(QUICK_PATTERN_IDS.HEARTBEAT, LIMITS, {
+    deviceInfo: INFO,
+    override: heartbeatOverride,
+  });
+  assert.equal(validateSequence(heartbeat.sequence, LIMITS).valid, true);
+  assert.equal(heartbeat.steps.length, 24);
+  assert.equal(heartbeat.steps[0].duration_ms, 85);
+  assert.equal(heartbeat.steps[1].duration_ms, 290);
+  assert.equal(heartbeat.steps[0].motors[0].frequency_hz, 50);
+
+  const beatOverride = {
+    ...baseOverride,
+    kind: p.PATTERN_KIND.BEAT,
+    motor_mask: 0x07,
+    frequency_a_hz: 44,
+    frequency_b_hz: 52,
+    rate_mhz: 0,
+    duty_pct: 0,
+    attack_ms: 0,
+  };
+  const beat = generateQuickPattern(QUICK_PATTERN_IDS.TWO_TONE_BEAT, LIMITS, {
+    deviceInfo: INFO,
+    override: beatOverride,
+  });
+  assert.equal(validateSequence(beat.sequence, LIMITS).valid, true);
+  assert.equal(beat.steps.length, 16);
+  assert.equal(beat.steps[0].duration_ms, 150);
+  assert.equal(beat.steps[0].motors[0].frequency_hz, 44);
+  assert.equal(beat.steps[1].motors[0].frequency_hz, 52);
+});
+
 test('quick patterns clamp to device limits, reject unknown ids and disable max amp without INFO ceiling', () => {
   const small = { ...LIMITS, max_steps: 8 };
   for (const info of QUICK_PATTERN_INFO) {

@@ -1527,6 +1527,70 @@ test('firmware quick preset signatures stay distinct across kinds, rates, wavefo
   assert.equal(params[QUICK_PATTERN_IDS.TWO_TONE_BEAT].frequency_b_hz, 54);
 });
 
+test('unsupported firmware uses a saved firmware override for Customize prefill and Try loop (intersected with active_mask)', async () => {
+  const override = {
+    kind: PATTERN_KIND.PING,
+    motor_mask: 0x05,
+    waveform: WAVEFORM.PULSE,
+    flags: 0,
+    phase_deg: 0,
+    phase_spread_deg: 0,
+    frequency_a_hz: 75,
+    frequency_b_hz: 0,
+    rate_mhz: 2000,
+    envelope_shape: 0,
+    duty_pct: 0,
+    depth_pct: 0,
+    amplitude_pct: 8,
+    attack_ms: 2,
+    sustain_ms: 20,
+    decay_ms: 3,
+    ramp_ms: 30,
+  };
+  const twoMotorFitted = { ...INFO, active_mask: 0x04 };
+  const h = makeEditorHarness({
+    patternSupport: 'unsupported',
+    deviceInfo: twoMotorFitted,
+    status: status({ active_mask: 0x04 }),
+    quickPatternConfigs: { [QUICK_PATTERN_IDS.PING_TAP]: override },
+  });
+  try {
+    h.elements
+      .get(quickPatternCustomizeButtonId(QUICK_PATTERN_IDS.PING_TAP))
+      .dispatch('click');
+    assert.equal(h.elements.get('sequence-pattern-dialog').hidden, false);
+    assert.equal(h.elements.get('sequence-pattern-template').value, GENERATOR_PATTERN_KIND.PING);
+    assert.equal(h.elements.get('sequence-pattern-ping-frequency-hz').value, '75');
+    assert.equal(h.elements.get('sequence-pattern-ping-on-ms').value, '25');
+    assert.equal(h.elements.get('sequence-pattern-ping-off-ms').value, '475');
+    assert.equal(h.elements.get('sequence-pattern-ping-cycles').value, '8');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '8');
+    assert.equal(h.elements.get('sequence-pattern-ramp').value, '30');
+    assert.equal(h.elements.get('sequence-pattern-motor-1').checked, false);
+    assert.equal(h.elements.get('sequence-pattern-motor-2').checked, false);
+    assert.equal(h.elements.get('sequence-pattern-motor-3').checked, true);
+    h.editor.closePatternDialog();
+
+    const outcome = await h.editor.tryQuickPattern(QUICK_PATTERN_IDS.PING_TAP);
+    assert.equal(outcome.ok, true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].firmwarePattern, undefined);
+    const sequence = h.requests[0].sequence;
+    assert.equal(sequence.loop_mode, LOOP_MODE.FOREVER);
+    assert.equal(sequence.loop_count, 0);
+    assert.equal(sequence.steps.length, 16);
+    assert.equal(sequence.steps[0].duration_ms, 25);
+    assert.equal(sequence.steps[1].duration_ms, 475);
+    assert.equal(sequence.steps[0].motors[0].waveform, WAVEFORM.OFF);
+    assert.equal(sequence.steps[0].motors[1].waveform, WAVEFORM.OFF);
+    assert.equal(sequence.steps[0].motors[2].frequency_hz, 75);
+    assert.equal(sequence.steps[0].motors[2].amplitude_pct, 8);
+    assert.equal(sequence.steps[0].motors[2].ramp_ms, 30);
+  } finally {
+    h.unsubscribe();
+  }
+});
+
 test('unsupported firmware keeps the sequence Customize dialog and upload fallback', async () => {
   const h = makeEditorHarness({ patternSupport: 'unsupported' });
   try {

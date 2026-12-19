@@ -1423,9 +1423,14 @@ export function mountSequenceEditor({
     }
     let prefill;
     try {
-      prefill = getQuickPatternCustomizePrefill(id, {
+      const prefillOptions = {
         deviceInfo: state.deviceInfo,
-      });
+        status: state.status,
+      };
+      if (!info.oneShot && isFirmwareQuickPatternId(id) && state.quickPatternConfigs?.[id]) {
+        prefillOptions.override = state.quickPatternConfigs[id];
+      }
+      prefill = getQuickPatternCustomizePrefill(id, prefillOptions);
     } catch (err) {
       store.setState({ error: describeError(err) });
       return null;
@@ -2305,7 +2310,10 @@ export function mountSequenceEditor({
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
     let generated;
     try {
-      const quickOptions = { deviceInfo: state.deviceInfo };
+      const quickOptions = {
+        deviceInfo: state.deviceInfo,
+        status: state.status,
+      };
       if (!info.oneShot && state.quickPatternConfigs?.[id]) {
         quickOptions.override = state.quickPatternConfigs[id];
       }
