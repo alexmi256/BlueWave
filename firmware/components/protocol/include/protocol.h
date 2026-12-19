@@ -169,6 +169,18 @@ typedef struct {
     bw_proto_motor_params_t motors[BW_PROTO_MOTOR_COUNT];
 } bw_proto_status_t;
 
+/* SequenceStatus response data (docs/protocol.md section 7.3.7). */
+typedef struct {
+    uint8_t play_state; /* 0 stopped, 1 playing */
+    uint8_t loop_mode;  /* 0 ONCE, 1 REPEAT, 2 FOREVER */
+    uint16_t loop_count;
+    uint16_t staging_step_count;
+    uint16_t active_step_count;
+    uint16_t current_step;
+    uint16_t step_elapsed_ms;
+    uint32_t loops_completed;
+} bw_proto_sequence_status_t;
+
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0. */
 uint16_t bw_proto_crc16(const uint8_t *data, size_t len);
 
@@ -221,6 +233,9 @@ bool bw_proto_encode_device_info(const bw_proto_device_info_t *info,
                                  uint8_t out[BW_PROTO_DEVICE_INFO_LEN]);
 bool bw_proto_encode_status(const bw_proto_status_t *status,
                             uint8_t out[BW_PROTO_STATUS_LEN]);
+bool bw_proto_encode_sequence_status(
+    const bw_proto_sequence_status_t *status,
+    uint8_t out[BW_PROTO_SEQUENCE_STATUS_LEN]);
 
 /* Chunk transport helpers (docs/protocol.md section 4.1). */
 uint16_t bw_proto_chunk_count(uint16_t frame_len);
@@ -263,8 +278,20 @@ bw_proto_feed_result_t bw_proto_reassembler_feed(
 /* Decoded command payloads (docs/protocol.md section 7). */
 typedef struct {
     uint8_t opcode;
-    bool deferred; /* sequence/preset opcode not wired in this build (#17/#18) */
+    bool deferred; /* preset opcode not wired in this build (#18) */
     union {
+        struct {
+            uint8_t start_index;
+            uint8_t step_count;
+            /* Raw 26-byte step records (docs/protocol.md section 7.3.1);
+             * validation happens in the executor after the staging-index
+             * and capacity checks so error precedence matches section 7.3.3. */
+            uint8_t steps[BW_MAX_STEPS_PER_APPEND][BW_PROTO_STEP_LEN];
+        } seq_append;
+        struct {
+            uint8_t loop_mode;
+            uint16_t loop_count;
+        } seq_commit;
         struct {
             uint8_t motor_index; /* 1..3 */
             bw_proto_motor_params_t params;
@@ -295,8 +322,8 @@ bool bw_proto_command_length_ok(const uint8_t *payload, uint16_t payload_len,
 
 /*
  * Step 5: validate/normalise arguments. On success fills *out (with
- * deferred=true for sequence/preset opcodes 0x20..0x34). On failure returns
- * false and sets *error; *out is not modified.
+ * deferred=true for preset opcodes 0x30..0x34). On failure returns false and
+ * sets *error; *out is not modified.
  */
 bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
                              bw_proto_command_t *out, uint8_t *error);

@@ -25,6 +25,7 @@ set(PROTOCOL_TESTS
     protocol_reassembly_errors
     protocol_parameter_ranges
     protocol_lengths_and_deferred
+    protocol_sequence_status_encoding
     protocol_fuzz_lengths
     protocol_no_dynamic_allocation
 )
