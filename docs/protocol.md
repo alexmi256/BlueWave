@@ -210,6 +210,12 @@ Unsolicited device→client messages use type `0x03` NOTIFICATION and the device
 `STATUS` is defined (§7.5). Notifications are chunked and delivered exactly like responses on Status
 TX; there is no client ACK at the application layer.
 
+The device MUST serialize complete frames on Status TX: all chunks of a `RESPONSE` or
+`NOTIFICATION` frame are sent contiguously before any chunk of another frame, never interleaved. A
+pending `STATUS` notification MUST NOT start while a `RESPONSE` is partially transmitted; `RESPONSE`
+frames take priority, and pending status snapshots coalesce latest-wins until the TX stream is free
+(§7.5).
+
 ## 5. Motor parameter model
 
 The engine always holds three motors (motor 1/2/3 ↔ TDM slots 0/1/2). `active_mask` reports which
@@ -351,7 +357,8 @@ Events not listed do not change `mode`. Every transition happens at the next ren
 | `STOPPED` | `SET_RUN(0)` / `ALL_STOP` | `STOPPED` | Already silent; stays latched |
 | `STOPPED` | `SEQ_START` | `SEQUENCE` | Explicit start overrides stop latch |
 | `SEQUENCE` | `SET_MOTOR` | `LIVE` | Preempt: stop sequence immediately, glide from current output to live targets (updated motor uses its new `ramp_ms`, others their stored `ramp_ms`) |
-| `SEQUENCE` | `SET_GLOBAL` / `SET_RUN(1)` | `LIVE` | Preempt: stop sequence immediately, glide to stored live targets (per-motor stored ramps); master ramp for `SET_GLOBAL` |
+| `SEQUENCE` | `SET_GLOBAL` | `LIVE` | Preempt: stop sequence immediately; master gain/mute glides over command `ramp_ms`, motors glide to stored live targets over their stored `ramp_ms` |
+| `SEQUENCE` | `SET_RUN(1)` | `LIVE` | Preempt: stop sequence immediately, glide to stored live targets over command `ramp_ms` |
 | `SEQUENCE` | `SET_RUN(0)` / `ALL_STOP` | `STOPPED` | Preempt: ramp all to silence over command ramp, latch stopped |
 | `SEQUENCE` | `SEQ_STOP` | `IDLE` | Ramp all to silence over `SILENCE_RAMP_MS`; active table preserved |
 | `SEQUENCE` | `SEQ_START` | `SEQUENCE` | Restart from step 0 (glide over step-0 ramps) |
@@ -382,12 +389,12 @@ Request payloads always start with a 1-byte opcode. Response payloads start with
 | `0x11` | `SET_RUN` | `run` u8 + `ramp_ms` u16 | none | §7.2.2 |
 | `0x12` | `SET_GLOBAL` | `master_amplitude_pct` u8 + `mute` u8 + `ramp_ms` u16 | none | §7.2.3 |
 | `0x13` | `ALL_STOP` | `ramp_ms` u16 | none | §7.2.4 |
-| `0x20` | `SEQ_CLEAR` | none | none | §7.3.1 |
-| `0x21` | `SEQ_APPEND` | `start_index` u8 + `step_count` u8 + steps | none | §7.3.2 |
-| `0x22` | `SEQ_COMMIT` | `loop_mode` u8 + `loop_count` u16 | none | §7.3.3 |
-| `0x23` | `SEQ_START` | none | none | §7.3.4 |
-| `0x24` | `SEQ_STOP` | none | none | §7.3.5 |
-| `0x25` | `SEQ_STATUS` | none | `SequenceStatus` 16 B | §7.3.6 |
+| `0x20` | `SEQ_CLEAR` | none | none | §7.3.2 |
+| `0x21` | `SEQ_APPEND` | `start_index` u8 + `step_count` u8 + steps | none | §7.3.3 |
+| `0x22` | `SEQ_COMMIT` | `loop_mode` u8 + `loop_count` u16 | none | §7.3.4 |
+| `0x23` | `SEQ_START` | none | none | §7.3.5 |
+| `0x24` | `SEQ_STOP` | none | none | §7.3.6 |
+| `0x25` | `SEQ_STATUS` | none | `SequenceStatus` 16 B | §7.3.7 |
 | `0x30` | `SAVE_PRESET` | `name_len` u8 + name | none | §7.4.1 |
 | `0x31` | `LOAD_PRESET` | `name_len` u8 + name | none | §7.4.2 |
 | `0x32` | `DELETE_PRESET` | `name_len` u8 + name | none | §7.4.3 |
@@ -633,7 +640,7 @@ by raw ASCII bytes.
 
 - Request payload (`2 + name_len` B): `[0x31, name_len, name bytes…]`.
 - Rejected `ERR_INVALID_STATE` if `mode=SEQUENCE`.
-- Not found → `ERR_PRESET_NOT_FOUND`; stored blob crashes magic/version/length/CRC/step validation →
+- Not found → `ERR_PRESET_NOT_FOUND`; stored blob fails magic/version/length/CRC/step validation →
   `ERR_PRESET_INVALID`. On success atomically replaces active sequence (steps + loop metadata)
   from the preset, clears staging, leaves `mode`/live output unchanged, and does **not** auto-start
   playback. Response data none.
@@ -687,19 +694,21 @@ serialization and NVS adapter, and host tests assert round-trip/CRC/version/capa
 | 5 | 1 | `loop_mode` | u8 | 0 ONCE, 1 REPEAT, 2 FOREVER; other → `ERR_PRESET_INVALID` |
 | 6 | 2 | `loop_count` | u16 LE | REPEAT 1..65535; 0 for ONCE/FOREVER (same rules as `SEQ_COMMIT`) |
 | 8 | 2 | `step_count` | u16 LE | 1..128 |
-| 10 | 24 | `name` | char[24] | 1..24 printable ASCII `0x20..0x7E` followed by NUL padding to 24 bytes; same validation as wire names |
-| 34 | 26·`step_count` | `steps[]` | bytes | Step records §7.3.1, already validated/normalised |
-| 34+26·`step_count` | 2 | `crc16` | u16 LE | CRC-16/CCITT-FALSE over bytes `0 .. 33+26·step_count` (everything before the CRC) |
+| 10 | 2 | `blob_len` | u16 LE | Total blob length in bytes = `38 + 26·step_count`; must match the stored length exactly |
+| 12 | 24 | `name` | char[24] | 1..24 printable ASCII `0x20..0x7E` followed by NUL padding to 24 bytes; same validation as wire names |
+| 36 | 26·`step_count` | `steps[]` | bytes | Step records §7.3.1, already validated/normalised |
+| 36+26·`step_count` | 2 | `crc16` | u16 LE | CRC-16/CCITT-FALSE over bytes `0 .. 35+26·step_count` (everything before the CRC) |
 
-- Total blob length is `36 + 26·step_count` bytes (60 bytes for 1 step, max 3364 bytes for 128
-  steps). Stored length must match exactly; truncation/extra bytes/CRC mismatch/magic or version
-  mismatch/any invalid field → `ERR_PRESET_INVALID`, never partially applied.
-- Capacity: 16 presets × 3364 bytes ≈ 53.8 KB plus NVS entry overhead; F7 must size/document the
+- Total blob length is `38 + 26·step_count` bytes (64 bytes for 1 step, max 3366 bytes for 128
+  steps). Stored length must match `blob_len` and the actual byte count exactly; truncation/extra
+  bytes/CRC mismatch/magic or version mismatch/any invalid field → `ERR_PRESET_INVALID`, never
+  partially applied.
+- Capacity: 16 presets × 3366 bytes ≈ 53.9 KB plus NVS entry overhead; F7 must size/document the
   NVS partition/namespace for at least this budget. `SAVE_PRESET` overwrite replaces the blob
   atomically (NVS `set_blob` + commit before replying `OK`); a failed write returns
   `ERR_STORAGE_IO` and leaves the previous blob/name state intact.
-- Example blob for fixture F9/F10 (`name="demo"`, loop FOREVER, one 1000 ms step, 62 bytes):
-  `42 57 50 31 01 02 00 00 01 00 64 65 6d 6f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e8 03 01 c8 00 14 00 00 32 00 00 00 00 00 00 00 32 00 00 00 00 00 00 00 32 00 d3 6d`
+- Example blob for fixture F9/F10 (`name="demo"`, loop FOREVER, one 1000 ms step, 64 bytes):
+  `42 57 50 31 01 02 00 00 01 00 40 00 64 65 6d 6f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e8 03 01 c8 00 14 00 00 32 00 00 00 00 00 00 00 32 00 00 00 00 00 00 00 32 00 fc 31`
 
 ### 7.5 Notifications (`0x70 STATUS`)
 
