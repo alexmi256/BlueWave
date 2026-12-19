@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(bluewave_host_tests C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+add_compile_options(-Wall -Werror)
+
+enable_testing()
+
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/protocol/test protocol)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/synth/test synth)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/sequencer/test sequencer)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../components/presets/test presets)

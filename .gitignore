@@ -1,8 +1,11 @@
 # Build output (ESP-IDF / CMake / ctest)
 build/
 firmware/build/
+firmware/host/build/
 firmware/managed_components/
+firmware/sdkconfig
 firmware/sdkconfig.old
+firmware/dependencies.lock
 *.o
 *.a
 *.elf
