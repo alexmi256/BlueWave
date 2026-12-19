@@ -24,7 +24,7 @@ The plan lives in `docs/`; the build sequence lives in the GitHub issue graph, g
 | `docs/04-delivery-plan.md` | milestones and issue map |
 | `docs/05-hardware.md` | pins, wiring, MAX98357A TDM straps, power, drive limits |
 | `docs/adr/` | decision records |
-| `docs/protocol.md` | **to be created by issue W1** — BLE profile, binary protocol, parameter model |
+| `docs/protocol.md` | BLE profile, binary protocol, chunking, command bytes, parameter model, lease/state rules and hex fixtures |
 | `firmware/` | **to be created by issue F0** — ESP-IDF project (C) |
 | `web/` | **to be created by issue W2** — static HTML/CSS/ES modules, no build step |
 | `tests/web/` | **to be created by issue W3** — Node built-in test runner tests for the codec |
