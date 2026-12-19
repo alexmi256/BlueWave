@@ -25,8 +25,8 @@ A local ESP-IDF v6.1.1 checkout can be activated with:
 or use the container:
 
 ```sh
-docker run --rm -it -v "$PWD":/project -w /project/firmware \
-  espressif/idf:v6.1.1 idf.py set-target esp32s3
+docker run --rm -v "$PWD":/project -w /project/firmware \
+  espressif/idf:v6.1.1 bash -c 'idf.py set-target esp32s3 && idf.py build'
 ```
 
 ## Build

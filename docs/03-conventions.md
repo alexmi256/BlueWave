@@ -11,7 +11,7 @@ are enforced by review and, where noted, by CI.
 | Firmware CI image | `espressif/idf` release image matching the pinned ESP-IDF | `.github/workflows/ci.yml` (D1) |
 | Host tests (firmware) | CMake + CTest + Unity (as bundled with ESP-IDF or a vendored single header accepted by F0); runs in a plain CMake container or the IDF image | `firmware/` CMake host test target |
 | Web | Plain HTML/CSS/ES modules; no bundler, no npm dependencies, no CDN | `web/` |
-| Web tests | Node.js built-in test runner (`node --test`), pinned Node major (≥22) in CI | `tests/web/`, D1 |
+| Web tests | Node.js built-in test runner (`node --test`), Node **22.23.5** (major 22, ≥22) in CI | `tests/web/`, `.github/workflows/ci.yml` |
 | Python tooling | Python 3 stdlib only; `gh` CLI authenticated | `tools/` |
 
 Changing a pin requires updating this table and the matching CI configuration in the same PR. Do not

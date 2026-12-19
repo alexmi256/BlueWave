@@ -81,12 +81,20 @@ cancellation and minimal build caching:
 
 | Status check | What it runs | Local equivalent |
 |---|---|---|
-| `firmware-build` | `idf.py set-target esp32s3` and `idf.py build` in `firmware/` inside `espressif/idf:v6.1.1` | With ESP-IDF v6.1.1 exported (`$IDF_PATH/export.sh`), from `firmware/`: `idf.py set-target esp32s3 && idf.py build` |
+| `firmware-build` | `idf.py set-target esp32s3` and `idf.py build` in `firmware/` inside `espressif/idf:v6.1.1` | With ESP-IDF v6.1.1 exported (`$IDF_PATH/export.sh`), from `firmware/`: `idf.py set-target esp32s3 && idf.py build` (or in the pinned container, below) |
 | `firmware-host-tests` | CMake/CTest host suite for the pure firmware modules | `cmake -S firmware/host -B firmware/host/build && cmake --build firmware/host/build && ctest --test-dir firmware/host/build --output-on-failure` |
 | `web-tests` | `node --test tests/web/` on pinned Node 22.23.5 | `node --test tests/web/` (Node 22.23.5) |
 
+Without a local ESP-IDF install, run the firmware build in the pinned container from the repository
+root:
+
+```sh
+docker run --rm -v "$PWD":/project -w /project/firmware espressif/idf:v6.1.1 \
+  bash -c 'idf.py set-target esp32s3 && idf.py build'
+```
+
 All three can be run locally in sequence with `bash tools/check.sh` after exporting the ESP-IDF
-v6.1.1 environment. Toolchain pins are recorded in
+v6.1.1 environment (and with Node 22.23.5 on `PATH`). Toolchain pins are recorded in
 [docs/03-conventions.md](docs/03-conventions.md); changing one updates this workflow in the same
 PR.
 
