@@ -600,24 +600,26 @@ same board wiring as the final TDM build (docs/05-hardware.md section 3.2). The 
   comment).
 - Capture proof for the record without a logic analyzer: no logic-analyzer/oscilloscope hardware is
   available on the bring-up host, so scope captures are not required and must not be fabricated.
-  Instead (a) emit a boot-time serial log on the USB serial port (115200 baud) reporting the compiled
-  `std_bringup` config — profile name, GPIO pins 4/5/6, sample rate 16 kHz, 16-bit left-slot layout,
-  start frequency/amplitude, sweep list and firmware version — and (b) record the bench observation
-  in the F1 issue comment: owner-confirmed motor vibration at two distinct frequency settings, faded
-  start/stop, conservative <= 10 % amplitude, wiring/power path used, build commit and date (photos
-  under `docs/media/F1/` optional).
+  Instead (a) emit a boot-time serial log on the USB-serial port (e.g. `/dev/ttyUSB0`, 115200 baud)
+  reporting the compiled `std_bringup` config — profile name, GPIO pins 4/5/6, sample rate 16 kHz,
+  16-bit left-slot layout, start frequency/amplitude, sweep list and firmware version — and (b)
+  record the bench observation in the F1 issue comment: owner-confirmed motor vibration at two
+  distinct frequency settings, faded start/stop, conservative <= 10 % amplitude, wiring/power path
+  used, build commit and date (photos under `docs/media/F1/` optional).
 
 ## Acceptance criteria
 
-- [ ] Builds from a clean checkout with the {{F0}} commands and flashes to the WeAct board over the
-  host USB serial port with the host ESP-IDF esptool; no warnings under `-Werror`.
-- [ ] Serial boot log captured from the device at 115200 baud reports the compiled `std_bringup`
-  config: profile, GPIO4/5/6 pins, 16 kHz sample rate, 16-bit left-slot layout, start
-  frequency/amplitude, sweep list and version.
+- [ ] Builds from a clean checkout with the {{F0}} commands and flashes to the WeAct board via the
+  host's ESP-IDF esptool over the USB-serial port (e.g. `/dev/ttyUSB0`) with verification; no
+  warnings under `-Werror`.
+- [ ] `std_bringup` configures I2S0 as Philips 2-slot, 16 kHz, 16-bit, mono in the left slot on
+  GPIO4/5/6 (no MCLK); the serial boot log captured from the USB-serial port (e.g.
+  `/dev/ttyUSB0`, 115200 baud) reports profile, GPIO pins 4/5/6, 16 kHz sample rate, 16-bit
+  left-slot layout, start frequency/amplitude, sweep list and version.
 - [ ] Owner-observed bench record in the issue comment: motor vibrates at the configured frequency;
   changing to at least 2 distinct frequency constants changes the felt/vibrating pitch as expected;
-  start/stop is faded with no sharp click; default amplitude is conservative (<= 10 %) and
-  documented; wiring/power path, build commit and date recorded.
+  start/stop is faded (>= 100 ms) with no sharp click; default amplitude is conservative (<= 10 %)
+  and documented; wiring/power path, build commit and date recorded.
 - [ ] No logic-analyzer/oscilloscope hardware is available: scope captures are not required for F1
   and must not be fabricated; the serial boot log plus the recorded bench observation are the
   evidence.
