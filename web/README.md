@@ -137,6 +137,9 @@ flow with a fake navigator, the page-state store and the `initApp` bootstrap pat
 `INFO`/`GET_STATUS`, notifications, error rendering, motor-state preservation and heartbeat when
 `INFO` fails). `tests/web/motor-panel.test.mjs` covers panel limits/clamping, `SET_MOTOR`/`SET_RUN`
 mapping, 3-motor index binding, view-model disabled/preserved states, plain-language error
-mapping, per-motor coalescing (latest-wins, ≤20 Hz, single in-flight, independent slots, cancel)
-and encoded live update frames. `tests/web/index.js` is the directory entry point Node resolves
-for the test command.
+mapping, per-motor coalescing (latest-wins, ≤20 Hz, single in-flight, independent slots, cancel),
+encoded live update frames, and template mounting/control event wiring with the minimal fake-DOM
+helper in `tests/web/fake-dom.mjs`. `tests/web/ble.test.mjs` also exercises the mounted panel
+through `initApp` (waveform enable sends `SET_MOTOR` + `SET_RUN`, failed updates roll back to the
+last device-confirmed motor values with a plain-language error, and disconnect clears errors).
+`tests/web/index.js` is the directory entry point Node resolves for the test command.

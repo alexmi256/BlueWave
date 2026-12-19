@@ -22,8 +22,14 @@ import {
 } from '../../web/js/motor-controls.js';
 import {
   buildPanelViewModel,
+  mountMotorPanel,
   WAVEFORM_OPTIONS,
 } from '../../web/js/motor-panel.js';
+import {
+  createFakeContainer,
+  createFakeTemplate,
+} from './fake-dom.mjs';
+import { createStore } from '../../web/js/store.js';
 import {
   PROTOCOL_ERROR_MESSAGES,
   describeError,
@@ -839,4 +845,191 @@ test('coalesced updates encode to valid latest-wins SET_MOTOR frames', async () 
   assert.equal(latest.args.params.amplitude_pct, 100);
   assert.equal(frames[1].at - frames[0].at, 50);
   assert.equal(buildPanelViewModel({ motors: createInitialMotors() }, 0).checked, false);
+});
+
+
+test('mountMotorPanel wires template controls, clamps input, and disables on disconnect', () => {
+  const motor0 = {
+    waveform: WAVEFORM.SINE,
+    frequency_hz: 440,
+    amplitude_pct: 20,
+    phase_deg: 90,
+    ramp_ms: 100,
+  };
+  const motor1 = {
+    waveform: WAVEFORM.TRIANGLE,
+    frequency_hz: 300,
+    amplitude_pct: 10,
+    phase_deg: 180,
+    ramp_ms: 200,
+  };
+  const store = createStore({
+    connection: 'connected',
+    deviceInfo: {
+      ...INFO,
+      active_mask: 0x07,
+      max_amplitude_pct: 8,
+      max_frequency_hz: 750,
+      max_ramp_ms: 4000,
+    },
+    status: makeStatus({ mode: MODE.LIVE, motors: [motor0, motor1, MOTOR_DEFAULT] }),
+    motors: [motor0, motor1, MOTOR_DEFAULT],
+    error: null,
+  });
+  const updates = [];
+  const container = createFakeContainer();
+  const panel = mountMotorPanel({
+    doc: {},
+    container,
+    template: createFakeTemplate(),
+    index: 0,
+    store,
+    onUpdate: (motorIndex, update) =>
+      updates.push({ motorIndex, ...update }),
+  });
+  const root = panel.root;
+  assert.equal(root.dataset.motorIndex, '0');
+  assert.equal(root.querySelector('[data-role="title"]').textContent, 'Motor 1');
+  assert.equal(
+    root.querySelector('[data-role="slot"]').textContent,
+    'Motor 1 · TDM slot 0',
+  );
+  assert.equal(root.querySelector('legend').textContent, 'Motor 1 controls');
+  assert.equal(
+    root.querySelector('[data-role="enabled-label"]').textContent,
+    'Enable / run motor 1',
+  );
+  assert.equal(root.querySelector('[data-role="fieldset"]').disabled, false);
+  assert.match(
+    root.querySelector('[data-role="state"]').textContent,
+    /Connected — Live \(run latch on\)/,
+  );
+
+  const frequencyNumber = root.querySelector(
+    '[data-field="frequency_hz"][data-kind="number"]',
+  );
+  const frequencySlider = root.querySelector(
+    '[data-field="frequency_hz"][data-kind="slider"]',
+  );
+  const frequencyLabel = root.querySelector('[data-label="frequency_hz"]');
+  const frequencyHint = root.querySelector('[data-hint="frequency_hz"]');
+  assert.equal(frequencyNumber.id, 'motor-1-frequency_hz');
+  assert.equal(frequencyLabel.htmlFor, 'motor-1-frequency_hz');
+  assert.equal(frequencyHint.id, 'motor-1-frequency_hz-hint');
+  assert.equal(frequencyNumber.getAttribute('aria-describedby'), frequencyHint.id);
+  assert.equal(frequencySlider.min, '20');
+  assert.equal(frequencySlider.max, '750');
+  assert.equal(frequencyNumber.min, '20');
+  assert.equal(frequencyNumber.max, '750');
+  assert.equal(frequencyNumber.value, '440');
+  assert.match(frequencyHint.textContent, /20–750 Hz \(from device info\)/);
+  assert.match(
+    root.querySelector('[data-hint="amplitude_pct"]').textContent,
+    /10–100|0–100 %.*8 %/,
+  );
+  assert.match(
+    root.querySelector('[data-hint="ramp_ms"]').textContent,
+    /20–4000 ms/,
+  );
+  const enabled = root.querySelector('[data-control="enabled"]');
+  const waveform = root.querySelector('[data-control="waveform"]');
+  assert.equal(enabled.checked, true);
+  assert.equal(waveform.value, '1');
+
+  // Waveform select updates state and asks for SET_RUN(1) when non-off.
+  waveform.value = '2';
+  waveform.dispatch('change');
+  assert.equal(store.getState().motors[0].waveform, WAVEFORM.TRIANGLE);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].motorIndex, 0);
+  assert.equal(updates[0].ensureRun, true);
+  assert.equal(updates[0].motor.waveform, WAVEFORM.TRIANGLE);
+
+  // Out-of-range number text is not committed while typing, then clamps on change.
+  frequencyNumber.value = '1500';
+  frequencyNumber.dispatch('input');
+  assert.equal(store.getState().motors[0].frequency_hz, 440);
+  assert.equal(updates.length, 1);
+  frequencyNumber.dispatch('change');
+  assert.equal(store.getState().motors[0].frequency_hz, 750);
+  assert.equal(frequencyNumber.value, '750');
+  assert.equal(frequencySlider.value, '750');
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].ensureRun, false);
+  assert.equal(updates[1].motor.frequency_hz, 750);
+
+  // Invalid text resets to the stored value without sending an update.
+  frequencyNumber.value = 'abc';
+  frequencyNumber.dispatch('change');
+  assert.equal(store.getState().motors[0].frequency_hz, 750);
+  assert.equal(frequencyNumber.value, '750');
+  assert.equal(updates.length, 2);
+
+  // Slider input updates the paired number and sends the latest value.
+  const amplitudeSlider = root.querySelector(
+    '[data-field="amplitude_pct"][data-kind="slider"]',
+  );
+  const amplitudeNumber = root.querySelector(
+    '[data-field="amplitude_pct"][data-kind="number"]',
+  );
+  amplitudeSlider.value = '35';
+  amplitudeSlider.dispatch('input');
+  assert.equal(store.getState().motors[0].amplitude_pct, 35);
+  assert.equal(amplitudeNumber.value, '35');
+  assert.equal(updates.at(-1).motor.amplitude_pct, 35);
+
+  // Disconnect render locks the fieldset/inputs while keeping last values.
+  store.setState({
+    connection: 'disconnected',
+    deviceInfo: null,
+    status: null,
+  });
+  panel.render(store.getState());
+  assert.equal(root.querySelector('[data-role="fieldset"]').disabled, true);
+  assert.equal(frequencyNumber.disabled, true);
+  assert.equal(frequencySlider.disabled, true);
+  assert.equal(enabled.disabled, true);
+  assert.equal(waveform.disabled, true);
+  assert.match(
+    root.querySelector('[data-role="state"]').textContent,
+    /Disconnected — controls locked; last values kept/,
+  );
+  assert.equal(frequencyNumber.value, '750');
+  assert.equal(amplitudeNumber.value, '35');
+
+  // The same component mounts for another index with index-specific labels/ids.
+  const secondStore = createStore({
+    connection: 'connected',
+    deviceInfo: { ...INFO, active_mask: 0x07 },
+    status: makeStatus({ mode: MODE.IDLE, motors: [motor0, motor1, MOTOR_DEFAULT] }),
+    motors: [motor0, motor1, MOTOR_DEFAULT],
+  });
+  const secondContainer = createFakeContainer();
+  const secondPanel = mountMotorPanel({
+    doc: {},
+    container: secondContainer,
+    template: createFakeTemplate(),
+    index: 1,
+    store: secondStore,
+  });
+  assert.equal(
+    secondPanel.root.querySelector('[data-role="title"]').textContent,
+    'Motor 2',
+  );
+  assert.equal(
+    secondPanel.root.querySelector('[data-role="slot"]').textContent,
+    'Motor 2 · TDM slot 1',
+  );
+  assert.equal(
+    secondPanel.root.querySelector('legend').textContent,
+    'Motor 2 controls',
+  );
+  assert.equal(
+    secondPanel.root.querySelector('[data-field="frequency_hz"][data-kind="number"]').id,
+    'motor-2-frequency_hz',
+  );
+  assert.equal(
+    secondPanel.root.querySelector('[data-field="frequency_hz"][data-kind="number"]').value,
+    '300',
+  );
 });

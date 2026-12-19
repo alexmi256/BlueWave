@@ -226,6 +226,7 @@ export function initApp(doc = document) {
   let session = null;
   let connecting = false;
   let panel = null;
+  let confirmedMotors = createInitialMotors();
 
   const coalescer = createLiveUpdateCoalescer({
     send: async (motorIndex, update) => {
@@ -247,6 +248,13 @@ export function initApp(doc = document) {
         motorCommand.opcode,
         motorCommand.args,
       );
+      // SET_MOTOR is now acknowledged by the device; this snapshot is the
+      // fallback to show if a subsequent command (e.g. SET_RUN) fails.
+      confirmedMotors = confirmedMotors.map((motor, index) =>
+        index === motorIndex
+          ? normalizePanelMotor(update.motor, limits)
+          : motor,
+      );
       if (update.ensureRun && update.motor.waveform !== WAVEFORM.OFF) {
         const runCommand = buildSetRunCommand(
           1,
@@ -260,8 +268,31 @@ export function initApp(doc = document) {
       }
       if (store.getState().error) store.setState({ error: null });
     },
-    onError: (error) => {
-      store.setState({ error: describeError(error) });
+    onError: (error, motorIndex) => {
+      const patch = { error: describeError(error) };
+      // If no newer value is pending for this motor, roll the panel back to
+      // the last device-confirmed target instead of showing a rejected value.
+      if (
+        !coalescer.hasPending(motorIndex) &&
+        store.getState().connection === 'connected' &&
+        store.getState().deviceInfo &&
+        store.getState().status
+      ) {
+        const state = store.getState();
+        const limits = controlLimitsFromInfo(state.deviceInfo);
+        const current = Array.isArray(state.motors)
+          ? state.motors
+          : createInitialMotors();
+        patch.motors = current.map((motor, index) =>
+          index === motorIndex
+            ? normalizePanelMotor(
+                confirmedMotors[motorIndex] ?? DEFAULT_MOTOR_PARAMS,
+                limits,
+              )
+            : motor,
+        );
+      }
+      store.setState(patch);
     },
   });
 
@@ -270,12 +301,7 @@ export function initApp(doc = document) {
   if (typeof doc.getElementById === 'function') {
     const container = doc.getElementById('motor-panels');
     const template = doc.getElementById('motor-panel-template');
-    if (
-      container &&
-      template &&
-      template.content &&
-      typeof doc.createElement === 'function'
-    ) {
+    if (container && template && template.content) {
       panel = mountMotorPanel({
         doc,
         container,
@@ -311,6 +337,10 @@ export function initApp(doc = document) {
           const patch = { status };
           if (state.deviceInfo) {
             const limits = controlLimitsFromInfo(state.deviceInfo);
+            const synced = motorsFromStatus(status, limits);
+            confirmedMotors = synced.map((motor, index) =>
+              coalescer.isIdle(index) ? motor : confirmedMotors[index] ?? motor,
+            );
             patch.motors = mergeStatusMotors(
               state.motors,
               status,
@@ -333,6 +363,7 @@ export function initApp(doc = document) {
             deviceInfo: null,
             status: null,
             notice: DISCONNECT_NOTE,
+            error: null,
           });
         },
       });
@@ -377,9 +408,11 @@ export function initApp(doc = document) {
       if (session !== opened || !opened.connected) return;
       const status = statusResponse.value;
       const limits = controlLimitsFromInfo(info);
+      const statusMotors = motorsFromStatus(status, limits);
+      confirmedMotors = statusMotors.map((motor) => ({ ...motor }));
       store.setState({
         status,
-        motors: motorsFromStatus(status, limits),
+        motors: statusMotors,
         notice: CONNECTED_NOTE,
       });
     } catch (error) {
