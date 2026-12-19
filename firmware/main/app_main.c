@@ -1,6 +1,5 @@
 #include "bluewave_version.h"
 #include "bringup_config.h"
-#include "bringup_synth.h"
 
 #include <stdio.h>
 
@@ -10,44 +9,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#ifdef BW_APP_MODE_BLE
+#include "ble_srv.h"
+#include "control.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#endif
+
 static const char *TAG = "bw.app";
 static const char *I2S_TAG = "bw.i2s";
 
-/* ~10 ms render block at 16 kHz; one mono sample per frame (left slot). */
+/* 10 ms render block at 16 kHz; control updates apply between blocks. */
 #define BW_RENDER_BLOCK_SAMPLES (BW_BRINGUP_SAMPLE_RATE_HZ / 100)
-
-static void log_bringup_config(void)
-{
-    static const uint32_t sweep_hz[] = BW_BRINGUP_SWEEP_FREQS_HZ;
-    char sweep_text[128];
-    size_t off = 0;
-
-    sweep_text[0] = '\0';
-    for (size_t i = 0; i < sizeof(sweep_hz) / sizeof(sweep_hz[0]); i++) {
-        int written = snprintf(sweep_text + off, sizeof(sweep_text) - off,
-                               "%s%u", (i == 0u) ? "" : ",",
-                               (unsigned)sweep_hz[i]);
-        if (written < 0 || (size_t)written >= sizeof(sweep_text) - off) {
-            break;
-        }
-        off += (size_t)written;
-    }
-
-    ESP_LOGI(TAG,
-             "std_bringup config: profile=%s i2s_port=I2S%d mclk=none "
-             "bclk=GPIO%d ws=GPIO%d dout=GPIO%d sample_rate_hz=%d bit_width=%d "
-             "slot_layout=philips-2slot-16bit-mono-left start_freq_hz=%u "
-             "start_amplitude_pct=%u ramp_ms=%u sweep_dwell_ms=%u "
-             "sweep_gap_ms=%u sweep_hz=[%s] version=%s",
-             BW_BRINGUP_PROFILE_NAME, BW_BRINGUP_I2S_PORT_NUM,
-             BW_BRINGUP_GPIO_BCLK, BW_BRINGUP_GPIO_WS, BW_BRINGUP_GPIO_DOUT,
-             BW_BRINGUP_SAMPLE_RATE_HZ, BW_BRINGUP_BIT_WIDTH,
-             (unsigned)sweep_hz[0],
-             (unsigned)BW_BRINGUP_AMPLITUDE_PCT,
-             (unsigned)BW_BRINGUP_RAMP_MS,
-             (unsigned)BW_BRINGUP_SWEEP_DWELL_MS,
-             (unsigned)BW_BRINGUP_SWEEP_GAP_MS, sweep_text, BLUEWAVE_VERSION);
-}
 
 static i2s_chan_handle_t init_std_bringup_i2s(void)
 {
@@ -85,6 +58,161 @@ static i2s_chan_handle_t init_std_bringup_i2s(void)
     return tx_handle;
 }
 
+#ifdef BW_APP_MODE_BLE
+
+static uint32_t app_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void render_task(void *arg)
+{
+    i2s_chan_handle_t tx_handle = (i2s_chan_handle_t)arg;
+    static bw_control_t control;
+    static bw_ble_event_t event;
+    static uint8_t response[BW_MAX_FRAME_LEN];
+    static uint8_t notification[BW_PROTO_STATUS_LEN +
+                                BW_PROTO_FRAME_OVERHEAD + 1u];
+    static int16_t left[BW_RENDER_BLOCK_SAMPLES];
+    static int16_t scratch1[BW_RENDER_BLOCK_SAMPLES];
+    static int16_t scratch2[BW_RENDER_BLOCK_SAMPLES];
+
+    bw_control_config_t cfg = {
+        .fw_major = BLUEWAVE_VERSION_MAJOR,
+        .fw_minor = BLUEWAVE_VERSION_MINOR,
+        .fw_patch = BLUEWAVE_VERSION_PATCH,
+        .active_mask = BW_BRINGUP_ACTIVE_MASK,
+    };
+    bw_control_init(&control, &cfg);
+
+    for (;;) {
+        uint32_t now_ms = app_now_ms();
+        /* Drain BLE transport events and apply at this block boundary. */
+        while (ble_srv_receive_event(&event, 0)) {
+            switch (event.type) {
+            case BW_BLE_EVENT_CONNECTED:
+                bw_control_connect(&control, now_ms);
+                break;
+            case BW_BLE_EVENT_DISCONNECTED:
+                bw_control_disconnect(&control, now_ms);
+                break;
+            case BW_BLE_EVENT_SUBSCRIBE:
+                bw_control_set_notifications(&control,
+                                             event.notifications_enabled);
+                break;
+            case BW_BLE_EVENT_RX_FRAME: {
+                size_t response_len = 0u;
+                if (bw_control_process_frame(
+                        &control, event.frame, event.frame_len, now_ms,
+                        response, sizeof(response), &response_len) ==
+                        (uint8_t)BW_ERR_OK &&
+                    response_len > 0u) {
+                    (void)ble_srv_enqueue_response(response, response_len);
+                }
+                break;
+            }
+            case BW_BLE_EVENT_CHUNK_ERROR: {
+                size_t response_len = 0u;
+                if (bw_control_process_chunk_error(
+                        &control, event.error_code, event.has_seq, event.seq,
+                        event.has_opcode, event.opcode, response,
+                        sizeof(response), &response_len) ==
+                        (uint8_t)BW_ERR_OK &&
+                    response_len > 0u) {
+                    (void)ble_srv_enqueue_response(response, response_len);
+                }
+                break;
+            }
+            default:
+                break;
+            }
+        }
+
+        bw_control_tick(&control, now_ms);
+
+        size_t notify_len = 0u;
+        if (bw_control_poll_status(&control, now_ms, notification,
+                                   sizeof(notification), &notify_len)) {
+            (void)ble_srv_enqueue_status(notification, notify_len);
+        }
+
+        int16_t *channels[BW_SYNTH_VOICES] = {left, scratch1, scratch2};
+        bw_control_render(&control, channels, BW_RENDER_BLOCK_SAMPLES);
+        size_t bytes_written = 0u;
+        esp_err_t err = i2s_channel_write(tx_handle, left, sizeof(left),
+                                          &bytes_written, portMAX_DELAY);
+        if (err != ESP_OK) {
+            ESP_LOGE(I2S_TAG, "i2s_channel_write failed: %s",
+                     esp_err_to_name(err));
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "BlueWave %s BLE GATT server on std_bringup",
+             BLUEWAVE_VERSION);
+
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
+        ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    i2s_chan_handle_t tx_handle = init_std_bringup_i2s();
+    BaseType_t ok = xTaskCreate(render_task, "bw_render", 4096, tx_handle,
+                                configMAX_PRIORITIES - 2, NULL);
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "failed to create render task");
+        return;
+    }
+
+    ret = ble_srv_start();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "BLE server failed to start: %s", esp_err_to_name(ret));
+    }
+}
+
+#else /* std_bringup F1 bring-up app */
+
+#include "bringup_synth.h"
+
+static void log_bringup_config(void)
+{
+    static const uint32_t sweep_hz[] = BW_BRINGUP_SWEEP_FREQS_HZ;
+    char sweep_text[128];
+    size_t off = 0;
+
+    sweep_text[0] = '\0';
+    for (size_t i = 0; i < sizeof(sweep_hz) / sizeof(sweep_hz[0]); i++) {
+        int written = snprintf(sweep_text + off, sizeof(sweep_text) - off,
+                               "%s%u", (i == 0u) ? "" : ",",
+                               (unsigned)sweep_hz[i]);
+        if (written < 0 || (size_t)written >= sizeof(sweep_text) - off) {
+            break;
+        }
+        off += (size_t)written;
+    }
+
+    ESP_LOGI(TAG,
+             "std_bringup config: profile=%s i2s_port=I2S%d mclk=none "
+             "bclk=GPIO%d ws=GPIO%d dout=GPIO%d sample_rate_hz=%d bit_width=%d "
+             "slot_layout=philips-2slot-16bit-mono-left start_freq_hz=%u "
+             "start_amplitude_pct=%u ramp_ms=%u sweep_dwell_ms=%u "
+             "sweep_gap_ms=%u sweep_hz=[%s] version=%s",
+             BW_BRINGUP_PROFILE_NAME, BW_BRINGUP_I2S_PORT_NUM,
+             BW_BRINGUP_GPIO_BCLK, BW_BRINGUP_GPIO_WS, BW_BRINGUP_GPIO_DOUT,
+             BW_BRINGUP_SAMPLE_RATE_HZ, BW_BRINGUP_BIT_WIDTH,
+             (unsigned)sweep_hz[0],
+             (unsigned)BW_BRINGUP_AMPLITUDE_PCT,
+             (unsigned)BW_BRINGUP_RAMP_MS,
+             (unsigned)BW_BRINGUP_SWEEP_DWELL_MS,
+             (unsigned)BW_BRINGUP_SWEEP_GAP_MS, sweep_text, BLUEWAVE_VERSION);
+}
+
 static void render_task(void *arg)
 {
     i2s_chan_handle_t tx_handle = (i2s_chan_handle_t)arg;
@@ -119,3 +247,5 @@ void app_main(void)
         ESP_LOGE(TAG, "failed to create render task");
     }
 }
+
+#endif /* BW_APP_MODE_BLE */

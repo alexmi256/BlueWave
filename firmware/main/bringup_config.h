@@ -30,6 +30,10 @@
 #define BW_BRINGUP_SAMPLE_RATE_HZ   16000
 #define BW_BRINGUP_BIT_WIDTH        16
 
+/* Fitted slots reported in DeviceInfo/Status: std_bringup drives motor 1 on
+ * the left slot only (bit 0); tdm8_16 (F4) will report 0x07. */
+#define BW_BRINGUP_ACTIVE_MASK      0x01u
+
 /* Start frequency (Hz); must stay within the 20-1000 Hz drive range. */
 #define BW_BRINGUP_START_FREQ_HZ    65
 
