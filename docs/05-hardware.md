@@ -1,8 +1,11 @@
 # 05 — Hardware notes
 
-This file is the working hardware reference for BlueWave. Owner decision (2026-12-18): no
-multimeter bench measurements. Motor limits are provisional/unmeasured and the generic AliExpress
-MAX98357A breakouts' on-board straps are assumed until F4's empirical channel-isolation test. The
+This file is the working hardware reference for BlueWave. Owner measurement (2026-12-18): FOSTER
+643235 coil DC resistance measured with a 2-wire DMM at **5.1–5.5 Ω across 3 motors** (probe-lead
+offset not recorded/zeroed; 4th motor and terminal-to-frame insulation not reported). Other motor
+limits (AC impedance, resonance/frequency response, rated power, thermal) are provisional/unmeasured
+and the generic AliExpress MAX98357A breakouts' on-board straps are assumed until F4's empirical
+channel-isolation test. The
 pin map source is WeAct Studio vendor schematic/pin documentation plus the esptool-identified
 module; a physical silkscreen check is optional, not a gate. For the first single-motor bring-up the
 owner has no separate bench PSU: A1 `VIN` is powered from U1's board `5V` pin on USB bus power, with
@@ -16,7 +19,7 @@ power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4).
 |---|---|---|---|
 | U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
 | A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
-| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found; unmeasured** (owner decision: no multimeter bench pass). Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g; initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
+| M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. No public datasheet found. **Coil DC resistance measured 5.1–5.5 Ω across 3 motors** (owner 2-wire DMM, 2026-12-18; probe-lead offset not zeroed; 4th motor and terminal-frame insulation unmeasured); resonance/frequency response and rated power unverified. Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g (≈5–12 % delta; see §4.1); initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
 | PS1 | External 5 V supply, ≥3 A (final three-motor rating from sections 4.2 and 4.10; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
 ## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
@@ -205,15 +208,24 @@ unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the fina
 
 ## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
 
-### 4.1 Drive limits and motor status (provisional/unmeasured)
+### 4.1 Drive limits and motor status (provisional; coil DCR measured)
 
-- **Drive level reference (provisional/unmeasured).** Foster 639897 is rated 1.0 Vrms into 5.7 Ω →
-  0.175 W, 0.175 A rms. It is a **different part**, not a FOSTER 643235 rating. FOSTER 643235 is
-  unmeasured and the owner will not take multimeter bench measurements. Begin at a conservative
-  digital amplitude **≤10 % of full scale** and do not raise it without on-device temperature checks
-  showing margin (H5, issue #10). The MAX98357A can deliver watts into 4 Ω, far more than a small
-  voice coil's rated dissipation; the amp's own current limit protects the amp, not the actuator.
-  Firmware ceilings are the primary protection. No bench measurement is a gate for this guide.
+- **Measured 643235 coil resistance (2026-12-18).** Owner 2-wire DMM measurement across 3 of the 4
+  FOSTER 643235 motors ranged **5.5 Ω to 5.1 Ω**. Probe-lead offset was not recorded or zeroed; the
+  4th motor and terminal-to-frame insulation were not reported. This supports treating 643235 as the
+  same low-impedance voice-coil class as the 639897 reference, but resonance/frequency response and
+  rated power remain unverified.
+- **Drive level reference (provisional).** Foster 639897 is rated 1.0 Vrms into 5.7 Ω → 0.175 W,
+  0.175 A rms. It is a **different part**, not a FOSTER 643235 rating, and remains the provisional
+  continuous reference (1.0 Vrms / 0.175 W) until H5 thermal checks. Comparison arithmetic using the
+  measured 643235 Rdc (5.7 Ω − 5.1–5.5 Ω = 3.5–10.5 % lower resistance, ≈5–12 % delta bracket):
+  at 1.0 Vrms, P = V²/R = 1/5.1 = **0.196 W** to 1/5.5 = **0.182 W**, i.e. **≈ +4–12 % vs
+  0.175 W** at 5.7 Ω; for the same 0.175 W continuous reference, Vrms = sqrt(0.175 × R) = **0.945 V**
+  at 5.1 Ω to **0.981 V** at 5.5 Ω (≈5 % below 1.0 Vrms). Begin at a conservative digital amplitude
+  **≤10 % of full scale** and do not raise it without on-device temperature checks showing margin
+  (H5, issue #10). The MAX98357A can deliver watts into 4 Ω, far more than a small voice coil's rated
+  dissipation; the amp's own current limit protects the amp, not the actuator. Firmware ceilings are
+  the primary protection. No additional bench measurement is a gate for this guide.
 - **Thermal.** Voice-coil actuators heat with sustained drive. On-device temperature checks replace
   bench measurements: record motor, amp and ambient temperatures during H5 runs (starting at ≤10 %
   digital amplitude) and include motor/amp temperature checks in M4's 30-minute run. Stop any run
@@ -221,9 +233,11 @@ unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the fina
 
 ### 4.2 Power budget and final PSU rating (default 5 V ≥3 A, brief Q4)
 
-The arithmetic below uses the provisional 639897 reference (not a 643235 rating) as a deliberately
-conservative planning bound; normal bring-up runs at ≤10 % digital amplitude draw far less. No
-bench measurement is required or gated.
+The arithmetic below uses the provisional 639897 reference (1.0 Vrms / 5.7 Ω → 0.175 W) as the
+planning baseline; it is **not** a 643235 rating. Owner-measured 643235 Rdc is lower (5.1–5.5 Ω,
+§4.1), so at 1.0 Vrms dissipation would be 0.182–0.196 W (+4–12 %), while the same 0.175 W reference
+corresponds to 0.945–0.981 Vrms; the ≥3 A supply still retains ≈2.4× margin. Normal bring-up runs at
+≤10 % digital amplitude draw far less. No additional bench measurement is required or gated.
 
 | Item | Arithmetic | Result |
 |---|---|---|
@@ -232,7 +246,7 @@ bench measurement is required or gated.
 | MAX98357A loss allowance (conservative 85 % efficiency vs 92 % best-case datasheet figure) | 0.526 W / 0.85 = 0.619 W; 0.619 W / 5 V = 0.124 A | ≈0.62 W, ≈0.12 A from 5 V |
 | ESP32-S3 + board peak allowance (BLE radio + CPU + board LDO; planning bound, unmeasured on our kit) | 0.5 A × 5 V | 2.5 W, 0.5 A |
 | Subtotal (ESP32 peak + three amps at reference) | 0.124 A + 0.500 A; 0.62 W + 2.5 W | ≈0.62 A, ≈3.1 W |
-| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and unmeasured 643235 variation) | 0.62 A headroom → 1 × subtotal + 1 × headroom = 2 × 0.62 A | ≈1.25 A total design budget |
+| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and 643235 unit variation) | 0.62 A headroom → 1 × subtotal + 1 × headroom = 2 × 0.62 A | ≈1.25 A total design budget |
 | **Final external PSU PS1 (brief Q4)** | 5 V × 3 A = 15 W; 3 A / 1.25 A ≈ 2.4× margin | **5 V ≥3 A** |
 
 - ESP32-S3 peak source: Espressif ESP32-S3 Series datasheet v2.2 Tables 5-7/5-8 (Wi-Fi TX peak
@@ -320,8 +334,9 @@ USB power cautions and what **not** to do:
 This is the complete single-motor wiring for **A1 (motor 1) only**. **The single-motor wiring is
 identical to the TDM-ready wiring** — `SD` tied directly to `VIN`, A1 `GAIN` to `GND` — so **no
 rewire is required at M3**; A2/A3, their GAIN straps and the shared bus are added later (H4/F4) and
-only the firmware backend changes to `tdm8_16`. Motor limits are provisional/unmeasured: start at
-**≤10 % initial digital amplitude** until H5's empirical temperature checks.
+only the firmware backend changes to `tdm8_16`. Motor limits are provisional (coil DCR measured
+5.1–5.5 Ω; other limits unverified): start at **≤10 % initial digital amplitude** until H5's
+empirical temperature checks.
 
 | Net / connection | From (U1 / supply) | To (A1 / M1 / decoupling) | Notes / voltage |
 |---|---|---|---|
@@ -450,9 +465,9 @@ board selects the wrong channel, follow section 3's fallback order: re-check Tab
 timing; only as a firmware-assisted workaround for the alternate `RLARGE` SD band, use the
 Table 7 mapping GAIN GND/float/VDD → channels 5/6/7 with the matching `tdm8_16` slot-mask/
 motor-mapping change (not a like-for-like 0/1/2 remap); otherwise fall back to ADR 0001's two-bus
-standard-I2S plan. Motor limits remain provisional/unmeasured: start at **≤10 % initial digital
-amplitude** and do not raise them until H5 (#10) records on-device temperature checks with margin
-(section 4.1).
+standard-I2S plan. Motor limits remain provisional (coil DCR measured 5.1–5.5 Ω; resonance, rated
+power and thermal limits unverified): start at **≤10 % initial digital amplitude** and do not raise
+them until H5 (#10) records on-device temperature checks with margin (section 4.1).
 
 ### 4.9 Harness plan (H4)
 
@@ -500,7 +515,10 @@ checks are not a build gate.
 
 The arithmetic uses the provisional FOSTER 639897 reference (1.0 Vrms / 5.7 Ω → 0.175 W,
 0.175 A rms per motor; **not** a 643235 rating) exactly as in section 4.2, extended to show both
-typical (three motors at reference) and peak planning cases.
+typical (three motors at reference) and peak planning cases. The owner-measured 643235 Rdc range is
+5.1–5.5 Ω across 3 motors (§4.1): at 1.0 Vrms that is 0.182–0.196 W (+4–12 % vs 0.175 W), and the
+same 0.175 W reference needs 0.945–0.981 Vrms; the provisional 1.0 Vrms / 0.175 W ceiling is
+unchanged pending H5 thermal checks.
 
 | Step | Arithmetic | Result |
 |---|---|---|
@@ -511,7 +529,7 @@ typical (three motors at reference) and peak planning cases.
 | **Typical total at reference** | 0.124 A + 0.15 A; 0.62 W + 0.75 W | **≈0.27 A, ≈1.4 W** |
 | ESP32-S3 + board peak planning allowance (radio TX + CPU + board LDO; unmeasured on this kit) | 0.50 A × 5 V | 2.5 W, 0.50 A |
 | Peak subtotal (ESP32 peak + three amps at reference) | 0.124 A + 0.500 A; 0.62 W + 2.5 W | ≈0.62 A, ≈3.1 W |
-| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and unmeasured 643235 variation) | 2 × 0.624 A; 2 × 3.12 W | **≈1.25 A, ≈6.2 W design budget** |
+| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and 643235 unit variation) | 2 × 0.624 A; 2 × 3.12 W | **≈1.25 A, ≈6.2 W design budget** |
 | **Selected PS1 (brief Q4)** | 5 V × 3 A = 15 W; 3 A / 1.25 A ≈ 2.4× margin over design budget | **5 V ≥3 A (15 W)** |
 
 The class-D amps can draw short switching-current spikes above the average; the 470 µF bulk
@@ -529,11 +547,13 @@ headroom above cover the planning peak.
 | Signal/amp headers | 2.54 mm headers, ~3 A per contact standard; signal currents negligible, U1 `5V` branch carries ≤0.5 A peak | ≥0.5 A U1 branch; I2S lines are 3.3 V logic only |
 | Local decoupling | 10 µF + 0.1 µF per amp, voltage rating ≥10 V | Across 5 V rail within MAX98357A 2.5–5.5 V range |
 
-**Motor limits stay provisional/unmeasured in the three-motor build.** The reference above is a
-different part (639897), not a FOSTER 643235 rating. Start the harness at **≤10 % initial digital
-amplitude**, with soft start/stop and glides, and do not raise ceilings until H5 (#10) records
-on-device motor/amp/ambient temperature checks with margin in this file. Drive ceilings remain in
-one firmware limits header (section 4.1).
+**Motor limits stay provisional in the three-motor build.** Coil DCR is measured at 5.1–5.5 Ω across
+3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured), but
+resonance/frequency response, rated power and thermal limits are unverified. The reference above is
+a different part (639897, 5.7 Ω; ≈5–12 % delta), not a FOSTER 643235 rating. Start the harness at
+**≤10 % initial digital amplitude**, with soft start/stop and glides, and do not raise ceilings until
+H5 (#10) records on-device motor/amp/ambient temperature checks with margin in this file. Drive
+ceilings remain in one firmware limits header (section 4.1).
 
 ### 4.11 BOM additions for the three-motor harness (H4)
 
@@ -629,7 +649,8 @@ discharged (power down before touching any wire).
    is disconnected while PS1 is connected. Before applying power, firmware is configured for
    `tdm8_16` (or F4's channel-isolation build) with output silent at boot, initial amplitude
    **≤10 % of full scale**, frequency 20–1000 Hz, and a ≥100 ms ramp (e.g. 250 ms). Motor limits
-   are provisional/unmeasured until H5 (#10) records temperature checks with margin.
+   are provisional (coil DCR measured 5.1–5.5 Ω; other limits unverified) until H5 (#10) records
+   temperature checks with margin.
 9. **Power-on gate and first observation.** Apply PS1 only after steps 1–8 pass. Abort immediately
    for smoke, burning smell, discolouration, unexpected heat, supply current limiting/voltage sag,
    U1 resets/brownout, or a motor moving with no command (same abort conditions as section 4.7
@@ -656,7 +677,7 @@ discharged (power down before touching any wire).
 
 | Data | Owner | Location / status |
 |---|---|---|
-| Motor DCR, dimensions, polarity | Not measured (H1 closed as not-planned decision record) | Provisional 639897 reference and ≤10 % initial digital amplitude in this file; on-device temperature checks in H5; polarity convention applied at wiring (section 3) |
+| Motor DCR, dimensions, polarity | Coil DCR measured 5.1–5.5 Ω across 3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); dimensions, polarity, mass, resonance and rated power unverified (H1 closed as not-planned decision record) | Section 4.1 of this file (measured Rdc and P/V comparison vs 639897; provisional 1.0 Vrms / 0.175 W reference, ≈5–12 % delta; ≤10 % initial digital amplitude); on-device temperature checks in H5; polarity convention applied at wiring (section 3) |
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
 | Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
