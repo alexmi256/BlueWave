@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 15
     container:
       image: espressif/idf:v6.1.1
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,7 +28,7 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: /root/.cache/ccache
+          path: ${{ github.workspace }}/.ccache
           key: firmware-ccache-${{ runner.os }}-${{ hashFiles('firmware/idf-version.txt', 'firmware/sdkconfig.defaults', 'firmware/**/*.c', 'firmware/**/*.h', 'firmware/**/CMakeLists.txt') }}
           restore-keys: |
             firmware-ccache-${{ runner.os }}-
