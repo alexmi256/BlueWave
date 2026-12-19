@@ -17,8 +17,9 @@ as committed.
 | `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
 | `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts panel 0 (motor 1) only; later issues reuse the same component for indices 1 and 2. |
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
+| `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
-| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" dialog with live step-frequency/duration preview and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
 | `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS` into the 3-motor store, mounts the motor panel and sequence editor, sends coalesced live updates and sequence commands, re-reads status after sequence actions, and shows mapped device errors. |
 
 ## Run locally
@@ -97,6 +98,23 @@ all three motors; the same component accepts any index for the later 3-motor lay
   only by device-reported `Status` (responses/notifications); the preemption hint explains that live
   motor/global/run commands preempt a sequence and that a playing sequence must be stopped before
   uploading a new one.
+- "Generate sweep…" opens a dialog (plain `<dialog>`, keyboard/Escape accessible) that builds ordinary
+  sequence steps using the existing schema — no firmware or protocol change. Inputs: per-motor
+  checkboxes (selected motors sweep together; unselected motors are written `waveform=off,
+  frequency_hz=0, amplitude_pct=0, phase_deg=0` with the configured ramp), waveform, linear/log
+  progression, start/end Hz, total sweep duration, timing basis (step count or step duration),
+  amplitude/phase/ramp, optional end hold (one extra step at the end frequency, added to the sweep
+  duration), and the insert position (before any step or at the end). The live preview lists every
+  generated step's frequency and duration, shows summary/warnings and the exact total; frequency and
+  parameter inputs clamp to the reported device limits with visible warnings (20..`max_frequency_hz`,
+  amplitude 0..100 with the firmware ceiling noted, phase 0..360—360° normalises to 0°, ramp/step
+  limits from `INFO`). Linear uses `start + (end-start)·t`; logarithmic uses `start·(end/start)^t`;
+  endpoints are exact after nearest-Hz clamping/rounding; per-step durations distribute the total
+  exactly (base `floor(total/count)` plus +1 ms to the earliest `total mod count` steps). Step count
+  is clamped to 1..`max_sequence_steps` (default 128). Insertion is all-or-nothing: inserting into a
+  sequence without enough free slots (including a full sequence) is prevented with a plain message
+  and nothing changes. After insertion, a result bar offers **Remove inserted sweep steps** and
+  **Undo** (restores the previous sequence); other structural edits clear the stale result bar.
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or
@@ -186,4 +204,10 @@ and upload states, and mounted editor DOM interactions (including JSON import/ex
 upload/play/stop callbacks) using the fake-DOM sequence template. It also drives `initApp` end to
 end over a fake GATT responder for upload/play/stop, disconnect/reconnect resync, cancel during a
 delayed append, commit-stage and append errors, and disconnect during an upload.
+`tests/web/sweep.test.mjs` covers the pure sweep generator (linear/log formulas and rounding,
+endpoint/boundary clamping, exact step count/total duration and remainder rules, hold, per-motor
+selection, malformed config errors, 128-step cap, insertion/removal without mutation), validates
+generated steps through the protocol codec and upload planner, and mounts the dialog DOM to test
+defaults, live preview, custom inputs, insert at chosen index, full-sequence refusal, removal/undo,
+timing-basis switching, upload lock and invalid-input messages.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.
