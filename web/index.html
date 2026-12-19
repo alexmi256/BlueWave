@@ -481,6 +481,12 @@
             fallback). In the firmware editor, <strong>Apply &amp; run</strong> saves the
             edited parameters to the card and starts one SET_PATTERN immediately, while
             <strong>Save</strong> only stores the card configuration locally.
+            <strong>Random Sequence</strong> (firmware kind 5, 26-byte
+            <code>RandomParams</code>) appears as the tenth looping card and is
+            enabled only when the connected firmware reports
+            <code>GET_FEATURES</code> bit0 <code>RANDOM_PATTERN</code>; older
+            firmware shows “Random Sequence requires updated firmware” with
+            <strong>Try loop</strong> disabled (no sequence fallback).
             Max amplitude test remains a separate ONCE one-shot sequence.
           </p>
           <p id="sequence-quick-pattern-hint" class="hint quick-pattern-hint" role="status" aria-live="polite"></p>
@@ -539,6 +545,13 @@
               <p id="sequence-quick-pattern-stutter-description" class="hint" data-quick-pattern-description="stutter">90 Hz Pulse gated 20 ms on / 80 ms off (20 % duty, 100 ms period) for 10 cycles (20 steps) at 50 % — rapid stutter bursts (firmware GATE 10000 mHz, edge 2 ms).</p>
               <button id="sequence-quick-pattern-stutter-button" type="button" data-quick-pattern-action="stutter" aria-label="Try looping quick pattern: Stutter">Try loop</button>
               <button id="sequence-quick-pattern-stutter-customize-button" type="button" data-quick-pattern-customize="stutter" aria-label="Customize quick pattern: Stutter">Customize…</button>
+            </article>
+            <article class="quick-pattern-card" data-quick-pattern-card="random_sequence" data-quick-pattern-kind="loop">
+              <h4>Random Sequence</h4>
+              <p id="sequence-quick-pattern-random-sequence-description" class="hint" data-quick-pattern-description="random_sequence">Random Sequence: 1–30 s segments; 20–250 Hz carrier (10 Hz grid); 0.5–8.0 Hz modulation (0.5 Hz grid); duty 20–70 %; depth 30–100 %; amplitude 10–50 %; kinds GATE, PING, SWELL, BEAT; waveforms Sine, Triangle, Pulse; swell envelopes Sine, Triangle, Ramp; motors 1, 2, 3; live-leased looping until stopped.</p>
+              <p id="sequence-quick-pattern-random-sequence-note" class="hint quick-pattern-note" role="status" aria-live="polite"></p>
+              <button id="sequence-quick-pattern-random-sequence-button" type="button" data-quick-pattern-action="random_sequence" aria-label="Try looping quick pattern: Random Sequence">Try loop</button>
+              <button id="sequence-quick-pattern-random-sequence-customize-button" type="button" data-quick-pattern-customize="random_sequence" aria-label="Customize quick pattern: Random Sequence">Customize…</button>
             </article>
           </div>
           <section class="one-shot-quick-pattern" aria-labelledby="quick-pattern-one-shot-heading">
@@ -975,6 +988,152 @@
               <button id="sequence-firmware-pattern-apply-button" type="button" class="primary">Apply &amp; run</button>
               <button id="sequence-firmware-pattern-save-button" type="button">Save</button>
               <button id="sequence-firmware-pattern-cancel-button" type="button">Cancel</button>
+            </div>
+          </div>
+        </dialog>
+        <dialog
+          id="sequence-random-pattern-dialog"
+          class="sweep-dialog random-pattern-dialog"
+          aria-labelledby="sequence-random-pattern-title"
+          hidden
+        >
+          <div class="sweep-dialog-body">
+            <header class="sweep-dialog-header">
+              <h3 id="sequence-random-pattern-title">Customize Random Sequence</h3>
+              <button id="sequence-random-pattern-close-button" type="button" aria-label="Close Random Sequence dialog">Close</button>
+            </header>
+            <p class="hint">
+              Edits the 26-byte firmware <code>RandomParams</code> (kind 5) for the
+              Random Sequence card. <strong>Apply &amp; run</strong> validates and saves
+              the bounds to the card, then immediately sends one <code>SET_PATTERN</code>
+              (asking first if a sequence is playing). <strong>Save</strong> validates and
+              stores the bounds locally with zero device commands; <strong>Try loop</strong>
+              then sends the saved values. Cancel/Escape discards edits.
+            </p>
+            <fieldset class="sweep-fieldset">
+              <legend>Motors to drive (fitted mask)</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-motor-1" checked>
+                  <span>Motor 1 (TDM slot 0)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-motor-2" checked>
+                  <span>Motor 2 (TDM slot 1)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-motor-3" checked>
+                  <span>Motor 3 (TDM slot 2)</span>
+                </label>
+              </div>
+              <p class="hint">Unselected or unfitted motors stay silent; the default mask is the device-reported <code>active_mask</code>.</p>
+            </fieldset>
+            <fieldset class="sweep-fieldset">
+              <legend>Pattern kinds (at least one)</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-kind-gate" checked>
+                  <span>GATE</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-kind-ping" checked>
+                  <span>PING</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-kind-swell" checked>
+                  <span>SWELL</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-kind-beat" checked>
+                  <span>BEAT</span>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="sweep-fieldset">
+              <legend>Waveforms (at least one)</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-waveform-sine" checked>
+                  <span>Sine</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-waveform-triangle" checked>
+                  <span>Triangle</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-waveform-pulse" checked>
+                  <span>Pulse</span>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="sweep-fieldset">
+              <legend>Swell envelope shapes (at least one)</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-envelope-sine" checked>
+                  <span>Sine</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-envelope-triangle" checked>
+                  <span>Triangle</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-random-pattern-envelope-ramp" checked>
+                  <span>Ramp</span>
+                </label>
+              </div>
+            </fieldset>
+            <div class="sweep-grid">
+              <label>Segment duration min (s)
+                <input type="number" id="sequence-random-pattern-duration-min" min="1" max="30" step="1" value="1" inputmode="numeric">
+              </label>
+              <label>Segment duration max (s)
+                <input type="number" id="sequence-random-pattern-duration-max" min="1" max="30" step="1" value="30" inputmode="numeric">
+              </label>
+              <label>Carrier frequency min (Hz, step 10)
+                <input type="number" id="sequence-random-pattern-frequency-min" min="20" max="250" step="10" value="20" inputmode="numeric">
+              </label>
+              <label>Carrier frequency max (Hz, step 10)
+                <input type="number" id="sequence-random-pattern-frequency-max" min="20" max="250" step="10" value="250" inputmode="numeric">
+              </label>
+              <label>Modulation rate min (Hz, step 0.5)
+                <input type="number" id="sequence-random-pattern-rate-min" min="0.5" max="10" step="0.5" value="0.5" inputmode="decimal">
+              </label>
+              <label>Modulation rate max (Hz, step 0.5)
+                <input type="number" id="sequence-random-pattern-rate-max" min="0.5" max="10" step="0.5" value="8" inputmode="decimal">
+              </label>
+              <label>Duty min (%, step 5)
+                <input type="number" id="sequence-random-pattern-duty-min" min="5" max="95" step="5" value="20" inputmode="numeric">
+              </label>
+              <label>Duty max (%, step 5)
+                <input type="number" id="sequence-random-pattern-duty-max" min="5" max="95" step="5" value="70" inputmode="numeric">
+              </label>
+              <label>Depth min (%, step 5)
+                <input type="number" id="sequence-random-pattern-depth-min" min="0" max="100" step="5" value="30" inputmode="numeric">
+              </label>
+              <label>Depth max (%, step 5)
+                <input type="number" id="sequence-random-pattern-depth-max" min="0" max="100" step="5" value="100" inputmode="numeric">
+              </label>
+              <label>Amplitude min (%, step 5)
+                <input type="number" id="sequence-random-pattern-amplitude-min" min="0" max="100" step="5" value="10" inputmode="numeric">
+              </label>
+              <label>Amplitude max (%, step 5)
+                <input type="number" id="sequence-random-pattern-amplitude-max" min="0" max="100" step="5" value="50" inputmode="numeric">
+              </label>
+            </div>
+            <p class="hint">
+              Min must be ≤ max for every range; frequency and rate use the protocol
+              step grids. BEAT requires at least two distinct 10 Hz tones (frequency
+              max ≥ min + 10 Hz). GATE requires a modulation rate of at least 1.0 Hz
+              available (rate max ≥ 1.0 Hz). At least one kind, waveform and swell
+              envelope shape must be selected.
+            </p>
+            <p id="sequence-random-pattern-summary" class="sweep-preview-summary" role="status" aria-live="polite"></p>
+            <p id="sequence-random-pattern-message" class="sweep-message" role="alert"></p>
+            <div class="actions">
+              <button id="sequence-random-pattern-apply-button" type="button" class="primary">Apply &amp; run</button>
+              <button id="sequence-random-pattern-save-button" type="button">Save</button>
+              <button id="sequence-random-pattern-cancel-button" type="button">Cancel</button>
             </div>
           </div>
         </dialog>

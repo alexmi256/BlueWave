@@ -23,6 +23,11 @@ import {
 } from './protocol.js';
 import { UI_FREQ_MAX_HZ } from './motor-controls.js';
 import {
+  RANDOM_SEQUENCE_ID,
+  describeRandomPatternParams,
+  resolveRandomPatternParams,
+} from './random-patterns.js';
+import {
   QUICK_PATTERN_CONFIGS,
   QUICK_PATTERN_IDS,
   QUICK_PATTERN_LOOP_IDS,
@@ -218,6 +223,9 @@ function clonePatternParams(params) {
  * otherwise the values derive from `QUICK_PATTERN_CONFIGS`.
  */
 export function resolveQuickPatternFirmwareParams(id, options = {}) {
+  if (id === RANDOM_SEQUENCE_ID) {
+    return resolveRandomPatternParams(options);
+  }
   if (!isFirmwareQuickPatternId(id)) {
     throw new QuickPatternError(
       id === QUICK_PATTERN_IDS.MAX_AMP_TEST
@@ -330,6 +338,8 @@ export function describeFirmwarePatternParams(params) {
       const delta = Math.abs(params.frequency_b_hz - params.frequency_a_hz);
       return `${params.frequency_a_hz}/${params.frequency_b_hz} Hz ${wave} simultaneous true beat Δ${delta} Hz, ${amp}, ${phase}, ${ramp}, ${motors}.`;
     }
+    case PATTERN_KIND.RANDOM:
+      return describeRandomPatternParams(params);
     default:
       return '';
   }

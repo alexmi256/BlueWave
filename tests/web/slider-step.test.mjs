@@ -101,6 +101,25 @@ test('static range inputs all use step 5 with paired 1-unit number inputs', () =
   }
 
   for (const number of numbers) {
+    if (String(number.id ?? '').startsWith('sequence-random-pattern-')) {
+      const expectedSteps = {
+        'duration-min': '1',
+        'duration-max': '1',
+        'frequency-min': '10',
+        'frequency-max': '10',
+        'rate-min': '0.5',
+        'rate-max': '0.5',
+        'duty-min': '5',
+        'duty-max': '5',
+        'depth-min': '5',
+        'depth-max': '5',
+        'amplitude-min': '5',
+        'amplitude-max': '5',
+      };
+      const suffix = String(number.id).replace('sequence-random-pattern-', '');
+      assert.equal(number.step, expectedSteps[suffix], `step for ${number.id}`);
+      continue;
+    }
     assert.equal(number.step, '1');
   }
 

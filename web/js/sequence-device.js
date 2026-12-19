@@ -10,6 +10,7 @@ import {
   MAX_STEPS_PER_APPEND,
   MODE,
   OPCODE,
+  PATTERN_KIND,
 } from './protocol.js';
 import {
   SequenceValidationError,
@@ -28,6 +29,11 @@ import {
   createInactivePatternStatus,
   describeFirmwarePatternParams,
 } from './firmware-patterns.js';
+import {
+  RANDOM_SEQUENCE_BANNER_TEXT,
+  RANDOM_SEQUENCE_PROBE_PENDING_NOTE,
+  RANDOM_SEQUENCE_UNSUPPORTED_NOTE,
+} from './random-patterns.js';
 
 export const PLAYING_BANNER_TEXT =
   'Sequence playing on the device — safe to close this page. Playback is autonomous and continues if this page disconnects or closes.';
@@ -407,6 +413,65 @@ export function buildSequenceViewModel(state) {
   } else if (patternProbePending) {
     baseQuickPatternDisabledReason = 'Checking firmware pattern support…';
   }
+
+  // Random Sequence kind 5 has its own GET_FEATURES bit0 feature flag; a
+  // missing/unsupported/error probe is cached false and never falls back to
+  // a sequence upload.
+  let randomPatternSupport = 'unsupported';
+  if (
+    safe.randomPatternSupport === 'supported' ||
+    safe.randomPatternSupported === true
+  ) {
+    randomPatternSupport = 'supported';
+  } else if (
+    safe.randomPatternSupport === 'unknown' ||
+    safe.randomPatternProbePending === true
+  ) {
+    randomPatternSupport = 'unknown';
+  } else {
+    randomPatternSupport = 'unsupported';
+  }
+  const randomPatternProbePending = Boolean(
+    connected && info && status && randomPatternSupport === 'unknown',
+  );
+  const randomPatternSupported = randomPatternSupport === 'supported';
+  let randomSequenceDisabledReason = '';
+  let randomSequenceDisabledCode = '';
+  if (!connected) {
+    randomSequenceDisabledReason =
+      'Connect to the device to try Random Sequence.';
+    randomSequenceDisabledCode = 'disconnected';
+  } else if (!info || !status) {
+    randomSequenceDisabledReason =
+      'Waiting for device info and status before Random Sequence.';
+    randomSequenceDisabledCode = 'not-ready';
+  } else if (uploading) {
+    randomSequenceDisabledReason = 'Wait for the current upload to finish.';
+    randomSequenceDisabledCode = 'busy';
+  } else if (presetBusy) {
+    randomSequenceDisabledReason =
+      'Wait for the current preset operation to finish.';
+    randomSequenceDisabledCode = 'busy';
+  } else if (patternBusy) {
+    randomSequenceDisabledReason =
+      'Wait for the current firmware pattern command to finish.';
+    randomSequenceDisabledCode = 'busy';
+  } else if (randomPatternProbePending) {
+    randomSequenceDisabledReason = RANDOM_SEQUENCE_PROBE_PENDING_NOTE;
+    randomSequenceDisabledCode = 'probe-pending';
+  } else if (!randomPatternSupported) {
+    randomSequenceDisabledReason = RANDOM_SEQUENCE_UNSUPPORTED_NOTE;
+    randomSequenceDisabledCode = 'random-unsupported';
+  }
+  const canRunRandomSequence = randomSequenceDisabledReason === '';
+  const randomPatternNoteText =
+    connected && info && status
+      ? randomPatternProbePending
+        ? RANDOM_SEQUENCE_PROBE_PENDING_NOTE
+        : !randomPatternSupported
+          ? RANDOM_SEQUENCE_UNSUPPORTED_NOTE
+          : ''
+      : '';
   const patternProbeFailureReason =
     patternSupport === 'error'
       ? `${FIRMWARE_PATTERN_PROBE_FAILED_NOTE}${
@@ -436,6 +501,11 @@ export function buildSequenceViewModel(state) {
   const firmwarePatternParams = firmwarePatternActive
     ? patternStatus.params
     : null;
+  const firmwareRandomPatternActive = Boolean(
+    firmwarePatternActive &&
+      firmwarePatternParams &&
+      firmwarePatternParams.kind === PATTERN_KIND.RANDOM,
+  );
   let firmwarePatternDescription = '';
   if (firmwarePatternParams) {
     try {
@@ -464,9 +534,15 @@ export function buildSequenceViewModel(state) {
   let patternStatusText = '';
   if (connected && patternSupport === 'supported') {
     if (firmwarePatternActive) {
-      patternStatusText = firmwarePatternDescription
-        ? `Firmware pattern active (${firmwarePatternDescription}) — runs while connected (live lease); Stop pattern sends PATTERN_OFF.`
-        : FIRMWARE_PATTERN_BANNER_TEXT;
+      if (firmwareRandomPatternActive) {
+        patternStatusText = firmwarePatternDescription
+          ? `Firmware pattern active — Random Sequence (live lease); Stop pattern sends PATTERN_OFF. Bounds: ${firmwarePatternDescription}`
+          : RANDOM_SEQUENCE_BANNER_TEXT;
+      } else {
+        patternStatusText = firmwarePatternDescription
+          ? `Firmware pattern active (${firmwarePatternDescription}) — runs while connected (live lease); Stop pattern sends PATTERN_OFF.`
+          : FIRMWARE_PATTERN_BANNER_TEXT;
+      }
     } else {
       patternStatusText = patternNotice;
     }
@@ -538,6 +614,13 @@ export function buildSequenceViewModel(state) {
     canCancel,
     canRunQuickPattern,
     quickPatternDisabledReason,
+    randomPatternSupport,
+    randomPatternProbePending,
+    randomPatternSupported,
+    canRunRandomSequence,
+    randomSequenceDisabledReason,
+    randomSequenceDisabledCode,
+    randomPatternNoteText,
     canRunMaxAmpTest,
     maxAmpTestDisabledReason,
     maxAmplitudeCeilingPct,
@@ -547,23 +630,34 @@ export function buildSequenceViewModel(state) {
     mode: modeInfo.mode,
     modeKind: modeInfo.modeKind,
     modeLabel: modeInfo.modeLabel,
-    liveVsSequenceText: firmwarePatternActive
-      ? 'Live mode — firmware pattern active; runs while connected under the live lease (PATTERN_OFF or disconnect ramps to silence).'
-      : modeInfo.liveVsSequenceText,
+    liveVsSequenceText: firmwareRandomPatternActive
+      ? 'Live mode — Random Sequence firmware pattern active; runs while connected under the live lease (PATTERN_OFF or disconnect ramps to silence).'
+      : firmwarePatternActive
+        ? 'Live mode — firmware pattern active; runs while connected under the live lease (PATTERN_OFF or disconnect ramps to silence).'
+        : modeInfo.liveVsSequenceText,
     preemptionHint: PREEMPTION_HINT,
     playing,
     playingBannerVisible: playing || firmwarePatternActive,
     playingBannerText: playing
       ? PLAYING_BANNER_TEXT
       : firmwarePatternActive
-        ? FIRMWARE_PATTERN_BANNER_TEXT
+        ? firmwareRandomPatternActive
+          ? RANDOM_SEQUENCE_BANNER_TEXT
+          : FIRMWARE_PATTERN_BANNER_TEXT
         : '',
     patternSupport,
     patternProbePending,
     firmwarePatternSupported: patternSupport === 'supported',
     firmwarePatternActive,
+    firmwareRandomPatternActive,
     firmwarePatternParams,
     firmwarePatternDescription,
+    randomPatternSupport,
+    randomPatternSupported,
+    randomPatternProbePending,
+    randomSequenceDisabledCode,
+    randomPatternNoteText,
+    randomSequenceNoteText: randomPatternNoteText,
     patternStatus,
     patternNotice,
     patternProbeError,
