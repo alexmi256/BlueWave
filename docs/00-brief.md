@@ -31,9 +31,11 @@ issue D2.
   channel-isolation test verifies it.
 - 1× WeAct Studio ESP32-S3 Core N16R8 (black PCB; ESP32-S3, 16 MB flash, 8 MB embedded PSRAM).
 
-Still to source (finalised by H3/H4): a 5 V supply sized from the power budget, bulk/low-ESR
-decoupling capacitors, hookup wire and connectors, a rigid plate and dry sand/salt, fasteners and
-an enclosure.
+Still to source (final supply/decoupling finalised by H4): an external 5 V ≥3 A supply for the
+three-motor build, bulk/low-ESR decoupling capacitors, hookup wire and connectors, a rigid plate
+and dry sand/salt, fasteners and an enclosure. The first single-motor bring-up can run from USB bus
+power through the ESP32 board's 5 V pin (one amp and one motor only; the owner has no separate
+bench PSU, H3).
 
 ## Requirements
 
@@ -79,7 +81,7 @@ is a mechanical edit, not a redesign. Answers change **scope**, not just wording
 |---|---|---|---|
 | Q2 | Motor mounting axis and plate form factor for the first real rig | Motors' vibration axis normal to the plate (all three in the same axis and polarity); ~150 mm rigid plate, start with 3 mm acrylic and 1.5 mm aluminium coupons from stock | M1, M2 |
 | Q3 | Sand medium and grain size | Start with dry table salt and fine sand (0.1–0.5 mm) so patterns show quickly; coloured beads later | M1, M3 |
-| Q4 | Power source | 5 V wall supply ≥3 A with a barrel/screw-terminal or USB-C input, not a laptop USB port; bench supply with current limit preferred for bring-up | H3 |
+| Q4 | Power source | Final three-motor path: external 5 V wall supply ≥3 A with barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up (owner 2026-12-18): USB bus power via the ESP32 board's 5 V pin, one amp + one motor only, ≤10 % initial amplitude; a current-limited bench supply is optional if available. Future 3.7 V Li-ion + BMS battery path is tracked separately | H3 |
 | Q5 | Meaning of "pulse" waveform | 50 % square wave in v1; an explicit duty parameter waits for a later protocol revision | W1, F2 |
 | Q6 | Frequency ceiling exposed to the UI | 20–1000 Hz default range; firmware ceiling is a compile-time constant that can be widened after empirical temperature checks/bench measurements | W1, F2, H5 |
 

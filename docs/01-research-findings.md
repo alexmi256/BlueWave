@@ -124,8 +124,8 @@ time of research).
 | TDM slot config exposes `data_bit_width`, `slot_bit_width`, `slot_mask`, `total_slot`, `ws_width`, `skip_mask`; `I2S_TDM_PCM_SHORT_SLOT_DEFAULT_CONFIG` gives the 1-BCLK WS pulse that MAX98357A TDM expects | ✅ docs, "TDM Mode" and API reference |
 | `skip_mask = true` sends only enabled slots; to emit a fixed 8-slot frame we must leave it false, enable all 8 slots, and zero slots 3–7 | ✅ API reference |
 | ESP32-S3-WROOM-1-**N16R8** carries 16 MB Quad-SPI flash and 8 MB **Octal-SPI** PSRAM | ✅ WROOM-1 datasheet Table 1-1 |
-| GPIO35–37 are consumed by the octal PSRAM on N16R8 modules; GPIO26–32 are the module's internal SPI flash and not on the headers; GPIO19/20 are USB D−/D+, GPIO43/44 are UART0, GPIO0/3/45/46 are strapping pins, GPIO48 commonly drives the on-board RGB LED | ⬜ from ESP32-S3 module documentation and WeAct vendor pin documentation; H3 records the pin map. A physical silkscreen check is optional, not a gate |
-| Candidate I2S pins: **GPIO4 = BCLK, GPIO5 = WS/LRCLK, GPIO6 = DIN** (pure GPIOs, no strapping, no PSRAM, no USB/UART conflict) | ⬜ from WeAct vendor schematic/pin documentation plus the esptool-identified module (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM); H3 records the pin map. A physical silkscreen check is optional, not a gate |
+| GPIO35–37 are consumed by the octal PSRAM on N16R8 modules; GPIO26–32 are the module's internal SPI flash and not on the headers; GPIO19/20 are USB D−/D+, GPIO43/44 are UART0, GPIO0/3/45/46 are strapping pins, GPIO48 drives the on-board WS2812B RGB LED, GPIO45 also has the on-board USER key | ✅ WeAct Studio ESP32-S3-AorB schematics (`ESP32_S3_A_Sch.pdf`, `ESP32_S3_B_Sch .pdf`) and board drawing; recorded in docs/05-hardware.md section 2. A physical silkscreen check is optional, not a gate |
+| Candidate I2S pins: **GPIO4 = BCLK, GPIO5 = WS/LRCLK, GPIO6 = DIN** (pure GPIOs, no strapping, no PSRAM, no USB/UART conflict) | ✅ broken out on WeAct left header pins 4, 5, 6 per vendor schematic/pin documentation; module esptool-identified as ESP32-S3, 16 MB flash, 8 MB embedded PSRAM. Recorded in docs/05-hardware.md section 2; physical silkscreen check optional, not a gate |
 
 **Hardware limit consequence.** A MAX98357A TDM 8-channel frame at 32-bit slots is 256 BCLK, i.e.
 8 slots of 32 bits — **not supported by the ESP32-S3 hardware** (it allows at most 4 × 32-bit).
@@ -164,7 +164,7 @@ MAX98357A TDM at 16-bit slots is 8 slots × 16 bits = 128 BCLK, which is support
 | Unknown | Owner |
 |---|---|
 | Actual DCR, impedance, polarity, mass of the 4 FOSTER 643235 motors; usable voltage/frequency range | Not measured (H1 closed as not-planned decision record; no multimeter bench pass). Provisional 639897 reference and ≤10 % initial digital amplitude in docs/05; on-device temperature checks in H5 |
-| WeAct ESP32-S3 Core N16R8 header pinout mapping for GPIO4/5/6 | H3 records the pin map from WeAct vendor schematic/pin documentation and the esptool-identified module; physical silkscreen check optional, not a gate |
+| WeAct ESP32-S3 Core N16R8 header pinout mapping for GPIO4/5/6 | Resolved by H3 in docs/05-hardware.md section 2 from WeAct vendor schematic/pin documentation and the esptool-identified module; physical silkscreen check optional, not a gate |
 | Breakout-board revision: which resistors are fitted on SD, GAIN, VIN; whether 5 V VIN is clean and decoupled; whether speaker outputs are differential '+'/'−' | Generic AliExpress boards assumed to follow MAX98357A Table 7; H2 closed as not-planned decision record; F4 empirical channel-isolation test verifies |
 | Whether ESP32-S3 TDM (PCM-short, 8×16-bit) is auto-detected and decoded on slots 0/1/2 by these MAX98357A boards without audible pop/click | F4 |
 | Motor temperature versus digital amplitude and frequency over several minutes (on-device/temperature checks); safe continuous ceiling | H5 |
@@ -182,6 +182,9 @@ MAX98357A TDM at 16-bit slots is 8 slots × 16 bits = 128 BCLK, which is support
   https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2s.html
 - Espressif, *ESP32-S3-WROOM-1 & ESP32-S3-WROOM-1U Datasheet* v1.8:
   https://documentation.espressif.com/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf
+- WeAct Studio, *WeActStudio.ESP32S3-AorB* repository, schematics `ESP32S3-A/Hardware/ESP32_S3_A_Sch.pdf`
+  and `ESP32S3-B/Hardware/ESP32_S3_B_Sch .pdf`:
+  https://github.com/WeActStudio/WeActStudio.ESP32S3-AorB
 - Foster Electric, *バイブレーションアクチュエーター*:
   https://www.foster.co.jp/products/vibration-actuator/other.html
 - Bit Trade One, *ADACHACY-hapStak* repository (README, FAQ.md, Samples/HapstackTest):

@@ -4,8 +4,10 @@ This file is the working hardware reference for BlueWave. Owner decision (2026-1
 multimeter bench measurements. Motor limits are provisional/unmeasured and the generic AliExpress
 MAX98357A breakouts' on-board straps are assumed until F4's empirical channel-isolation test. The
 pin map source is WeAct Studio vendor schematic/pin documentation plus the esptool-identified
-module; a physical silkscreen check is optional, not a gate. Items marked **assumed/provisional**
-are replaced only when an empirical check (F4, H5) records a result here.
+module; a physical silkscreen check is optional, not a gate. For the first single-motor bring-up the
+owner has no separate bench PSU: A1 `VIN` is powered from U1's board `5V` pin on USB bus power, with
+one amp and one motor only (section 4.3). Items marked **assumed/provisional** are replaced only
+when an empirical check (F4, H5) records a result here.
 
 ## 1. Parts
 
@@ -14,27 +16,113 @@ are replaced only when an empirical check (F4, H5) records a result here.
 | U1 | WeAct Studio ESP32-S3 Core N16R8 (ESP32-S3-WROOM-1-N16R8) | 1 | BLE, synthesis, I2S master. ESP32-S3, 16 MB flash, 8 MB embedded PSRAM; pin map from WeAct vendor schematic/pin docs + esptool module identity |
 | A1–A3 | MAX98357A I2S mono class-D amplifier breakout | 3 of 5 | Generic AliExpress boards; one per motor; I2S/TDM input, BTL speaker output, no MCLK needed. On-board SD/GAIN resistors unverified; Table 7 strap wiring assumed, verified empirically in F4 |
 | M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. **No public datasheet found; unmeasured** (owner decision: no multimeter bench pass). Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g; initial digital amplitude ≤10 % full scale; on-device temperature checks in H5 |
-| PS1 | 5 V supply, ≥3 A (final value from H4 power budget) | 1 | Barrel/screw-terminal or USB-C; bench supply with current limit preferred for bring-up |
+| PS1 | External 5 V supply, ≥3 A (final three-motor rating from section 4.2; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
 ## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
 
-Source: WeAct Studio vendor schematic and pin documentation for the ESP32-S3 Core N16R8, plus the
-module identified by esptool (ESP32-S3, 16 MB flash, 8 MB embedded PSRAM). H3 records this pin map
-in docs/05 section 2; a physical silkscreen check is optional and not a gate, and no multimeter
-measurement is required.
+### 2.1 Board identity and sources
 
-| Signal | ESP32-S3 GPIO | Connects to | Notes |
-|---|---|---|---|
-| BCLK | GPIO4 | `BCLK` on A1, A2, A3 (shared) | I2S bit clock, master output |
-| WS / LRCLK / LRC | GPIO5 | `LRC` on A1, A2, A3 (shared) | Word select / frame sync |
-| DIN (data out) | GPIO6 | `DIN` on A1, A2, A3 (shared) | Serial data from ESP32 to all amps |
-| GND | GND pins | Amp `GND`, PSU negative, motor return is BTL (do **not** ground it) | Common ground, star at PSU/bulk cap |
-| 5 V | VIN pin / PSU | Amp `VIN` of each board, PSU +5 V | Local decoupling at each amp |
+Source: WeAct Studio `WeActStudio/WeActStudio.ESP32S3-AorB` repository, vendor schematics:
+`ESP32S3-A/Hardware/ESP32_S3_A_Sch.pdf`
+(`https://github.com/WeActStudio/WeActStudio.ESP32S3-AorB/blob/main/ESP32S3-A/Hardware/ESP32_S3_A_Sch.pdf`)
+and `ESP32S3-B/Hardware/ESP32_S3_B_Sch .pdf`
+(`https://github.com/WeActStudio/WeActStudio.ESP32S3-AorB/blob/main/ESP32S3-B/Hardware/ESP32_S3_B_Sch%20.pdf`),
+checked 2026-12-18. Variant A is built around the ESP32-S3-WROOM-1 module; variant B uses the bare
+ESP32-S3R8 with external flash (per the repo README and schematic); both schematics have the same
+22 + 22 header mapping and the same GPIO45/GPIO48 assignments. The esptool-identified module is
+**ESP32-S3 with 16 MB flash and 8 MB embedded (octal) PSRAM**, matching ESP32-S3-WROOM-1-N16R8.
+A physical silkscreen check is optional and not a gate; no multimeter measurement is required.
 
-- **Avoid:** GPIO35–37 (octal PSRAM on N16R8), GPIO19/20 (native USB), GPIO26–32 (module internal
-  SPI flash, not exposed), GPIO43/44 (UART0), strapping pins GPIO0/3/45/46, and GPIO48 if it is the
-  on-board RGB LED. Do not put a pull-up or load on strapping pins.
-- MCLK is not needed by MAX98357A; leave it unassigned.
+Correction to the earlier section 2 draft: **U1 has no pin named `VIN`.** The vendor header has
+`5V` (schematic net `+5V`) on the left header pin 21; the MAX98357A breakout's supply pin is named
+`VIN`. Connect A1 `VIN` to U1 `5V` (or to external PS1 +5 V), never to the `3V3` pins. Also
+confirmed by the vendor schematics: GPIO48 is the on-board WS2812B RGB LED data pin (DIN through
+0 Ω R11; LED powered from +5 V), and GPIO45 is both a strapping pin and the on-board USER key
+(SW3, 10 kΩ pull-down to GND, pressing connects it to VCC_3V3).
+
+The 22-pin headers are numbered top-to-bottom in the vendor drawing: left header pin 1 at the `3V3`
+end down to pin 22 at `GND`; right header pin 1 at `GND` (next to the antenna end) down to pin 22 at
+`GND` (near the USB-C end).
+
+### 2.2 Final I2S and amplifier pin table
+
+| Signal | ESP32-S3 GPIO | U1 pin name / header position | Amp pin (A1; shared A1–A3 at M3) | Notes |
+|---|---|---|---|---|
+| BCLK | GPIO4 | `4` (GPIO4), left header pin 4 | `BCLK` | I2S bit clock, 3.3 V CMOS master output |
+| WS / LRCLK / LRC | GPIO5 | `5` (GPIO5), left header pin 5 | `LRC` (datasheet `LRCLK`) | Word select / frame sync, 3.3 V CMOS |
+| DIN (data out) | GPIO6 | `6` (GPIO6), left header pin 6 | `DIN` | Serial data from U1 to the amps, 3.3 V CMOS |
+| MCLK | not assigned | — | — | MAX98357A does not need MCLK |
+| GND | — | `GND`: left header pin 22; right header pins 1, 21, 22 | `GND` | Common ground; star at bulk cap/supply |
+| 5 V rail | — (not a GPIO) | `5V` (net `+5V`), left header pin 21 | `VIN` | USB single-motor path or external PS1; not `3V3` |
+| SD strap | — (not an ESP32 GPIO) | A1 `SD` → A1 `VIN` directly | `SD` / `SD_MODE` | Datasheet direct-high (VDD); assumed for generic modules, F4 verifies |
+| GAIN strap | — (not an ESP32 GPIO) | A1 `GAIN` → `GND` | `GAIN` / `GAIN_SLOT` | TDM channel 0 / std left; A2 `VIN`, A3 float later; assumed, F4 verifies/fallback §3 |
+
+GPIO4, GPIO5 and GPIO6 are confirmed broken out on the WeAct left header pins 4, 5 and 6 and have
+no PSRAM, USB, UART or strapping conflict. They are the same pins in `std_bringup` and `tdm8_16`.
+
+### 2.3 Full WeAct header pin map
+
+Silkscreen labels are from the vendor board drawing; the parenthesised net/GPIO is from the
+schematic. Only pins marked **use** are used by this guide; the rest are listed to keep the map
+unambiguous.
+
+| Header pin | Left header (top → bottom) | Right header (top → bottom) |
+|---|---|---|
+| 1 | `3V3` (VCC_3V3) | `GND` (GND) |
+| 2 | `3V3` (VCC_3V3) | `TX` (U0TXD / GPIO43) |
+| 3 | `RST` (CHIP_PU / EN) | `RX` (U0RXD / GPIO44) |
+| 4 | `4` (GPIO4) — **BCLK use** | `1` (GPIO1) |
+| 5 | `5` (GPIO5) — **WS/LRC use** | `2` (GPIO2) |
+| 6 | `6` (GPIO6) — **DIN use** | `42` (GPIO42) |
+| 7 | `7` (GPIO7) | `41` (GPIO41) |
+| 8 | `15` (GPIO15) | `40` (GPIO40) |
+| 9 | `16` (GPIO16) | `39` (GPIO39) |
+| 10 | `17` (GPIO17) | `38` (GPIO38) |
+| 11 | `18` (GPIO18) | `37` (GPIO37 — PSRAM, avoid) |
+| 12 | `8` (GPIO8) | `36` (GPIO36 — PSRAM, avoid) |
+| 13 | `3` (GPIO3 — strapping, avoid) | `35` (GPIO35 — PSRAM, avoid) |
+| 14 | `46` (GPIO46 — strapping, avoid) | `0` (GPIO0 — BOOT/strapping, avoid) |
+| 15 | `9` (GPIO9) | `45` (GPIO45 — USER key/strapping, avoid) |
+| 16 | `10` (GPIO10) | `48` (GPIO48 — RGB LED, reserve) |
+| 17 | `11` (GPIO11) | `47` (GPIO47) |
+| 18 | `12` (GPIO12) | `21` (GPIO21) |
+| 19 | `13` (GPIO13) | `20` (GPIO20 — USB D+, avoid) |
+| 20 | `14` (GPIO14) | `19` (GPIO19 — USB D−, avoid) |
+| 21 | `5V` (+5V supply rail) — **amp VIN use** | `GND` (GND) |
+| 22 | `GND` (GND) — **common ground use** | `GND` (GND) |
+
+### 2.4 Power, boot, USB and LED pins
+
+| Function | U1 pin / location | Notes |
+|---|---|---|
+| 3V3 output | Left header pins 1–2 (`3V3`, VCC_3V3) | 3.3 V LDO output. Not used to power the amps; do not connect amp `VIN` here |
+| Reset / EN | Left header pin 3 (`RST`, CHIP_PU) | Active-low reset; on-board `RESET` button pulls it low. Avoid as a GPIO |
+| 5 V rail | Left header pin 21 (`5V`, net `+5V`) | Board's +5 V rail from USB VBUS through onboard diodes (D1 from the `UART` USB-C port, D5 from the `ESP` USB-C port on the ESP32S3-A schematic), or external 5 V applied here. Feeds A1 `VIN` in the USB single-motor path; not a GPIO and not named `VIN` |
+| Ground | Left header pin 22; right header pins 1, 21, 22 (`GND`) | All common ground; connects to A1 `GND`, decoupling returns and supply/USB negative |
+| BOOT button | Right header pin 14 (`0`, GPIO0) | `BOOT` pulls GPIO0 low; enter download mode by holding BOOT, pressing/releasing RESET, then releasing BOOT. Strapping pin |
+| USER key | Right header pin 15 (`45`, GPIO45) | On-board KEY@USER (SW3) with 10 kΩ pull-down to GND; pressing connects to VCC_3V3. Strapping pin, avoid for I2S |
+| USB-UART port | USB-C labelled `UART` (CH343P bridge) | Connects to U0TXD/U0RXD (GPIO43/44) for flashing/serial console; also supplies board VBUS |
+| Native USB port | USB-C labelled `ESP` (ESP32S3-A board drawing) | ESP32-S3 native USB on GPIO19 (D−)/GPIO20 (D+); also supplies board VBUS |
+| On-board RGB LED | Right header pin 16 (`48`, GPIO48) | WS2812B data via 0 Ω R11; powered from +5 V; reserve for status LED, avoid for I2S |
+| On-board red LED | 3V3 rail (hardwired via resistor) | Power indicator only, not a GPIO |
+
+### 2.5 Pin avoidance list with reasons
+
+- **GPIO35, GPIO36, GPIO37** (right header pins 13, 12, 11): consumed by the octal PSRAM on the
+  N16R8 module; do not use.
+- **GPIO26–GPIO32**: module-internal SPI flash; not exposed on the headers.
+- **GPIO19, GPIO20** (right header pins 20, 19): native USB D−/D+ (`ESP` USB-C port); avoid.
+- **GPIO43, GPIO44** (`TX`/`RX`, right header pins 2, 3): UART0 to the CH343P `UART` USB-C
+  bridge/flashing/console; avoid.
+- **GPIO0** (right header pin 14): strapping pin and on-board `BOOT` button; do not load or pull.
+- **GPIO3, GPIO45, GPIO46** (left pin 13, right pin 15, left pin 14): strapping pins; GPIO45 also
+  has the on-board USER key (10 kΩ pull-down, pressed = 3V3). Do not put a load or pull on
+  strapping pins.
+- **GPIO48** (right header pin 16): on-board WS2812B RGB LED data; reserve for LED use, do not use
+  for I2S.
+- **5V** (left pin 21), **3V3** (left pins 1–2), **RST/CHIP_PU** (left pin 3): power/reset pins,
+  not GPIOs; never connect them to signal pins or amp logic inputs.
+- Do not connect any amp logic input to 5 V: the ESP32-driven inputs are 3.3 V only (section 4.5).
 - In TDM the ESP32-S3 only needs one I2S peripheral for all three motors. Its second I2S peripheral
   is unused (it is the fallback in ADR 0001 if TDM fails on hardware).
 
@@ -114,33 +202,197 @@ MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this c
 Standard I2S (Philips), stereo 2-slot frame, 16-bit, 16 kHz, mono data placed in the left slot, MCLK
 unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the final multi-motor mode.
 
-## 4. Power and electrical notes (conservative provisional values; H3 documents, H4 finalises)
+## 4. Power, electrical and single-motor bring-up notes (H3 documents; H4 finalises)
+
+### 4.1 Drive limits and motor status (provisional/unmeasured)
 
 - **Drive level reference (provisional/unmeasured).** Foster 639897 is rated 1.0 Vrms into 5.7 Ω →
-  0.175 W, 0.175 A rms. FOSTER 643235 is unmeasured and the owner will not take multimeter bench
-  measurements. Begin at a conservative digital amplitude ≤10 % of full scale and do not raise it
-  without on-device temperature checks showing margin (H5). The MAX98357A can deliver watts into
-  4 Ω, far more than a small voice coil's rated dissipation; the amp's own current limit protects
-  the amp, not the actuator. Firmware ceilings are the primary protection.
-- **Average vs peak current.** Three motors at the 0.175 W provisional reference draw about 0.53 W of
-  acoustic/mechanical power (≈0.6 W from 5 V after amp losses), while ESP32-S3 peaks (radio + CPU)
-  and amp transient peaks add headroom. A 5 V ≥3 A supply is the recommended starting rating; H3
-  computes the power budget and H4 finalises it from the provisional reference (no bench
-  measurement required).
-- **Decoupling.** Place bulk capacitance (e.g. 470 µF low-ESR) near the amp VIN distribution point
-  and local ceramic decoupling (10 µF + 0.1 µF) at each amp VIN–GND. Keep the high-current 5 V and
-  ground loop short and separate from the I2S lines; star ground at the supply/bulk cap.
-- **Logic levels.** I2S signals are 3.3 V from the ESP32; MAX98357A digital inputs accept them.
-  `SD_MODE` is tied to the amp `VIN` rail (5 V), which is the intended direct-high condition in the
-  datasheet table (VDD); do not drive `SD` from a 3.3 V GPIO through a resistor without revisiting
-  the Table 5/7 resistor calculations.
-- **No DC, no audio input:** these amps are digital-input only; there is no analog path.
-- **Shielding/EMI:** filterless class-D outputs switch at high frequency; keep motor leads short and
-  twisted, away from the I2S clock lines where practical. The voice-coil inductance and the plate
-  act as the load; no output LC filter is required by the datasheet.
-- **Thermal:** voice-coil actuators heat with sustained drive. On-device temperature checks replace
-  bench measurements: record motor/amp/ambient temperatures during H5 runs (starting at ≤10 %
-  digital amplitude) and include motor/amp temperature checks in M4's 30-minute run.
+  0.175 W, 0.175 A rms. It is a **different part**, not a FOSTER 643235 rating. FOSTER 643235 is
+  unmeasured and the owner will not take multimeter bench measurements. Begin at a conservative
+  digital amplitude **≤10 % of full scale** and do not raise it without on-device temperature checks
+  showing margin (H5, issue #10). The MAX98357A can deliver watts into 4 Ω, far more than a small
+  voice coil's rated dissipation; the amp's own current limit protects the amp, not the actuator.
+  Firmware ceilings are the primary protection. No bench measurement is a gate for this guide.
+- **Thermal.** Voice-coil actuators heat with sustained drive. On-device temperature checks replace
+  bench measurements: record motor, amp and ambient temperatures during H5 runs (starting at ≤10 %
+  digital amplitude) and include motor/amp temperature checks in M4's 30-minute run. Stop any run
+  if the motor, amp or board becomes uncomfortably hot (section 4.7).
+
+### 4.2 Power budget and final PSU rating (default 5 V ≥3 A, brief Q4)
+
+The arithmetic below uses the provisional 639897 reference (not a 643235 rating) as a deliberately
+conservative planning bound; normal bring-up runs at ≤10 % digital amplitude draw far less. No
+bench measurement is required or gated.
+
+| Item | Arithmetic | Result |
+|---|---|---|
+| Provisional motor reference (639897) | 1.0 Vrms / 5.7 Ω = 0.175 A rms; 1.0² / 5.7 = 0.175 W | 0.175 W, 0.175 A rms per motor |
+| Three motors at reference | 3 × 0.175 W = 0.526 W; 3 × 0.175 A = 0.526 A rms | 0.53 W motor output, 0.53 A rms |
+| MAX98357A loss allowance (conservative 85 % efficiency vs 92 % best-case datasheet figure) | 0.526 W / 0.85 = 0.619 W; 0.619 W / 5 V = 0.124 A | ≈0.62 W, ≈0.12 A from 5 V |
+| ESP32-S3 + board peak allowance (BLE radio + CPU + board LDO; planning bound, unmeasured on our kit) | 0.5 A × 5 V | 2.5 W, 0.5 A |
+| Subtotal (ESP32 peak + three amps at reference) | 0.124 A + 0.500 A; 0.62 W + 2.5 W | ≈0.62 A, ≈3.1 W |
+| Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and unmeasured 643235 variation) | 0.62 A headroom → 1 × subtotal + 1 × headroom = 2 × 0.62 A | ≈1.25 A total design budget |
+| **Final external PSU PS1 (brief Q4)** | 5 V × 3 A = 15 W; 3 A / 1.25 A ≈ 2.4× margin | **5 V ≥3 A** |
+
+- ESP32-S3 peak source: Espressif ESP32-S3 datasheet Table 4-6 / ESP32-S3-WROOM-1 datasheet Wi-Fi TX
+  peaks are 340–355 mA at 3.3 V; 0.5 A at 5 V is a conservative planning allowance for radio + CPU +
+  board LDO, not a measurement on our kit.
+- The **final three-motor PSU rating is 5 V ≥3 A** (15 W), barrel/screw-terminal or USB-C input, not
+  a laptop USB port (brief Q4). H4 confirms connector/fuse ratings for the final harness; this is a
+  planning calculation, not a bench result.
+- The amp's class-D switching can draw short transient current spikes above the average; the 470 µF
+  bulk capacitor and local decoupling (section 4.4) supply those locally, and the 3 A rating leaves
+  margin.
+
+### 4.3 Single-motor bring-up power path (USB bus power; owner bench fact 2026-12-18)
+
+Owner hardware facts for H3 (2026-12-18): the ESP32-S3 board is currently **bare**; the owner has
+**no separate bench PSU**; the first single-motor bring-up powers A1 `VIN` from **U1's board `5V`
+pin** (USB bus power) with common GND and **one amp and one motor only**. A current-limited bench
+supply is optional if one becomes available, not required.
+
+| Path | Source | Load allowed | Rules |
+|---|---|---|---|
+| **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `ESP`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
+| Optional bench supply (if available) | Current-limited 5 V supply to U1 `5V` and A1 `VIN`, common GND | One A1 + one M1 for first bring-up | Set 5.0 V and a conservative current limit; use **one** 5 V source at a time (disconnect USB power/back-feed path); no bench measurement gate |
+| **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
+
+USB power cautions and what **not** to do:
+
+- USB 2.0 ports are typically 500 mA class; BLE radio peaks plus amp transients can sag a weak port
+  or long/thin cable. If U1 resets, brownout messages appear, the USB port current-limits, or the
+  amp cuts out, **stop** and use a known-good 5 V source (or current-limited bench supply if
+  available) rather than raising anything.
+- Do **not** run three amps/motors or raise amplitude above the ≤10 % provisional start on USB
+  power. Do **not** connect an external 5 V supply to the `5V` pin while a USB cable is supplying
+  power (two sources/back-feed); use one 5 V source at a time.
+- Do **not** power A1 `VIN` from U1 `3V3` or from a GPIO. Do **not** connect either motor lead to
+  ground, `5V`, or `3V3`.
+- **Future battery direction (not designed here):** a tracked future issue will cover running the
+  amps and ESP32 from a **3.7 V Li-ion battery with BMS** once software/hardware are further along.
+  H3 does not design the battery path; do not power this guide's build from a bare Li-ion cell.
+
+### 4.4 Decoupling placement
+
+- Place the **bulk capacitance (e.g. 470 µF low-ESR, polarity marked)** across the 5 V rail and GND
+  at the amp `VIN` distribution point — for the single-motor build, right next to A1 `VIN`/`GND`
+  where the U1 `5V` lead arrives. Keep its loop to A1 `VIN`/`GND` as short as possible.
+- Place **local ceramic decoupling (10 µF + 0.1 µF)** across A1 `VIN`–`GND`, physically as close as
+  possible to the amplifier board's `VIN` and `GND` pins, with short leads; repeat per amp at M3.
+- Keep the high-current 5 V and ground loop short and separate from the I2S lines; star ground at
+  the supply/bulk cap. Check electrolytic/bulk capacitor polarity before power-on.
+- Keep filterless class-D motor leads short and twisted, away from the I2S clock lines where
+  practical. The voice-coil inductance and plate act as the load; no output LC filter is required
+  by the datasheet.
+
+### 4.5 Logic levels, BTL output rule and assumed straps
+
+- **Logic levels.** BCLK, LRC and DIN are 3.3 V outputs from U1 and connect directly to the
+  MAX98357A digital inputs. **No ESP32-driven amp input exceeds 3.3 V**; never connect a 5 V signal
+  or the `5V` rail to BCLK/LRC/DIN. `SD` and `GAIN` are static strap pins, not ESP32 GPIO-driven
+  inputs: `SD` is tied directly to A1 `VIN` (5 V), the datasheet direct-high `SD_MODE = VDD`
+  condition; `GAIN` is tied to GND (or VIN/float on A2/A3 later) per datasheet Table 7. Do not
+  drive `SD` from a 3.3 V GPIO through a resistor without revisiting the Table 5/7 resistor
+  calculations.
+- **BTL speaker connection rule.** Each MAX98357A output is differential bridge-tied load (BTL).
+  Connect the motor's two leads **only** between that board's `+` and `−` speaker terminals —
+  never either lead to ground, `5V`, `3V3`, or the other board's output. Assign a polarity
+  convention (e.g. red = `+`) and keep it identical for M1–M3; if a motor is wired reversed, note
+  it so software can compensate with a 180° phase offset. Keep the pair short/twisted.
+- **Assumed generic-module straps (H2 closed decision record).** The AliExpress MAX98357A
+  breakouts' on-board `SD`/`GAIN` resistors are unverified and assumed to follow datasheet Table 7 /
+  AN6643 Table 2. No board inspection, trace cutting or resistor measurement is a gate. **F4
+  (issue #15)** runs the empirical channel-isolation test; if A1 selects the wrong channel, follow
+  the step-by-step wrong-channel fallback in section 3 (re-check Table 7 straps; alternate
+  `RLARGE` band GAIN GND/float/VDD → channels 5/6/7 only with matching `tdm8_16` slot-mask/mapping
+  change; otherwise fall back to ADR 0001's two-bus standard-I2S plan).
+- **No DC, no audio input.** These amps are digital-input only; there is no analog path. Firmware
+  must never output DC and frequency starts at 20 Hz; soft start/stop and glides are mandatory
+  (AGENTS.md safety rules).
+
+### 4.6 Single-motor wiring table (U1 + USB/5 V supply + A1 + M1 + decoupling)
+
+This is the complete single-motor wiring for **A1 (motor 1) only**. **The single-motor wiring is
+identical to the TDM-ready wiring** — `SD` tied directly to `VIN`, A1 `GAIN` to `GND` — so **no
+rewire is required at M3**; A2/A3, their GAIN straps and the shared bus are added later (H4/F4) and
+only the firmware backend changes to `tdm8_16`. Motor limits are provisional/unmeasured: start at
+**≤10 % initial digital amplitude** until H5's empirical temperature checks.
+
+| Net / connection | From (U1 / supply) | To (A1 / M1 / decoupling) | Notes / voltage |
+|---|---|---|---|
+| I2S bit clock | U1 left header pin 4 (`4`, GPIO4) | A1 `BCLK` | 3.3 V CMOS; direct |
+| I2S word select | U1 left header pin 5 (`5`, GPIO5) | A1 `LRC` (WS/LRCLK) | 3.3 V CMOS; direct |
+| I2S serial data | U1 left header pin 6 (`6`, GPIO6) | A1 `DIN` | 3.3 V CMOS; U1 → amp; never 5 V |
+| 5 V rail | U1 left header pin 21 (`5V`, net `+5V`) from USB VBUS, **or** external PS1 +5 V (one source at a time) | A1 `VIN`; bulk capacitor `+`; local 10 µF/0.1 µF positive side | 5 V rail (slightly below 5 V on USB through board diode) within MAX98357A 2.5–5.5 V; never `3V3` |
+| Common ground | U1 `GND` (left pin 22, or right pins 1/21/22); USB/PS1 negative | A1 `GND`; bulk capacitor `−`; local decoupling ground; M1 is **not** grounded | Star at supply/bulk cap; keep high-current loop short |
+| `SD` strap | A1 `VIN` node (same 5 V rail) | A1 `SD` directly (no resistor) | Static `SD_MODE = VDD`; not an ESP32 GPIO; assumed generic-module strap, F4 verifies |
+| `GAIN` strap | A1 `GND` (0 Ω) | A1 `GAIN` | Selects TDM channel 0 / std 2-slot left; assumed generic-module strap; wrong-channel fallback §3 |
+| BTL speaker `+` | A1 `+` speaker terminal | M1 lead marked `+` (e.g. red) | Differential; never ground or 5 V |
+| BTL speaker `−` | A1 `−` speaker terminal | M1 other lead (marked `−`) | Differential; never ground or 5 V; keep pair short/twisted |
+| Bulk decoupling | 5 V rail / GND at A1 | 470 µF low-ESR capacitor across A1 `VIN`–`GND` | Polarity marked; placed at distribution point |
+| Local decoupling | 5 V rail / GND at A1 | 10 µF + 0.1 µF ceramic across A1 `VIN`–`GND` | Placed immediately at A1 `VIN`/`GND` pins |
+| USB supply/flashing (not to amp signals) | Host USB port / 5 V USB adapter → U1 USB-C `UART` (CH343) or `ESP` (native USB) | U1 board `+5V` rail via board OR-ing diode | Supplies board and, via U1 `5V` pin, A1 `VIN`; one USB cable/source only |
+| Unused U1 pins | U1 `3V3` (left pins 1–2), `RST`/CHIP_PU (left pin 3), other GPIOs | Not connected to A1/M1 | Leave `3V3` unconnected to amp; no amp input driven >3.3 V |
+
+No amp logic input exceeds 3.3 V: BCLK/LRC/DIN are 3.3 V from U1, and `SD`/`GAIN` are static
+straps tied to A1 `VIN`/GND per datasheet Table 7 (not GPIO signals). No motor lead is grounded;
+the motor connects only between A1 `+` and `−`.
+
+### 4.7 Power-on and single-motor bring-up checklist (H3)
+
+Pre-power visual checks (no multimeter resistance measurements required):
+
+1. **Confirm the setup is bare and single-motor.** U1 is not carrying other wiring; only one amp
+   (A1) and one motor (M1) are connected; A2/A3 are absent. Check every wire against the pin table
+   in section 2.2/2.3 and the wiring table in section 4.6; confirm BCLK→pin 4, LRC→pin 5, DIN→pin 6,
+   `5V`→A1 `VIN`, GND→A1 `GND`, A1 `SD`→A1 `VIN`, A1 `GAIN`→GND.
+2. **Check for shorts and polarity visually.** No stray strands or solder bridges between 5 V and
+   GND, and no bridge between A1 `+` and `−`; bulk capacitor polarity correct; motor leads labelled
+   `+`/`−` matching A1 `+`/`−`; neither motor lead touches GND, 5 V, 3V3 or the opposite speaker
+   terminal. Confirm no amp logic wire is connected to 5 V and A1 is not powered from `3V3`. A
+   physical silkscreen check is optional.
+3. **Confirm the power path and limit.** USB single-motor path: known-good short USB cable and
+   capable USB port/charger into one U1 USB-C port, U1 `5V` pin feeding A1 `VIN`, common GND. If a
+   current-limited bench supply is used, set **5.0 V** and a conservative current limit and isolate
+   the USB power path (never two 5 V sources at once). Do not connect three amps on USB power.
+4. **Configure the bring-up firmware before power.** Use the `std_bringup` profile on GPIO4/5/6,
+   amplitude **≤10 % of full scale** (lowest setting), frequency in the 20–1000 Hz range (e.g.
+   60–65 Hz), a comfortably long fade/ramp (e.g. ≥100 ms; protocol minimum is 20 ms), and output
+   silent at boot/stop. Keep external hands clear of moving parts during first power.
+
+First power and low-amplitude run:
+
+5. **Power U1 with the firmware silent.** Watch the ESP32 boot/log (or LED) and note whether the
+   USB port limits current or U1 resets/browns out. Abort if U1 resets repeatedly, the supply
+   current jumps or trips, anything smells hot/burning, or any component heats unexpectedly.
+6. **Verify silence at boot and on stop.** No motor motion, no click/pop at boot, and A1 should
+   remain cool. If there is immediate motion or a click, power down and re-check firmware/wiring.
+7. **Start the lowest-amplitude sine (≤10 %) briefly.** Confirm M1 vibrates gently and smoothly;
+   check start/stop is faded with no sharp click. If there is no response, power down and check
+   A1 `GAIN`=GND, A1 `SD`=`VIN`, the three I2S wires, and that firmware outputs the left slot
+   (section 3).
+8. **Observe and note expected behaviour.** Motor responds at the configured frequency; changing
+   to a second frequency value changes the felt pitch; only M1 moves; U1 remains stable with no
+   supply brownout or resets. Record any harsh buzz/rattle/coil rubbing as a fault, not normal
+   operation.
+9. **Temperature check after short runs.** After a short run (e.g. 30–60 s) power down and check
+   motor, A1 and U1 by touch for unusual warmth; compare with ambient. Stop if the motor or amp is
+   uncomfortably hot to touch or temperatures keep rising; allow cooling before another run. Do not
+   raise amplitude above ≤10 % until H5 records temperature checks with margin.
+10. **Abort conditions.** Immediately disconnect power (USB/supply) for any of: smoke, burning
+    smell, discoloration, uncomfortably hot motor/amp/board, U1 repeated reset/brownout, USB port
+    shutting down or supply current limit tripping, harsh rattle/buzz/coil rubbing, motor not
+    stopping when commanded or on link loss, or any suspected short/reversed wiring. Do not retry
+    at higher amplitude; find and fix the cause, and record the failed observation.
+11. **Power down before any change.** Never rewire a powered circuit; unplug USB/remove supply and
+    let the bulk capacitor discharge before moving a wire or motor. Re-run the visual checks if
+    wiring changes.
+12. **Record the result.** For the first single-motor bring-up (F1, #12), record the build commit,
+    wiring used (USB single-motor path or optional bench supply), instrument/supply, observations,
+    temperature checks, abort/fix notes and date in the issue comment, and commit any scope
+    captures/photos under `docs/media/F1/` (redact identifying details). H5 temperature runs are
+    recorded in `docs/05-hardware.md` and `docs/media/H5/` with the same fields. Record any
+    breakout-board difference noticed during assembly in the issue comment and section 3.
 
 ## 5. Mechanical interface (planned; ME1/ME2)
 
@@ -158,7 +410,8 @@ unused. Motor 1/A1 only. This exists to prove the chain (F1) and is not the fina
 |---|---|---|
 | Motor DCR, dimensions, polarity | Not measured (H1 closed as not-planned decision record) | Provisional 639897 reference and ≤10 % initial digital amplitude in this file; on-device temperature checks in H5; polarity convention applied at wiring (section 3) |
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
-| Pin map | H3 | Section 2 of this file (WeAct vendor pin docs + esptool-identified module; silkscreen check optional, not a gate) |
+| Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
+| Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
 | Drive ceilings (amplitude %, freq limits, duty) | H5 | This file + firmware limits header (provisional ≤10 % default until H5 temperature checks) |
 | TDM frame scope captures & channel isolation | F4 | docs/media/F4/ + comment |
 | Plate feasibility & pattern catalogue | ME1, ME3 | docs/07-plate-feasibility.md (ME1), docs/08-pattern-catalogue.md (ME3) |
