@@ -98,11 +98,26 @@ v6.1.1 environment (and with Node 22.23.5 on `PATH`). Toolchain pins are recorde
 [docs/03-conventions.md](docs/03-conventions.md); changing one updates this workflow in the same
 PR.
 
+## Web app
+
+The static, no-build web app lives in [`web/`](web/README.md). To run it locally from the repository
+root:
+
+```sh
+python3 -m http.server 8000 --directory web
+```
+
+Then open `http://localhost:8000/` in Chrome or Edge. The deployed app is served over HTTPS from
+GitHub Pages at <https://alexmi256.github.io/BlueWave/>: [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+uploads `web/` unchanged on every push to `main` (and on manual `workflow_dispatch`) with no build
+step or secrets. Repository settings: Pages source is **GitHub Actions** (`build_type=workflow`) and
+the `github-pages` deploy environment allows only the `main` branch; see
+[`web/README.md`](web/README.md) for the one-time settings and deploy details.
+
 ## Links
 
 - Issues and milestones: https://github.com/alexmi256/BlueWave/issues
-- Web app (GitHub Pages, enabled; goes live when the deploy issue lands):
-  https://alexmi256.github.io/BlueWave/
+- Web app (GitHub Pages): https://alexmi256.github.io/BlueWave/
 
 ## License
 
