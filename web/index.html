@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>BlueWave controller</title>
+    <link rel="stylesheet" href="./css/style.css">
+    <script type="module" src="./js/app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div>
+        <h1>BlueWave</h1>
+        <p class="tagline">Web Bluetooth controller for the three-motor wave plate</p>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card" aria-labelledby="connection-heading">
+        <h2 id="connection-heading">Connection</h2>
+        <p id="environment-notice" class="notice" role="status" aria-live="polite">
+          Checking browser support…
+        </p>
+        <div class="actions" role="group" aria-label="Bluetooth connection">
+          <button id="connect-button" type="button" class="primary" disabled>
+            Connect
+          </button>
+          <button id="disconnect-button" type="button" disabled>
+            Disconnect
+          </button>
+        </div>
+        <p
+          id="connection-status"
+          class="connection-status"
+          role="status"
+          aria-live="polite"
+        >
+          Disconnected
+        </p>
+        <p
+          id="connection-notice"
+          class="notice subtle"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+        <p id="error-message" class="error" role="alert" hidden></p>
+        <noscript>
+          <p class="notice">
+            BlueWave needs JavaScript and a browser with Web Bluetooth (Chrome or
+            Edge over HTTPS or localhost). Connect stays disabled without them.
+          </p>
+        </noscript>
+      </section>
+
+      <section class="card" aria-labelledby="device-heading">
+        <h2 id="device-heading">Device information</h2>
+        <dl class="facts">
+          <div>
+            <dt>Device name</dt>
+            <dd id="device-name">Not connected</dd>
+          </div>
+          <div>
+            <dt>Firmware</dt>
+            <dd id="firmware-version">—</dd>
+          </div>
+          <div>
+            <dt>Protocol</dt>
+            <dd id="protocol-version">—</dd>
+          </div>
+          <div>
+            <dt>Fitted motors</dt>
+            <dd id="fitted-motors">—</dd>
+          </div>
+          <div>
+            <dt>Amplitude ceiling</dt>
+            <dd id="amplitude-ceiling">—</dd>
+          </div>
+          <div>
+            <dt>Frequency range</dt>
+            <dd id="frequency-range">—</dd>
+          </div>
+          <div>
+            <dt>Ramp range</dt>
+            <dd id="ramp-range">—</dd>
+          </div>
+          <div>
+            <dt>Lease timeout</dt>
+            <dd id="lease-timeout">—</dd>
+          </div>
+          <div>
+            <dt>Sequence capacity</dt>
+            <dd id="sequence-limit">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="state-heading">
+        <h2 id="state-heading">Device state</h2>
+        <dl class="facts">
+          <div>
+            <dt>Mode</dt>
+            <dd id="device-mode">—</dd>
+          </div>
+          <div>
+            <dt>Lease remaining</dt>
+            <dd id="lease-remaining">—</dd>
+          </div>
+          <div>
+            <dt>Latched device error</dt>
+            <dd id="device-error-code">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="safety-heading">
+        <h2 id="safety-heading">Notes</h2>
+        <p>
+          Live output is leased to this Bluetooth link: if the page disconnects or
+          stops answering, the device ramps all motors to silence. Only a sequence
+          you explicitly started keeps running without the page.
+        </p>
+        <p>
+          The device enforces its own frequency, ramp and amplitude ceilings and
+          reports them above. This page never assumes it can raise them. No
+          pairing or encryption is requested in protocol v1.
+        </p>
+        <p>
+          Control panels are coming in the next issue; this scaffold currently
+          verifies the connection, reads device info/status and shows notifications.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
