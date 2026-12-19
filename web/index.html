@@ -125,12 +125,15 @@
       </section>
 
       <section class="card wide motor-card" aria-labelledby="motor-control-heading">
-        <h2 id="motor-control-heading">Motor 1 live control</h2>
+        <h2 id="motor-control-heading">Motor live control</h2>
         <p class="hint intro">
+          Three independent panels: motor 1 = TDM slot 0, motor 2 = TDM slot 1,
+          motor 3 = TDM slot 2. Panels for slots not fitted in the
+          device-reported hardware profile are disabled and marked not fitted.
           Values are clamped to the reported device limits before sending. Live
           parameter changes are coalesced per motor, latest-wins, at up to 20
-          updates per second with at most one update in flight. The device
-          always enforces its own safety limits.
+          updates per second with at most one update in flight per motor. The
+          device always enforces its own safety limits.
         </p>
         <div id="motor-panels" class="motor-panels"></div>
         <template id="motor-panel-template">
@@ -139,6 +142,7 @@
               <div>
                 <h3 data-role="title" id="motor-panel-title">Motor 1</h3>
                 <p class="panel-slot" data-role="slot">Motor 1 · TDM slot 0</p>
+                <p class="panel-fitted-badge" data-role="fitted-badge" hidden>Not fitted</p>
               </div>
               <p class="panel-state" data-role="state" role="status" aria-live="polite">
                 Disconnected — controls locked; last values kept.
@@ -153,9 +157,9 @@
                   <span data-role="enabled-label">Enable / run motor 1</span>
                 </label>
                 <p class="hint">
-                  Checking keeps the chosen waveform on and asks the device run
-                  latch to run; unchecking sets the waveform to Off while
-                  keeping the stored values.
+                  Checking keeps this motor's chosen waveform on and asks the
+                  device's global run latch to run; unchecking sets this motor's
+                  waveform to Off while keeping the stored values.
                 </p>
               </div>
 

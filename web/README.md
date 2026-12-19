@@ -15,7 +15,7 @@ as committed.
 | `js/errors.js` | Human-readable explanations for every protocol error code and transport failure kind. |
 | `js/store.js` | Tiny synchronous page-state store with subscribers (3-motor state shape). |
 | `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
-| `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts panel 0 (motor 1) only; later issues reuse the same component for indices 1 and 2. |
+| `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts all three panels (motor 1/2/3 ↔ TDM slot 0/1/2) from one template and disables panels absent from the device-reported `active_mask`. |
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
 | `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
@@ -48,27 +48,42 @@ v1. The connect handler calls `navigator.bluetooth.requestDevice` synchronously 
 gesture with `filters: [{ services: [SERVICE_UUID] }]`, discovers Command RX and Status TX, enables
 Status TX notifications before commands, and handles `gattserverdisconnected`.
 
-## Motor panel
+## Motor panels
 
-One reusable panel is rendered for motor 1 (state index 0, TDM slot 0). The store always carries
-all three motors; the same component accepts any index for the later 3-motor layout.
+Three reusable panels are rendered from one template for motor 1 (index 0, TDM slot 0), motor 2
+(index 1, TDM slot 1) and motor 3 (index 2, TDM slot 2). The panels share the single 3-motor store
+and each is labelled with its slot mapping. They lay out as a three-column row on desktop, two
+columns on medium widths and a single stacked column on mobile.
 
+- **Active-slot awareness.** After connecting, the page reads `INFO` and uses the reported
+  `active_mask` (`0x01` for the single-motor bring-up profile, `0x07` for the three-motor TDM
+  profile, or any other valid mask) to enable the fitted panels and disable the others. An
+  unfitted panel is visibly marked **Not fitted**, explains the active mask and slot, keeps its
+  last values visible but read-only, and cannot emit `SET_MOTOR`/`SET_RUN` updates (a queued
+  update for an inactive slot is refused before any command is sent). Reconnecting re-reads
+  `INFO`/`GET_STATUS`, so a profile change updates the panels truthfully.
 - Controls: Enable / run, waveform select (Off, Sine, Triangle, Pulse 50 % square), frequency
   slider + number (Hz), amplitude slider + number (%), phase slider + number (°), and ramp/glide
   slider + number (ms). Units and clamped ranges come from `INFO` when connected (frequency,
   ramp and amplitude ceiling) and protocol defaults before `INFO` is read. Requested amplitude
   stays in the protocol's 0–100 % range; the page shows the firmware's reported
-  `max_amplitude_pct` ceiling and lets the device apply it.
-- Enable / run maps to the protocol without extra wire state: enabling uses the chosen non-off
-  waveform, asks for `SET_RUN(1, ramp_ms)` when needed, and sends `SET_MOTOR`; disabling sends
-  `SET_MOTOR` with `waveform=Off` while retaining the stored frequency/amplitude/phase/ramp.
+  `max_amplitude_pct` ceiling and lets the device apply it. Each panel has unique ids and
+  accessible labels (`motor-1-...`, `motor-2-...`, `motor-3-...`).
+- Enable / run maps to the protocol without extra wire state: enabling uses that motor's chosen
+  non-off waveform, asks for the device's global `SET_RUN(1, ramp_ms)` when needed, and sends
+  `SET_MOTOR` for that motor index; disabling sends `SET_MOTOR` with `waveform=Off` while
+  retaining the stored frequency/amplitude/phase/ramp. The protocol has no separate per-motor run
+  latch, so the panel shows the device-reported global run latch.
 - Input edits are clamped before sending (out-of-range number entries clamp on change/Enter) and
-  coalesced per motor: latest-wins, at most one update in flight and one pending latest value,
-  spaced by at least 50 ms (≤20 updates/s). No queue grows with input events.
+  coalesced independently per motor: each motor keeps its own latest pending value, at most one
+  update in flight per motor and one pending latest value, spaced by at least 50 ms (≤20
+  updates/s per motor). Simultaneous edits on different motors do not block or overwrite each
+  other, and no queue grows with input events.
 - On connect the page reads `INFO` and `GET_STATUS` and renders the device-reported motor values
   and limits. On disconnect controls lock, device info/status clear, and the last panel values
-  stay visible. Device error codes are shown with the protocol name, hex code and plain-language
-  meaning; notifications and command failures surface in the header alert.
+  stay visible. Connection state and errors are single-sourced in the page header; device error
+  codes are shown with the protocol name, hex code and plain-language meaning, and a rejected
+  update rolls back only that motor's panel.
 ## Sequence editor, upload and playback
 
 - Steps are edited as a local document (up to `DeviceInfo.max_sequence_steps`, default 128) with
@@ -236,7 +251,10 @@ flow with a fake navigator, the page-state store and the `initApp` bootstrap pat
 mapping, 3-motor index binding, view-model disabled/preserved states, plain-language error
 mapping, per-motor coalescing (latest-wins, ≤20 Hz, single in-flight, independent slots, cancel),
 encoded live update frames, and template mounting/control event wiring with the minimal fake-DOM
-helper in `tests/web/fake-dom.mjs`. `tests/web/ble.test.mjs` also exercises the mounted panel
+helper in `tests/web/fake-dom.mjs`. `tests/web/motor-panels.test.mjs` covers the three-panel mount
+(unique ids/labels/slot mapping), `active_mask` `0b001`/`0b111` fitted/Not fitted disabling and
+read-only guards, 3-motor ≤20 Hz independent coalescing, per-motor `SET_MOTOR` targeting and the
+`initApp` reconnect mask-change/error/rollback flow. `tests/web/ble.test.mjs` also exercises the mounted panel
 through `initApp` (waveform enable sends `SET_MOTOR` + `SET_RUN`, failed updates roll back to the
 last device-confirmed motor values with a plain-language error, and disconnect clears errors).
 `tests/web/sequence.test.mjs` covers sequence limits/clamping, step add/remove/duplicate/reorder,

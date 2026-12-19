@@ -210,6 +210,32 @@ export function createInitialMotors() {
 }
 
 /**
+ * True when the device-reported active mask says this motor's slot is fitted.
+ * Without device info nothing is assumed fitted (W5/R7).
+ * @param {object|null} info Decoded DeviceInfo (or null before INFO is read)
+ * @param {number} motorIndex 0-based (motor 1 = index 0 = TDM slot 0)
+ */
+export function isMotorFitted(info, motorIndex) {
+  if (
+    !Number.isInteger(motorIndex) ||
+    motorIndex < 0 ||
+    motorIndex >= MOTOR_COUNT
+  ) {
+    throw new RangeError(
+      `motorIndex must be an integer in 0..${MOTOR_COUNT - 1}`,
+    );
+  }
+  if (
+    !info ||
+    typeof info !== 'object' ||
+    !Number.isInteger(info.active_mask)
+  ) {
+    return false;
+  }
+  return (info.active_mask & (1 << motorIndex)) !== 0;
+}
+
+/**
  * Map a GET_STATUS/notification status snapshot to the 3-motor UI state.
  * @param {object|null} status
  * @param {object} [limits]
