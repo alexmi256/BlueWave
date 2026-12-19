@@ -10,6 +10,7 @@
 
 import {
   DEFAULT_MOTOR_PARAMS,
+  LOOP_MODE,
   MOTOR_COUNT,
   MODE,
   OPCODE,
@@ -330,6 +331,7 @@ export function initApp(doc = document) {
   let stopEpoch = 0;
   let uploadToken = null;
   let sequenceBaseline = null;
+  let activeQuickOneShot = null;
 
   function sequenceFingerprint(sequence) {
     try {
@@ -395,6 +397,22 @@ export function initApp(doc = document) {
       patch.globalNotice = '';
     }
     store.setState(patch);
+    if (
+      activeQuickOneShot &&
+      !uploadToken &&
+      status.mode !== MODE.SEQUENCE
+    ) {
+      const finished = activeQuickOneShot;
+      activeQuickOneShot = null;
+      const current = store.getState();
+      if (!current.sequenceUpload?.active) {
+        store.setState({
+          sequenceUpload: createIdleUploadState({
+            message: `Quick pattern “${finished.name}” one-shot ended: device reports ${modeName(status.mode)}; the ONCE step does not loop.`,
+          }),
+        });
+      }
+    }
   }
 
   const coalescer = createLiveUpdateCoalescer({
@@ -746,19 +764,24 @@ export function initApp(doc = document) {
     }
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
     const uploadedSequence = cloneSequence(sequence);
+    const quickOneShot =
+      startAfterCommit && uploadedSequence.loop_mode === LOOP_MODE.ONCE;
     const token = {
       aborted: false,
       phase: 'prepare',
       startAfterCommit,
       patternName,
       patternId,
+      quickOneShot,
       stoppedPlaying: false,
     };
     uploadToken = token;
+    activeQuickOneShot = null;
     const totalSteps = Array.isArray(uploadedSequence.steps)
       ? uploadedSequence.steps.length
       : 0;
     const quickLabel = `Quick pattern “${patternName || 'quick pattern'}”`;
+    const quickNoun = quickOneShot ? 'one-shot' : 'loop';
     store.setState({
       sequenceUpload: createIdleUploadState({
         active: true,
@@ -891,17 +914,36 @@ export function initApp(doc = document) {
           confirmedStatus.mode === MODE.SEQUENCE &&
           confirmedStatus.seq_step_count >= 1,
       );
-      const message = playing
-        ? `${quickLabel} is running: uploaded and committed ${result.stepCount} step(s) (${loopLabel}) and started the loop. Refreshed device status reports SEQUENCE mode; stop it with Stop sequence.`
-        : `${quickLabel} was uploaded and committed (${result.stepCount} step(s), ${loopLabel}) and SEQ_START was acknowledged, but refreshed device status did not report SEQUENCE mode — the loop is not confirmed running.`;
+      const oneShotCompleted = Boolean(
+        quickOneShot &&
+          !playing &&
+          confirmedStatus &&
+          confirmedStatus.seq_loop_mode === LOOP_MODE.ONCE &&
+          confirmedStatus.seq_step_count >= 1,
+      );
+      let message;
+      if (playing && quickOneShot) {
+        message = `${quickLabel} one-shot is running: uploaded and committed ${result.stepCount} step(s) (${loopLabel}) and started the one-shot. Refreshed device status reports SEQUENCE mode; it stops automatically when the ONCE step ends (Stop sequence can end it early).`;
+      } else if (playing) {
+        message = `${quickLabel} is running: uploaded and committed ${result.stepCount} step(s) (${loopLabel}) and started the loop. Refreshed device status reports SEQUENCE mode; stop it with Stop sequence.`;
+      } else if (oneShotCompleted) {
+        message = `${quickLabel} one-shot completed: uploaded and committed ${result.stepCount} step(s) (${loopLabel}) and SEQ_START was acknowledged; refreshed device status reports ${modeName(confirmedStatus.mode)}, so the one-shot ended automatically after the ONCE step.`;
+      } else {
+        message = `${quickLabel} was uploaded and committed (${result.stepCount} step(s), ${loopLabel}) and SEQ_START was acknowledged, but refreshed device status did not report SEQUENCE mode — the ${quickNoun} is not confirmed running.`;
+      }
       const mismatchError =
-        !playing && confirmedStatus
+        !playing && !oneShotCompleted && confirmedStatus
           ? describeError(
               new Error(
-                `${quickLabel} did not report SEQUENCE mode after SEQ_START; the loop is not confirmed running.`,
+                `${quickLabel} did not report SEQUENCE mode after SEQ_START; the ${quickNoun} is not confirmed running.`,
               ),
             )
           : store.getState().error;
+      if (quickOneShot && playing) {
+        activeQuickOneShot = { name: patternName || 'quick pattern' };
+      } else {
+        activeQuickOneShot = null;
+      }
       store.setState({
         sequenceUpload: createIdleUploadState({ message }),
         error: mismatchError ?? null,
@@ -912,6 +954,7 @@ export function initApp(doc = document) {
         confirmedStatus,
         result,
         playing,
+        oneShotCompleted,
       };
     } catch (error) {
       if (uploadToken !== token) return { ok: false, reason: 'stale' };
@@ -920,7 +963,7 @@ export function initApp(doc = document) {
         store.setState({
           sequenceUpload: createIdleUploadState({
             message: startAfterCommit
-              ? `${quickLabel} upload cancelled before commit — the previous active sequence on the device is unchanged; the new loop is not running.${
+              ? `${quickLabel} upload cancelled before commit — the previous active sequence on the device is unchanged; the new ${quickNoun} is not running.${
                   token.stoppedPlaying
                     ? ' The previously playing sequence was stopped before upload.'
                     : ''
@@ -943,15 +986,15 @@ export function initApp(doc = document) {
         let message;
         if (startAfterCommit) {
           if (token.phase === 'stop') {
-            message = `${quickLabel} could not stop the currently playing sequence; nothing was uploaded and the new loop is not running.`;
+            message = `${quickLabel} could not stop the currently playing sequence; nothing was uploaded and the new ${quickNoun} is not running.`;
           } else if (token.phase === 'commit') {
-            message = `${quickLabel} upload failed during atomic commit — the commit result is unconfirmed and the loop is not confirmed running.`;
+            message = `${quickLabel} upload failed during atomic commit — the commit result is unconfirmed and the ${quickNoun} is not confirmed running.`;
           } else if (token.phase === 'start') {
-            message = `${quickLabel} was uploaded and committed, but SEQ_START failed — the loop is not confirmed running.`;
+            message = `${quickLabel} was uploaded and committed, but SEQ_START failed — the ${quickNoun} is not confirmed running.`;
           } else if (token.phase === 'started') {
-            message = `${quickLabel} was uploaded, committed and SEQ_START was acknowledged, but device status refresh was interrupted — the loop is not confirmed running.`;
+            message = `${quickLabel} was uploaded, committed and SEQ_START was acknowledged, but device status refresh was interrupted — the ${quickNoun} is not confirmed running.`;
           } else {
-            message = `${quickLabel} upload failed before commit — the previous active sequence on the device is unchanged; the new loop is not running.${
+            message = `${quickLabel} upload failed before commit — the previous active sequence on the device is unchanged; the new ${quickNoun} is not running.${
               token.stoppedPlaying
                 ? ' The previously playing sequence was stopped before upload.'
                 : ''
@@ -1752,6 +1795,7 @@ export function initApp(doc = document) {
         onDisconnected: () => {
           session = null;
           sequenceBaseline = null;
+          activeQuickOneShot = null;
           stopEpoch += 1;
           coalescer.cancelAll();
           globalCoalescer.cancelAll();

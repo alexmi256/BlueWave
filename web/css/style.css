@@ -664,6 +664,23 @@ input:disabled {
   cursor: not-allowed;
 }
 
+.quick-pattern-card-one-shot {
+  border-color: #c07a00;
+  background: rgba(246, 196, 83, 0.14);
+}
+
+.one-shot-quick-pattern {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--border);
+}
+
+.one-shot-quick-pattern h4 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
 .quick-pattern-hint:empty {
   display: none;
 }

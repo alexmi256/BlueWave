@@ -52,10 +52,13 @@ import {
   removePatternSteps,
 } from './pattern-generator.js';
 import {
+  QUICK_PATTERN_CUSTOMIZE_LABEL,
   QUICK_PATTERN_INFO,
   QuickPatternError,
   generateQuickPattern,
+  getQuickPatternCustomizePrefill,
   getQuickPatternInfo,
+  reportedMaxAmplitudePct,
 } from './quick-patterns.js';
 
 const MOTOR_NUMBER_FIELDS = [
@@ -115,39 +118,94 @@ function limitsKey(state) {
   ].join('|');
 }
 
-/** DOM id for a quick-pattern card's Try loop button. */
-export function quickPatternButtonId(id) {
-  return `sequence-quick-pattern-${String(id).replace(/_/g, '-')}-button`;
+function quickPatternSlug(id) {
+  return String(id).replace(/_/g, '-');
 }
 
-/** Populate quick-pattern cards when the container is present but empty. */
-function populateQuickPatternCards(doc, container) {
-  if (!container || typeof doc.createElement !== 'function') return;
-  const existing = container.children;
-  if (existing && typeof existing.length === 'number' && existing.length > 0) {
-    return;
-  }
-  for (const info of QUICK_PATTERN_INFO) {
-    const card = doc.createElement('article');
-    card.setAttribute('class', 'quick-pattern-card');
-    card.setAttribute('data-quick-pattern-card', info.id);
-    const title = doc.createElement('h4');
-    title.textContent = info.name;
-    const description = doc.createElement('p');
-    description.setAttribute('class', 'hint');
-    description.textContent = info.description;
-    const action = doc.createElement('button');
-    action.type = 'button';
-    action.id = quickPatternButtonId(info.id);
-    action.setAttribute('class', 'secondary');
-    action.setAttribute('data-quick-pattern-action', info.id);
-    action.setAttribute('aria-label', `Try looping quick pattern: ${info.name}`);
-    action.textContent = info.actionLabel;
-    card.appendChild(title);
-    card.appendChild(description);
-    card.appendChild(action);
-    container.appendChild(card);
-  }
+/** DOM id for a quick-pattern card's one-click action button. */
+export function quickPatternButtonId(id) {
+  return `sequence-quick-pattern-${quickPatternSlug(id)}-button`;
+}
+
+/** DOM id for a quick-pattern card's Customize… button. */
+export function quickPatternCustomizeButtonId(id) {
+  return `sequence-quick-pattern-${quickPatternSlug(id)}-customize-button`;
+}
+
+/** DOM id for a quick-pattern card's description/parameter line. */
+export function quickPatternDescriptionId(id) {
+  return `sequence-quick-pattern-${quickPatternSlug(id)}-description`;
+}
+
+function buildQuickPatternCard(doc, info) {
+  const card = doc.createElement('article');
+  card.setAttribute(
+    'class',
+    info.oneShot
+      ? 'quick-pattern-card quick-pattern-card-one-shot'
+      : 'quick-pattern-card',
+  );
+  card.setAttribute('data-quick-pattern-card', info.id);
+  card.setAttribute(
+    'data-quick-pattern-kind',
+    info.oneShot ? 'one-shot' : 'loop',
+  );
+  const title = doc.createElement('h4');
+  title.textContent = info.name;
+  const description = doc.createElement('p');
+  description.id = quickPatternDescriptionId(info.id);
+  description.setAttribute('class', 'hint');
+  description.setAttribute('data-quick-pattern-description', info.id);
+  description.textContent = info.description;
+  const action = doc.createElement('button');
+  action.type = 'button';
+  action.id = quickPatternButtonId(info.id);
+  action.setAttribute('class', 'secondary');
+  action.setAttribute('data-quick-pattern-action', info.id);
+  action.setAttribute(
+    'aria-label',
+    info.oneShot
+      ? `Run max-amplitude one-shot test: ${info.name}`
+      : `Try looping quick pattern: ${info.name}`,
+  );
+  action.textContent = info.actionLabel;
+  const customize = doc.createElement('button');
+  customize.type = 'button';
+  customize.id = quickPatternCustomizeButtonId(info.id);
+  customize.setAttribute('data-quick-pattern-customize', info.id);
+  customize.setAttribute(
+    'aria-label',
+    `Customize quick pattern: ${info.name}`,
+  );
+  customize.textContent = QUICK_PATTERN_CUSTOMIZE_LABEL;
+  card.appendChild(title);
+  card.appendChild(description);
+  card.appendChild(action);
+  card.appendChild(customize);
+  return card;
+}
+
+/** Populate quick-pattern cards when the containers are present but empty. */
+function populateQuickPatternCards(doc, loopContainer, oneShotContainer) {
+  if (typeof doc.createElement !== 'function') return;
+  const populate = (container, infos) => {
+    if (!container) return;
+    const existing = container.children;
+    if (existing && typeof existing.length === 'number' && existing.length > 0) {
+      return;
+    }
+    for (const info of infos) {
+      container.appendChild(buildQuickPatternCard(doc, info));
+    }
+  };
+  populate(
+    loopContainer,
+    QUICK_PATTERN_INFO.filter((info) => !info.oneShot),
+  );
+  populate(
+    oneShotContainer,
+    QUICK_PATTERN_INFO.filter((info) => info.oneShot),
+  );
 }
 
 /** Browser download helper (Blob + temporary anchor, no server involved). */
@@ -280,6 +338,7 @@ export function mountSequenceEditor({
     patternFieldsTwoTone: byId(doc, 'sequence-pattern-fields-two-tone'),
     patternFieldsPing: byId(doc, 'sequence-pattern-fields-ping'),
     patternFieldsPulseTrain: byId(doc, 'sequence-pattern-fields-pulse-train'),
+    patternFieldsHeartbeat: byId(doc, 'sequence-pattern-fields-heartbeat'),
     patternFieldsSwell: byId(doc, 'sequence-pattern-fields-swell'),
     patternToneAHz: byId(doc, 'sequence-pattern-tone-a-hz'),
     patternToneBHz: byId(doc, 'sequence-pattern-tone-b-hz'),
@@ -293,6 +352,14 @@ export function mountSequenceEditor({
     patternPulseOnMs: byId(doc, 'sequence-pattern-pulse-on-ms'),
     patternPulseOffMs: byId(doc, 'sequence-pattern-pulse-off-ms'),
     patternPulseCycles: byId(doc, 'sequence-pattern-pulse-cycles'),
+    patternHeartbeatFrequencyHz: byId(
+      doc,
+      'sequence-pattern-heartbeat-frequency-hz',
+    ),
+    patternHeartbeatOnMs: byId(doc, 'sequence-pattern-heartbeat-on-ms'),
+    patternHeartbeatGapMs: byId(doc, 'sequence-pattern-heartbeat-gap-ms'),
+    patternHeartbeatRestMs: byId(doc, 'sequence-pattern-heartbeat-rest-ms'),
+    patternHeartbeatCycles: byId(doc, 'sequence-pattern-heartbeat-cycles'),
     patternSwellFreqLowHz: byId(doc, 'sequence-pattern-swell-freq-low-hz'),
     patternSwellFreqHighHz: byId(doc, 'sequence-pattern-swell-freq-high-hz'),
     patternSwellUpMs: byId(doc, 'sequence-pattern-swell-up-ms'),
@@ -313,7 +380,9 @@ export function mountSequenceEditor({
     patternMessage: byId(doc, 'sequence-pattern-message'),
     patternAmplitudeHint: byId(doc, 'sequence-pattern-amplitude-hint'),
     quickContainer: byId(doc, 'sequence-quick-patterns'),
+    quickMaxContainer: byId(doc, 'sequence-max-amp-test'),
     quickHint: byId(doc, 'sequence-quick-pattern-hint'),
+    quickMaxHint: byId(doc, 'sequence-max-amp-hint'),
     quickResult: byId(doc, 'sequence-quick-pattern-result'),
     quickResultText: byId(doc, 'sequence-quick-pattern-result-text'),
     quickRestore: byId(doc, 'sequence-quick-pattern-restore-button'),
@@ -323,20 +392,45 @@ export function mountSequenceEditor({
     quickConfirmOk: byId(doc, 'sequence-quick-pattern-confirm-button'),
     quickConfirmCancel: byId(doc, 'sequence-quick-pattern-confirm-cancel-button'),
   };
-  populateQuickPatternCards(doc, els.quickContainer);
+  populateQuickPatternCards(doc, els.quickContainer, els.quickMaxContainer);
   const quickButtons = new Map();
+  const quickCustomizeButtons = new Map();
+  const quickDescriptions = new Map();
   for (const info of QUICK_PATTERN_INFO) {
+    const container = info.oneShot ? els.quickMaxContainer : els.quickContainer;
     let button = byId(doc, quickPatternButtonId(info.id));
     if (
       !button &&
-      els.quickContainer &&
-      typeof els.quickContainer.querySelector === 'function'
+      container &&
+      typeof container.querySelector === 'function'
     ) {
-      button = els.quickContainer.querySelector(
+      button = container.querySelector(
         `[data-quick-pattern-action="${info.id}"]`,
       );
     }
     if (button) quickButtons.set(info.id, button);
+    let customize = byId(doc, quickPatternCustomizeButtonId(info.id));
+    if (
+      !customize &&
+      container &&
+      typeof container.querySelector === 'function'
+    ) {
+      customize = container.querySelector(
+        `[data-quick-pattern-customize="${info.id}"]`,
+      );
+    }
+    if (customize) quickCustomizeButtons.set(info.id, customize);
+    let description = byId(doc, quickPatternDescriptionId(info.id));
+    if (
+      !description &&
+      container &&
+      typeof container.querySelector === 'function'
+    ) {
+      description = container.querySelector(
+        `[data-quick-pattern-description="${info.id}"]`,
+      );
+    }
+    if (description) quickDescriptions.set(info.id, description);
   }
 
   let stepNodes = [];
@@ -826,6 +920,27 @@ export function mountSequenceEditor({
       config.on_ms = sweepNumberInputValue(els.patternPulseOnMs, defaults.on_ms);
       config.off_ms = sweepNumberInputValue(els.patternPulseOffMs, defaults.off_ms);
       config.cycles = sweepNumberInputValue(els.patternPulseCycles, defaults.cycles);
+    } else if (kind === PATTERN_KIND.HEARTBEAT) {
+      config.frequency_hz = sweepNumberInputValue(
+        els.patternHeartbeatFrequencyHz,
+        defaults.frequency_hz,
+      );
+      config.on_ms = sweepNumberInputValue(
+        els.patternHeartbeatOnMs,
+        defaults.on_ms,
+      );
+      config.gap_ms = sweepNumberInputValue(
+        els.patternHeartbeatGapMs,
+        defaults.gap_ms,
+      );
+      config.rest_ms = sweepNumberInputValue(
+        els.patternHeartbeatRestMs,
+        defaults.rest_ms,
+      );
+      config.cycles = sweepNumberInputValue(
+        els.patternHeartbeatCycles,
+        defaults.cycles,
+      );
     } else if (kind === PATTERN_KIND.SWELL) {
       config.frequency_low_hz = sweepNumberInputValue(
         els.patternSwellFreqLowHz,
@@ -862,6 +977,7 @@ export function mountSequenceEditor({
     setHidden(els.patternFieldsTwoTone, kind !== PATTERN_KIND.TWO_TONE);
     setHidden(els.patternFieldsPing, kind !== PATTERN_KIND.PING);
     setHidden(els.patternFieldsPulseTrain, kind !== PATTERN_KIND.PULSE_TRAIN);
+    setHidden(els.patternFieldsHeartbeat, kind !== PATTERN_KIND.HEARTBEAT);
     setHidden(els.patternFieldsSwell, kind !== PATTERN_KIND.SWELL);
     if (els.patternAmplitudeField) {
       els.patternAmplitudeField.hidden = kind === PATTERN_KIND.SWELL;
@@ -884,6 +1000,7 @@ export function mountSequenceEditor({
       els.patternToneBHz,
       els.patternPingFrequencyHz,
       els.patternPulseFrequencyHz,
+      els.patternHeartbeatFrequencyHz,
       els.patternSwellFreqLowHz,
       els.patternSwellFreqHighHz,
     ]) {
@@ -894,12 +1011,16 @@ export function mountSequenceEditor({
     setRange(els.patternPingOffMs, 0, limits.duration_max_ms);
     setRange(els.patternPulseOnMs, limits.duration_min_ms, limits.duration_max_ms);
     setRange(els.patternPulseOffMs, 0, limits.duration_max_ms);
+    setRange(els.patternHeartbeatOnMs, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(els.patternHeartbeatGapMs, 0, limits.duration_max_ms);
+    setRange(els.patternHeartbeatRestMs, 0, limits.duration_max_ms);
     setRange(els.patternSwellUpMs, limits.duration_min_ms, limits.duration_max_ms);
     setRange(els.patternSwellDownMs, limits.duration_min_ms, limits.duration_max_ms);
     for (const input of [
       els.patternTwoToneSteps,
       els.patternPingCycles,
       els.patternPulseCycles,
+      els.patternHeartbeatCycles,
       els.patternSwellStepsUp,
       els.patternSwellStepsDown,
     ]) {
@@ -982,6 +1103,15 @@ export function mountSequenceEditor({
         `total ${result.totalDurationMs} ms`
       );
     }
+    if (result.kind === PATTERN_KIND.HEARTBEAT) {
+      return (
+        `Heartbeat: ${result.cycles} double-tap cycle(s) (${result.pulseCount} taps) · ` +
+        `${result.frequencyHz} Hz on ${result.onMs} ms / gap ${result.gapMs} ms / ` +
+        `on ${result.onMs} ms / rest ${result.restMs} ms · ${result.stepCount} step(s) · ` +
+        `cycle ${result.periodMs} ms (${formatRateHz(result.repetitionRateHz)} cycles/s) · ` +
+        `total ${result.totalDurationMs} ms`
+      );
+    }
     if (result.kind === PATTERN_KIND.SWELL) {
       const freqText =
         result.frequencyLowHz === result.frequencyHighHz
@@ -1013,6 +1143,13 @@ export function mountSequenceEditor({
         `Step ${index + 1} (${result.directions[index]}) — ${result.frequencies[index]} Hz — ` +
         `${result.amplitudes[index]}% — ${step.duration_ms} ms`
       );
+    }
+    if (result.kind === PATTERN_KIND.HEARTBEAT) {
+      const slot =
+        result.cycleSlots[index % result.cycleSlots.length] ?? 'on';
+      return slot === 'off'
+        ? `Step ${index + 1} (off) — off — ${step.duration_ms} ms`
+        : `Step ${index + 1} (on) — ${result.frequencyHz} Hz — ${step.duration_ms} ms`;
     }
     const isOff = result.offMs > 0 && index % 2 === 1;
     return isOff
@@ -1085,7 +1222,58 @@ export function mountSequenceEditor({
     return { result, insertable, message, insertIndex };
   }
 
-  function openPatternDialog() {
+  function setCheckboxValue(el, value) {
+    if (el) el.checked = Boolean(value);
+  }
+
+  function applyPatternPrefill(template, config) {
+    const defaults = PATTERN_DEFAULTS[template] ?? PATTERN_DEFAULTS[PATTERN_KIND.TWO_TONE];
+    const source = config && typeof config === 'object' ? config : defaults;
+    const value = (key) => source[key] ?? defaults[key];
+    setInputValue(els.patternTemplate, template);
+    setCheckboxValue(els.patternMotor1, (source.motors ?? defaults.motors)[0]);
+    setCheckboxValue(els.patternMotor2, (source.motors ?? defaults.motors)[1]);
+    setCheckboxValue(els.patternMotor3, (source.motors ?? defaults.motors)[2]);
+    setInputValue(els.patternWaveform, value('waveform'));
+    if (els.patternAmplitude) {
+      els.patternAmplitude.value = String(value('amplitude_pct'));
+    }
+    setInputValue(els.patternPhase, value('phase_deg'));
+    setInputValue(els.patternRamp, value('ramp_ms'));
+    if (template === PATTERN_KIND.TWO_TONE) {
+      setInputValue(els.patternToneAHz, value('tone_a_hz'));
+      setInputValue(els.patternToneBHz, value('tone_b_hz'));
+      setInputValue(els.patternSwitchMs, value('switch_ms'));
+      setInputValue(els.patternTwoToneSteps, value('steps'));
+    } else if (template === PATTERN_KIND.PING) {
+      setInputValue(els.patternPingFrequencyHz, value('frequency_hz'));
+      setInputValue(els.patternPingOnMs, value('on_ms'));
+      setInputValue(els.patternPingOffMs, value('off_ms'));
+      setInputValue(els.patternPingCycles, value('cycles'));
+    } else if (template === PATTERN_KIND.PULSE_TRAIN) {
+      setInputValue(els.patternPulseFrequencyHz, value('frequency_hz'));
+      setInputValue(els.patternPulseOnMs, value('on_ms'));
+      setInputValue(els.patternPulseOffMs, value('off_ms'));
+      setInputValue(els.patternPulseCycles, value('cycles'));
+    } else if (template === PATTERN_KIND.HEARTBEAT) {
+      setInputValue(els.patternHeartbeatFrequencyHz, value('frequency_hz'));
+      setInputValue(els.patternHeartbeatOnMs, value('on_ms'));
+      setInputValue(els.patternHeartbeatGapMs, value('gap_ms'));
+      setInputValue(els.patternHeartbeatRestMs, value('rest_ms'));
+      setInputValue(els.patternHeartbeatCycles, value('cycles'));
+    } else if (template === PATTERN_KIND.SWELL) {
+      setInputValue(els.patternSwellFreqLowHz, value('frequency_low_hz'));
+      setInputValue(els.patternSwellFreqHighHz, value('frequency_high_hz'));
+      setInputValue(els.patternSwellUpMs, value('up_ms'));
+      setInputValue(els.patternSwellDownMs, value('down_ms'));
+      setInputValue(els.patternSwellStepsUp, value('steps_up'));
+      setInputValue(els.patternSwellStepsDown, value('steps_down'));
+      setInputValue(els.patternSwellAmpMin, value('amp_min_pct'));
+      setInputValue(els.patternSwellAmpMax, value('amp_max_pct'));
+    }
+  }
+
+  function openPatternDialog(options = {}) {
     if (!els.patternDialog) return null;
     const state = store.getState();
     const view = buildSequenceViewModel(state);
@@ -1095,6 +1283,12 @@ export function mountSequenceEditor({
       ? state.sequence.steps.length
       : 0;
     applyPatternLimitsToInputs(limits);
+    if (options && options.prefill) {
+      applyPatternPrefill(
+        options.prefill.template,
+        options.prefill.config,
+      );
+    }
     updatePatternFieldVisibility();
     populatePatternPositions(stepCount, { reset: true });
     patternDialogOpen = true;
@@ -1123,6 +1317,36 @@ export function mountSequenceEditor({
     }
     els.patternDialog.open = false;
     els.patternDialog.hidden = true;
+  }
+
+  function customizeQuickPattern(id) {
+    if (disposed) return null;
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canEditSteps) return null;
+    const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
+    if (!info) {
+      const error = new QuickPatternError(
+        `Unknown quick pattern ${JSON.stringify(id)}.`,
+        { field: 'pattern', patternId: id },
+      );
+      store.setState({ error: describeError(error) });
+      return null;
+    }
+    if (info.oneShot && reportedMaxAmplitudePct(state.deviceInfo) === null) {
+      return null;
+    }
+    let prefill;
+    try {
+      prefill = getQuickPatternCustomizePrefill(id, {
+        deviceInfo: state.deviceInfo,
+      });
+    } catch (err) {
+      store.setState({ error: describeError(err) });
+      return null;
+    }
+    if (!els.patternDialog) return null;
+    return openPatternDialog({ prefill });
   }
 
   function insertCurrentPattern() {
@@ -1249,7 +1473,7 @@ export function mountSequenceEditor({
     els.quickConfirmDialog.hidden = true;
   }
 
-  function quickConfirmMessage(info, view) {
+  function quickConfirmMessage(info, view, ceilingPct) {
     const reasons = [];
     if (view.steps.length > 0) {
       reasons.push(`the editor already contains ${view.steps.length} step(s)`);
@@ -1261,11 +1485,17 @@ export function mountSequenceEditor({
     const stopNote = view.playing
       ? ' The currently playing sequence will be stopped before the new upload.'
       : '';
+    if (info.oneShot) {
+      const ceiling = Number.isInteger(ceilingPct)
+        ? `${ceilingPct}%`
+        : 'the device ceiling';
+      return `Run max amplitude test will replace the editor steps with a single 1 s Pulse 65 Hz step at the device ceiling ${ceiling} and start it ONCE as a one-shot${because}? Burst at bench ceiling ${ceiling} — one-shot; short test only, bench firmware/thermal supervision. It stops automatically when the step ends.${stopNote} Cancel leaves everything untouched.`;
+    }
     return `Try loop will replace the editor steps with “${info.name}”, upload it to the device and start it as a FOREVER loop${because}?${stopNote} Cancel leaves everything untouched.`;
   }
 
-  function openQuickConfirmDialog(id, info, view) {
-    const message = quickConfirmMessage(info, view);
+  function openQuickConfirmDialog(id, info, view, ceilingPct) {
+    const message = quickConfirmMessage(info, view, ceilingPct);
     if (!els.quickConfirmDialog) {
       const confirmFn =
         doc.defaultView && typeof doc.defaultView.confirm === 'function'
@@ -1275,8 +1505,20 @@ export function mountSequenceEditor({
       return confirmFn(message) ? 'confirmed' : 'cancelled';
     }
     pendingQuickPatternId = id;
-    setText(els.quickConfirmTitle, `Replace sequence and start “${info.name}”?`);
+    setText(
+      els.quickConfirmTitle,
+      info.oneShot
+        ? `Run max-amplitude one-shot at ${
+            Number.isInteger(ceilingPct) ? `${ceilingPct}%` : 'device ceiling'
+          }?`
+        : `Replace sequence and start “${info.name}”?`,
+    );
     setText(els.quickConfirmText, message);
+    if (els.quickConfirmOk) {
+      els.quickConfirmOk.textContent = info.oneShot
+        ? 'Replace and run one-shot'
+        : 'Replace and start loop';
+    }
     els.quickConfirmDialog.hidden = false;
     if (typeof els.quickConfirmDialog.showModal === 'function') {
       try {
@@ -1319,13 +1561,20 @@ export function mountSequenceEditor({
     return appResult;
   }
 
+  function quickLoopLabel(generated) {
+    if (generated.sequence.loop_mode === LOOP_MODE.ONCE) {
+      return `ONCE one-shot at ceiling ${generated.config.amplitude_pct}%`;
+    }
+    return 'FOREVER';
+  }
+
   function executeQuickPattern(id) {
     const state = store.getState();
     const view = buildSequenceViewModel(state);
     if (!view.canRunQuickPattern) {
       return { ok: false, reason: view.quickPatternDisabledReason };
     }
-    const info = getQuickPatternInfo(id);
+    const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
     if (!info) {
       const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
         field: 'pattern',
@@ -1334,16 +1583,22 @@ export function mountSequenceEditor({
       store.setState({ error: describeError(error) });
       return { ok: false, error };
     }
+    if (info.oneShot && !view.canRunMaxAmpTest) {
+      return { ok: false, reason: view.maxAmpTestDisabledReason };
+    }
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
     let generated;
     try {
-      generated = generateQuickPattern(id, limits);
+      generated = generateQuickPattern(id, limits, {
+        deviceInfo: state.deviceInfo,
+      });
     } catch (err) {
       store.setState({ error: describeError(err) });
       return { ok: false, error: err };
     }
     const previous = cloneSequence(state.sequence);
     const next = generated.sequence;
+    const loopLabel = quickLoopLabel(generated);
     lastQuickPatternUndo = {
       id,
       name: info.name,
@@ -1354,14 +1609,14 @@ export function mountSequenceEditor({
       next,
       {
         sequenceUpload: createIdleUploadState({
-          message: `Prepared quick pattern “${info.name}” (${generated.stepCount} step(s), FOREVER); uploading and starting…`,
+          message: `Prepared quick pattern “${info.name}” (${generated.stepCount} step(s), ${loopLabel}); uploading and starting…`,
         }),
         error: null,
       },
       {},
     );
     showQuickPatternResult(
-      `Replaced editor steps with quick pattern “${info.name}” (${generated.stepCount} step(s), FOREVER). Use Restore previous steps to bring back the ${previous.steps.length} step(s) that were in the editor before this replacement.`,
+      `Replaced editor steps with quick pattern “${info.name}” (${generated.stepCount} step(s), ${loopLabel}). Use Restore previous steps to bring back the ${previous.steps.length} step(s) that were in the editor before this replacement.`,
     );
 
     let callbackResult = null;
@@ -1370,6 +1625,9 @@ export function mountSequenceEditor({
         callbackResult = onQuickPattern({
           id,
           name: info.name,
+          oneShot: info.oneShot,
+          ceilingPct:
+            info.oneShot ? generated.config.amplitude_pct : null,
           sequence: cloneSequence(next),
         });
         if (callbackResult && typeof callbackResult.then === 'function') {
@@ -1417,7 +1675,7 @@ export function mountSequenceEditor({
     if (!view.canRunQuickPattern) {
       return { ok: false, reason: view.quickPatternDisabledReason };
     }
-    const info = getQuickPatternInfo(id);
+    const info = getQuickPatternInfo(id, { deviceInfo: state.deviceInfo });
     if (!info) {
       const error = new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
         field: 'pattern',
@@ -1426,8 +1684,16 @@ export function mountSequenceEditor({
       store.setState({ error: describeError(error) });
       return { ok: false, error };
     }
-    if (view.playing || view.steps.length > 0) {
-      const decision = openQuickConfirmDialog(id, info, view);
+    if (info.oneShot && !view.canRunMaxAmpTest) {
+      return { ok: false, reason: view.maxAmpTestDisabledReason };
+    }
+    if (info.oneShot || view.playing || view.steps.length > 0) {
+      const decision = openQuickConfirmDialog(
+        id,
+        info,
+        view,
+        view.maxAmplitudeCeilingPct,
+      );
       if (decision === 'opened') return { pending: true, id };
       if (decision !== 'confirmed') return { cancelled: true, id };
     }
@@ -1905,29 +2171,86 @@ export function mountSequenceEditor({
     if (els.stop) {
       els.stop.title = view.canStop ? '' : 'No sequence is playing on the device.';
     }
+    const ceiling = view.maxAmplitudeCeilingPct;
+    for (const infoEntry of QUICK_PATTERN_INFO) {
+      const info = infoEntry.oneShot
+        ? getQuickPatternInfo(infoEntry.id, { ceilingPct: ceiling })
+        : infoEntry;
+      const description = quickDescriptions.get(infoEntry.id);
+      if (description && info) description.textContent = info.description;
+      const customize = quickCustomizeButtons.get(infoEntry.id);
+      if (customize) {
+        const ceilingMissing = infoEntry.oneShot && ceiling === null;
+        const disabled = !view.canEditSteps || ceilingMissing;
+        setDisabled(customize, disabled);
+        customize.setAttribute(
+          'aria-label',
+          `Customize quick pattern: ${infoEntry.name}`,
+        );
+        if (!view.canEditSteps) {
+          customize.title = 'Wait for the current upload to finish.';
+        } else if (ceilingMissing) {
+          customize.title =
+            view.maxAmpTestDisabledReason ||
+            'Waiting for device INFO.max_amplitude_pct before customizing the max-amplitude test.';
+        } else {
+          customize.title = `Open Generate pattern prefilled with the exact “${infoEntry.name}” settings to tweak and insert.`;
+        }
+      }
+    }
     for (const [id, button] of quickButtons) {
-      setDisabled(button, !view.canRunQuickPattern);
-      const info = getQuickPatternInfo(id);
-      if (info) {
+      const meta = QUICK_PATTERN_INFO.find((entry) => entry.id === id);
+      const info = getQuickPatternInfo(id, { ceilingPct: ceiling });
+      const oneShot = Boolean(meta && meta.oneShot);
+      const disabledReason = oneShot
+        ? view.maxAmpTestDisabledReason
+        : view.quickPatternDisabledReason;
+      const canRun = disabledReason === '';
+      setDisabled(button, !canRun);
+      if (oneShot) {
         button.setAttribute(
           'aria-label',
-          `Try looping quick pattern: ${info.name}`,
+          ceiling !== null
+            ? `Run max-amplitude one-shot test at device ceiling ${ceiling}%`
+            : 'Max-amplitude one-shot test unavailable',
         );
+        button.title = canRun
+          ? `Upload and start “${info ? info.name : id}” as a ONCE one-shot at device ceiling ${ceiling}% (asks to confirm the burst; it stops automatically when the step ends; not a loop).`
+          : disabledReason;
+      } else {
+        button.setAttribute(
+          'aria-label',
+          `Try looping quick pattern: ${info ? info.name : id}`,
+        );
+        button.title = canRun
+          ? `Upload and start “${info ? info.name : id}” as a FOREVER loop${
+              view.playing || view.steps.length > 0
+                ? ' (asks to confirm replacing the current sequence)'
+                : ''
+            }.`
+          : disabledReason;
       }
-      button.title = view.canRunQuickPattern
-        ? `Upload and start “${info ? info.name : id}” as a FOREVER loop${
-            view.playing || view.steps.length > 0
-              ? ' (asks to confirm replacing the current sequence)'
-              : ''
-          }.`
-        : view.quickPatternDisabledReason;
     }
-    setText(
-      els.quickHint,
-      view.canRunQuickPattern
-        ? 'Try loop replaces the editor steps, uploads them as a FOREVER loop and starts it on the device (asks first when steps exist or the device is playing). Restore previous steps is offered after replacing.'
-        : view.quickPatternDisabledReason,
-    );
+    if (els.quickMaxHint) {
+      setText(
+        els.quickMaxHint,
+        view.canRunMaxAmpTest
+          ? `ONE-SHOT test at the current device ceiling ${ceiling}% — asks to confirm before replacing steps; not a looping preset.`
+          : `Max amplitude test unavailable: ${view.maxAmpTestDisabledReason}`,
+      );
+    }
+    let quickHintText;
+    if (!view.canRunQuickPattern) {
+      quickHintText = view.quickPatternDisabledReason;
+    } else if (!view.canRunMaxAmpTest) {
+      quickHintText =
+        'Try loop replaces the editor steps, uploads them as a FOREVER loop and starts it on the device (asks first when steps exist or the device is playing). Restore previous steps is offered after replacing. ' +
+        `Max amplitude test disabled: ${view.maxAmpTestDisabledReason}`;
+    } else {
+      quickHintText =
+        'Try loop replaces the editor steps, uploads them as a FOREVER loop and starts it on the device (asks first when steps exist or the device is playing). Customize… opens Generate pattern prefilled with that preset. Max amplitude test is a separate ONCE one-shot at the current device ceiling (asks to confirm; not a loop). Restore previous steps is offered after replacing.';
+    }
+    setText(els.quickHint, quickHintText);
     applyQuickResultDom(view);
     updateStepControls(view);
   }
@@ -2180,6 +2503,11 @@ export function mountSequenceEditor({
     els.patternPulseOnMs,
     els.patternPulseOffMs,
     els.patternPulseCycles,
+    els.patternHeartbeatFrequencyHz,
+    els.patternHeartbeatOnMs,
+    els.patternHeartbeatGapMs,
+    els.patternHeartbeatRestMs,
+    els.patternHeartbeatCycles,
     els.patternSwellFreqLowHz,
     els.patternSwellFreqHighHz,
     els.patternSwellUpMs,
@@ -2246,6 +2574,12 @@ export function mountSequenceEditor({
       }
     });
   }
+  for (const [id, button] of quickCustomizeButtons) {
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
+      customizeQuickPattern(id);
+    });
+  }
   if (els.quickRestore) {
     els.quickRestore.addEventListener('click', () => {
       if (els.quickRestore.disabled) return;
@@ -2293,10 +2627,12 @@ export function mountSequenceEditor({
     openPatternDialog,
     closePatternDialog,
     refreshPatternPreview,
+    customizeQuickPattern,
     insertCurrentPattern,
     removeInsertedPattern,
     undoPatternEdit,
     getPatternPreview: () => currentPatternPreview,
+    quickCustomizeButtons,
     tryQuickPattern,
     confirmQuickPattern,
     cancelQuickPattern,

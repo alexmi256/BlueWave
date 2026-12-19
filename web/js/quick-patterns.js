@@ -1,24 +1,27 @@
 /**
- * One-click looping "Quick patterns" presets for the sequence editor (issue #70).
+ * One-click "Quick patterns" presets for the sequence editor (issues #70/#72).
  *
- * Each preset is a complete FOREVER sequence built from the existing pure
- * pattern generators (no firmware or protocol changes) and validated through
- * the protocol/sequence codec before it can reach the editor or device.
+ * `QUICK_PATTERN_CONFIGS` is the single source of truth for every preset: the
+ * descriptive text, the one-click action, the Generate-pattern prefill for
+ * Customize… and the tests all derive from the same config object. Every
+ * preset is validated through the protocol/sequence codec before it can reach
+ * the editor or device.
  *
- * All presets use Pulse waveform, the default 10 % requested amplitude
- * (within both the production 10 % ceiling and the bench 50 % firmware),
- * 20–250 Hz UI frequencies, a 50 ms ramp, and loop mode FOREVER / loop_count 0.
- * The swell preset stays inside 2–10 % so it is audible/tactile on production
- * firmware without ever requesting more than the default ceiling.
+ * Looping presets use Pulse waveform, 10 % requested amplitude (within both
+ * the production 10 % ceiling and bench firmware), 20–250 Hz UI frequencies,
+ * 50 ms ramps and loop mode FOREVER / loop_count 0. Swell stays inside
+ * 2–10 %. The separate Max amplitude test is a ONCE one-shot whose amplitude
+ * is read dynamically from the connected device's reported
+ * `INFO.max_amplitude_pct`; it is never a looping preset and never hardcodes
+ * 100 %.
  */
 
 import { LOOP_MODE, WAVEFORM } from './protocol.js';
 import {
+  PATTERN_KIND,
   PatternValidationError,
-  generatePingPattern,
-  generatePulseTrainPattern,
-  generateSwellPattern,
-  generateTwoTonePattern,
+  generateHeartbeatPattern,
+  generatePattern,
   resolvePatternLimits,
 } from './pattern-generator.js';
 import { validateSequence } from './sequence-model.js';
@@ -28,104 +31,82 @@ export const QUICK_PATTERN_IDS = Object.freeze({
   TWO_TONE_BEAT: 'two_tone_beat',
   PING_TAP: 'ping_tap',
   PULSE_TRAIN_THROB: 'pulse_train_throb',
+  SLOW_THROB: 'slow_throb',
+  HEARTBEAT: 'heartbeat',
   SWELL: 'swell',
+  MAX_AMP_TEST: 'max_amp_test',
 });
 
 export const QUICK_PATTERN_ACTION_LABEL = 'Try loop';
-
-export const QUICK_PATTERN_INFO = Object.freeze([
-  Object.freeze({
-    id: QUICK_PATTERN_IDS.PULSE_BUZZ,
-    name: 'Pulse buzz',
-    description:
-      '65 Hz Pulse at 10 % for 500 ms, looping continuously until stopped.',
-    actionLabel: QUICK_PATTERN_ACTION_LABEL,
-  }),
-  Object.freeze({
-    id: QUICK_PATTERN_IDS.TWO_TONE_BEAT,
-    name: 'Two-tone beat',
-    description:
-      '60/70 Hz Pulse alternating every 100 ms (20 steps) for a ~10 Hz beat.',
-    actionLabel: QUICK_PATTERN_ACTION_LABEL,
-  }),
-  Object.freeze({
-    id: QUICK_PATTERN_IDS.PING_TAP,
-    name: 'Ping / tap',
-    description:
-      '65 Hz Pulse 80 ms on / 220 ms off for 8 cycles — a distinct tap.',
-    actionLabel: QUICK_PATTERN_ACTION_LABEL,
-  }),
-  Object.freeze({
-    id: QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
-    name: 'Pulse train / throb',
-    description:
-      '65 Hz Pulse 80 ms on / 40 ms off for 20 cycles — a dense throb.',
-    actionLabel: QUICK_PATTERN_ACTION_LABEL,
-  }),
-  Object.freeze({
-    id: QUICK_PATTERN_IDS.SWELL,
-    name: 'Swell',
-    description:
-      '65 Hz Pulse swelling 2 %→10 %→2 % over 800 ms up / 800 ms down (16 steps).',
-    actionLabel: QUICK_PATTERN_ACTION_LABEL,
-  }),
-]);
+export const QUICK_PATTERN_ONE_SHOT_ACTION_LABEL = 'Run one-shot';
+export const QUICK_PATTERN_CUSTOMIZE_LABEL = 'Customize…';
 
 const ALL_MOTORS = Object.freeze([true, true, true]);
 
-export const QUICK_PATTERN_CONFIGS = Object.freeze({
-  [QUICK_PATTERN_IDS.PULSE_BUZZ]: Object.freeze({
-    kind: 'pulse_buzz',
+function loopingConfig(config) {
+  return Object.freeze({
     motors: ALL_MOTORS,
     waveform: WAVEFORM.PULSE,
+    phase_deg: 0,
+    ramp_ms: 50,
+    loop_mode: LOOP_MODE.FOREVER,
+    loop_count: 0,
+    ...config,
+  });
+}
+
+export const QUICK_PATTERN_CONFIGS = Object.freeze({
+  [QUICK_PATTERN_IDS.PULSE_BUZZ]: loopingConfig({
+    kind: PATTERN_KIND.PULSE_TRAIN,
     frequency_hz: 65,
     on_ms: 500,
     off_ms: 0,
     cycles: 1,
     amplitude_pct: 10,
-    phase_deg: 0,
-    ramp_ms: 50,
   }),
-  [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: Object.freeze({
-    kind: 'two_tone',
-    motors: ALL_MOTORS,
-    waveform: WAVEFORM.PULSE,
-    tone_a_hz: 60,
-    tone_b_hz: 70,
-    switch_ms: 100,
-    steps: 20,
+  [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: loopingConfig({
+    kind: PATTERN_KIND.TWO_TONE,
+    tone_a_hz: 50,
+    tone_b_hz: 80,
+    switch_ms: 150,
+    steps: 16,
     amplitude_pct: 10,
-    phase_deg: 0,
-    ramp_ms: 50,
   }),
-  [QUICK_PATTERN_IDS.PING_TAP]: Object.freeze({
-    kind: 'ping',
-    motors: ALL_MOTORS,
-    waveform: WAVEFORM.PULSE,
+  [QUICK_PATTERN_IDS.PING_TAP]: loopingConfig({
+    kind: PATTERN_KIND.PING,
     frequency_hz: 65,
     on_ms: 80,
     off_ms: 220,
     cycles: 8,
     amplitude_pct: 10,
-    phase_deg: 0,
-    ramp_ms: 50,
   }),
-  [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: Object.freeze({
-    kind: 'pulse_train',
-    motors: ALL_MOTORS,
-    waveform: WAVEFORM.PULSE,
+  [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: loopingConfig({
+    kind: PATTERN_KIND.PULSE_TRAIN,
     frequency_hz: 65,
     on_ms: 80,
     off_ms: 40,
     cycles: 20,
     amplitude_pct: 10,
-    phase_deg: 0,
-    ramp_ms: 50,
   }),
-  [QUICK_PATTERN_IDS.SWELL]: Object.freeze({
-    kind: 'swell',
-    motors: ALL_MOTORS,
-    waveform: WAVEFORM.PULSE,
+  [QUICK_PATTERN_IDS.SLOW_THROB]: loopingConfig({
+    kind: PATTERN_KIND.PULSE_TRAIN,
+    frequency_hz: 65,
+    on_ms: 200,
+    off_ms: 250,
+    cycles: 8,
+    amplitude_pct: 10,
+  }),
+  [QUICK_PATTERN_IDS.HEARTBEAT]: loopingConfig({
+    kind: PATTERN_KIND.HEARTBEAT,
+    frequency_hz: 65,
+    on_ms: 60,
+    gap_ms: 80,
+    rest_ms: 350,
+    cycles: 6,
+    amplitude_pct: 10,
+  }),
+  [QUICK_PATTERN_IDS.SWELL]: loopingConfig({
+    kind: PATTERN_KIND.SWELL,
     frequency_low_hz: 65,
     frequency_high_hz: 65,
     up_ms: 800,
@@ -135,12 +116,143 @@ export const QUICK_PATTERN_CONFIGS = Object.freeze({
     amp_min_pct: 2,
     amp_max_pct: 10,
     amplitude_pct: 10,
+  }),
+  [QUICK_PATTERN_IDS.MAX_AMP_TEST]: Object.freeze({
+    kind: PATTERN_KIND.PULSE_TRAIN,
+    motors: ALL_MOTORS,
+    waveform: WAVEFORM.PULSE,
+    frequency_hz: 65,
+    on_ms: 1000,
+    off_ms: 0,
+    cycles: 1,
+    amplitude_pct: null,
+    amplitude_source: 'device_ceiling',
     phase_deg: 0,
     ramp_ms: 50,
+    loop_mode: LOOP_MODE.ONCE,
+    loop_count: 0,
   }),
 });
 
-/** Validation error for an unknown or invalid quick-pattern preset. */
+const QUICK_PATTERN_META = Object.freeze([
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.PULSE_BUZZ,
+    name: 'Pulse buzz',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.TWO_TONE_BEAT,
+    name: 'Two-tone beat',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.PING_TAP,
+    name: 'Ping / tap',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.PULSE_TRAIN_THROB,
+    name: 'Pulse train / throb',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.SLOW_THROB,
+    name: 'Slow throb',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.HEARTBEAT,
+    name: 'Heartbeat',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.SWELL,
+    name: 'Swell',
+    actionLabel: QUICK_PATTERN_ACTION_LABEL,
+    oneShot: false,
+  }),
+  Object.freeze({
+    id: QUICK_PATTERN_IDS.MAX_AMP_TEST,
+    name: 'Max amplitude test',
+    actionLabel: QUICK_PATTERN_ONE_SHOT_ACTION_LABEL,
+    oneShot: true,
+  }),
+]);
+
+/** Extract the reported device ceiling from INFO; null when unavailable. */
+export function reportedMaxAmplitudePct(deviceInfo) {
+  if (!deviceInfo || typeof deviceInfo !== 'object') return null;
+  const ceiling = deviceInfo.max_amplitude_pct;
+  if (!Number.isInteger(ceiling) || ceiling < 1 || ceiling > 100) return null;
+  return ceiling;
+}
+
+/** Looping quick presets (everything except the one-shot max-amplitude test). */
+export const QUICK_PATTERN_LOOP_IDS = Object.freeze(
+  QUICK_PATTERN_META.filter((entry) => !entry.oneShot).map((entry) => entry.id),
+);
+
+export const QUICK_PATTERN_ONE_SHOT_IDS = Object.freeze(
+  QUICK_PATTERN_META.filter((entry) => entry.oneShot).map((entry) => entry.id),
+);
+
+function describeQuickPattern(id, config, ceilingPct) {
+  switch (id) {
+    case QUICK_PATTERN_IDS.PULSE_BUZZ:
+      return `${config.frequency_hz} Hz Pulse at ${config.amplitude_pct} % for ${config.on_ms} ms, looping continuously until stopped.`;
+    case QUICK_PATTERN_IDS.TWO_TONE_BEAT: {
+      const delta = Math.abs(config.tone_b_hz - config.tone_a_hz);
+      return `${config.tone_a_hz}/${config.tone_b_hz} Hz Pulse alternating every ${config.switch_ms} ms (${config.steps} steps, Δ${delta} Hz) at ${config.amplitude_pct} %, looping until stopped.`;
+    }
+    case QUICK_PATTERN_IDS.PING_TAP:
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a distinct tap.`;
+    case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB:
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a dense throb.`;
+    case QUICK_PATTERN_IDS.SLOW_THROB:
+      return `${config.frequency_hz} Hz Pulse ${config.on_ms} ms on / ${config.off_ms} ms off for ${config.cycles} cycles (${config.cycles * 2} steps) at ${config.amplitude_pct} % — a slower, fuller gate.`;
+    case QUICK_PATTERN_IDS.HEARTBEAT:
+      return `${config.frequency_hz} Hz Pulse double tap ${config.on_ms} ms on / ${config.gap_ms} ms off / ${config.on_ms} ms on / ${config.rest_ms} ms off for ${config.cycles} cycles (${config.cycles * 4} steps) at ${config.amplitude_pct} %.`;
+    case QUICK_PATTERN_IDS.SWELL: {
+      const freq =
+        config.frequency_low_hz === config.frequency_high_hz
+          ? `${config.frequency_low_hz} Hz`
+          : `${config.frequency_low_hz}→${config.frequency_high_hz}→${config.frequency_low_hz} Hz`;
+      return `${freq} Pulse swelling ${config.amp_min_pct} %→${config.amp_max_pct} %→${config.amp_min_pct} % over ${config.up_ms} ms up / ${config.down_ms} ms down (${config.steps_up + config.steps_down} steps).`;
+    }
+    case QUICK_PATTERN_IDS.MAX_AMP_TEST:
+      if (Number.isInteger(ceilingPct) && ceilingPct >= 1) {
+        return `Pulse ${config.frequency_hz} Hz, ${config.on_ms / 1000} s one-shot at device ceiling ${ceilingPct} % (ONCE — stops automatically after the step; not a loop).`;
+      }
+      return `Pulse ${config.frequency_hz} Hz, ${config.on_ms / 1000} s one-shot at device ceiling — unavailable: device INFO.max_amplitude_pct has not been read.`;
+    default:
+      return '';
+  }
+}
+
+/**
+ * Quick-pattern info list. Descriptions derive from the config source of
+ * truth; max-amplitude entries can be refreshed with `options.deviceInfo`.
+ */
+export const QUICK_PATTERN_INFO = Object.freeze(
+  QUICK_PATTERN_META.map((meta) =>
+    Object.freeze({
+      ...meta,
+      description: describeQuickPattern(
+        meta.id,
+        QUICK_PATTERN_CONFIGS[meta.id],
+        null,
+      ),
+    }),
+  ),
+);
+
+/** Validation/availability error for a quick-pattern preset. */
 export class QuickPatternError extends Error {
   constructor(message, details = {}) {
     super(message);
@@ -148,54 +260,97 @@ export class QuickPatternError extends Error {
     this.field = details.field ?? null;
     this.patternId = details.patternId ?? null;
     this.errors = Array.isArray(details.errors) ? details.errors : [];
+    this.unavailable = Boolean(details.unavailable);
   }
 }
 
-export function getQuickPatternInfo(id) {
-  return QUICK_PATTERN_INFO.find((entry) => entry.id === id) ?? null;
+function resolveCeilingOption(options = {}) {
+  if (!options || typeof options !== 'object') return null;
+  if (Object.prototype.hasOwnProperty.call(options, 'ceilingPct')) {
+    const value = options.ceilingPct;
+    return Number.isInteger(value) && value >= 1 && value <= 100 ? value : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(options, 'deviceInfo')) {
+    return reportedMaxAmplitudePct(options.deviceInfo);
+  }
+  return undefined;
 }
 
-function generatePresetPattern(id, config, limits) {
-  switch (id) {
-    case QUICK_PATTERN_IDS.PULSE_BUZZ:
-      // Reuse the gated generator with zero off-time and one cycle: exactly one
-      // 500 ms on step, no implicit off step.
-      return generatePulseTrainPattern(config, limits);
-    case QUICK_PATTERN_IDS.TWO_TONE_BEAT:
-      return generateTwoTonePattern(config, limits);
-    case QUICK_PATTERN_IDS.PING_TAP:
-      return generatePingPattern(config, limits);
-    case QUICK_PATTERN_IDS.PULSE_TRAIN_THROB:
-      return generatePulseTrainPattern(config, limits);
-    case QUICK_PATTERN_IDS.SWELL:
-      return generateSwellPattern(config, limits);
+/** Resolve a quick pattern's effective config (ceiling applied for max amp test). */
+export function resolveQuickPatternConfig(id, options = {}) {
+  const base = QUICK_PATTERN_CONFIGS[id];
+  if (!base) {
+    throw new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
+      field: 'pattern',
+      patternId: id,
+    });
+  }
+  if (id !== QUICK_PATTERN_IDS.MAX_AMP_TEST) return base;
+  let ceiling = resolveCeilingOption(options);
+  if (ceiling === undefined) {
+    const limits = options.limits;
+    const raw = limits && typeof limits === 'object' ? limits.amplitude_ceiling_pct : null;
+    ceiling = Number.isInteger(raw) && raw >= 1 && raw <= 100 ? raw : null;
+  }
+  if (ceiling === null) {
+    throw new QuickPatternError(
+      'Max amplitude test is unavailable: device INFO.max_amplitude_pct / ceiling is not available. Connect and read device info before running the one-shot burst.',
+      { field: 'amplitude_pct', patternId: id, unavailable: true },
+    );
+  }
+  return Object.freeze({ ...base, amplitude_pct: ceiling });
+}
+
+export function getQuickPatternInfo(id, options = {}) {
+  const meta = QUICK_PATTERN_META.find((entry) => entry.id === id);
+  if (!meta) return null;
+  const config = QUICK_PATTERN_CONFIGS[id];
+  const ceiling =
+    id === QUICK_PATTERN_IDS.MAX_AMP_TEST
+      ? resolveCeilingOption(options) ?? null
+      : null;
+  return Object.freeze({
+    ...meta,
+    description: describeQuickPattern(id, config, ceiling),
+  });
+}
+
+function generatePresetPattern(config, limits) {
+  switch (config.kind) {
+    case PATTERN_KIND.PULSE_TRAIN:
+    case PATTERN_KIND.PING:
+    case PATTERN_KIND.TWO_TONE:
+    case PATTERN_KIND.SWELL:
+      return generatePattern(config.kind, config, limits);
+    case PATTERN_KIND.HEARTBEAT:
+      return generateHeartbeatPattern(config, limits);
     default:
-      throw new QuickPatternError(
-        `Unknown quick pattern ${JSON.stringify(id)}.`,
-        { field: 'pattern', patternId: id },
+      throw new PatternValidationError(
+        `Unknown quick pattern kind ${JSON.stringify(config.kind)}.`,
+        { field: 'kind' },
       );
   }
 }
 
 /**
- * Build and validate a complete quick-pattern sequence. Generation uses the
- * existing pattern generators and limits (clamping to device limits when
- * needed); the resulting sequence is always FOREVER / loop_count 0 and is
- * validated through `validateSequence` before being returned.
+ * Build and validate a complete quick-pattern sequence. Looping presets use
+ * FOREVER / loop_count 0; the max-amplitude test uses ONCE / loop_count 0 and
+ * reads its amplitude from the reported device info/ceiling (never fixed).
  */
-export function generateQuickPattern(id, limits) {
-  const info = getQuickPatternInfo(id);
+export function generateQuickPattern(id, limits, options = {}) {
+  const info = getQuickPatternInfo(id, options);
   if (!info) {
     throw new QuickPatternError(
-      `Unknown quick pattern ${JSON.stringify(id)}; expected pulse_buzz, two_tone_beat, ping_tap, pulse_train_throb or swell.`,
+      `Unknown quick pattern ${JSON.stringify(id)}; expected pulse_buzz, two_tone_beat, ping_tap, pulse_train_throb, slow_throb, heartbeat, swell or max_amp_test.`,
       { field: 'pattern', patternId: id },
     );
   }
-  const config = QUICK_PATTERN_CONFIGS[id];
   const resolved = resolvePatternLimits(limits);
+  const configOptions = { ...options, limits };
+  const config = resolveQuickPatternConfig(id, configOptions);
   let pattern;
   try {
-    pattern = generatePresetPattern(id, config, limits);
+    pattern = generatePresetPattern(config, limits);
   } catch (err) {
     if (err instanceof PatternValidationError) {
       throw new QuickPatternError(
@@ -207,8 +362,8 @@ export function generateQuickPattern(id, limits) {
   }
 
   const sequence = {
-    loop_mode: LOOP_MODE.FOREVER,
-    loop_count: 0,
+    loop_mode: config.loop_mode,
+    loop_count: config.loop_count,
     steps: pattern.steps,
   };
   const validation = validateSequence(sequence, limits);
@@ -224,19 +379,29 @@ export function generateQuickPattern(id, limits) {
     );
   }
   const normalized = validation.normalized;
-  if (normalized.loop_mode !== LOOP_MODE.FOREVER || normalized.loop_count !== 0) {
+  if (
+    normalized.loop_mode !== config.loop_mode ||
+    normalized.loop_count !== config.loop_count
+  ) {
     throw new QuickPatternError(
-      `Quick pattern “${info.name}” must use FOREVER loop mode with loop_count 0.`,
+      `Quick pattern “${info.name}” must use ${config.loop_mode === LOOP_MODE.ONCE ? 'ONCE' : 'FOREVER'} loop mode with loop_count 0.`,
       { field: 'loop_mode', patternId: id },
     );
   }
+  const infoOptions =
+    id === QUICK_PATTERN_IDS.MAX_AMP_TEST
+      ? { ...options, ceilingPct: config.amplitude_pct }
+      : options;
+  const dynamicInfo = getQuickPatternInfo(id, infoOptions);
   return {
     id,
     name: info.name,
-    description: info.description,
+    description: dynamicInfo.description,
     actionLabel: info.actionLabel,
+    oneShot: info.oneShot,
     sequence: normalized,
     pattern,
+    config,
     steps: normalized.steps,
     stepCount: normalized.steps.length,
     totalDurationMs: pattern.totalDurationMs,
@@ -245,7 +410,100 @@ export function generateQuickPattern(id, limits) {
   };
 }
 
-/** Convenience: return just the validated FOREVER sequence for a preset. */
-export function generateQuickPatternSequence(id, limits) {
-  return generateQuickPattern(id, limits).sequence;
+/** Convenience: return just the validated sequence for a preset. */
+export function generateQuickPatternSequence(id, limits, options = {}) {
+  return generateQuickPattern(id, limits, options).sequence;
+}
+
+/**
+ * Exact Generate-pattern dialog prefill for a quick preset (Customize…).
+ * Returns `{ template, config }` using the same source-of-truth config as the
+ * one-click action and description.
+ */
+export function getQuickPatternCustomizePrefill(id, options = {}) {
+  const info = getQuickPatternInfo(id, options);
+  if (!info) {
+    throw new QuickPatternError(`Unknown quick pattern ${JSON.stringify(id)}.`, {
+      field: 'pattern',
+      patternId: id,
+    });
+  }
+  const config = resolveQuickPatternConfig(id, options);
+  const shared = {
+    motors: [...config.motors],
+    waveform: config.waveform,
+    phase_deg: config.phase_deg,
+    ramp_ms: config.ramp_ms,
+  };
+  switch (config.kind) {
+    case PATTERN_KIND.TWO_TONE:
+      return {
+        template: config.kind,
+        config: {
+          ...shared,
+          tone_a_hz: config.tone_a_hz,
+          tone_b_hz: config.tone_b_hz,
+          switch_ms: config.switch_ms,
+          steps: config.steps,
+          amplitude_pct: config.amplitude_pct,
+        },
+      };
+    case PATTERN_KIND.PING:
+      return {
+        template: config.kind,
+        config: {
+          ...shared,
+          frequency_hz: config.frequency_hz,
+          on_ms: config.on_ms,
+          off_ms: config.off_ms,
+          cycles: config.cycles,
+          amplitude_pct: config.amplitude_pct,
+        },
+      };
+    case PATTERN_KIND.PULSE_TRAIN:
+      return {
+        template: config.kind,
+        config: {
+          ...shared,
+          frequency_hz: config.frequency_hz,
+          on_ms: config.on_ms,
+          off_ms: config.off_ms,
+          cycles: config.cycles,
+          amplitude_pct: config.amplitude_pct,
+        },
+      };
+    case PATTERN_KIND.HEARTBEAT:
+      return {
+        template: config.kind,
+        config: {
+          ...shared,
+          frequency_hz: config.frequency_hz,
+          on_ms: config.on_ms,
+          gap_ms: config.gap_ms,
+          rest_ms: config.rest_ms,
+          cycles: config.cycles,
+          amplitude_pct: config.amplitude_pct,
+        },
+      };
+    case PATTERN_KIND.SWELL:
+      return {
+        template: config.kind,
+        config: {
+          ...shared,
+          frequency_low_hz: config.frequency_low_hz,
+          frequency_high_hz: config.frequency_high_hz,
+          up_ms: config.up_ms,
+          down_ms: config.down_ms,
+          steps_up: config.steps_up,
+          steps_down: config.steps_down,
+          amp_min_pct: config.amp_min_pct,
+          amp_max_pct: config.amp_max_pct,
+        },
+      };
+    default:
+      throw new QuickPatternError(
+        `Quick pattern “${info.name}” has no Generate-pattern prefill.`,
+        { field: 'template', patternId: id },
+      );
+  }
 }
