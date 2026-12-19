@@ -97,12 +97,12 @@ unambiguous.
 |---|---|---|
 | 3V3 output | Left header pins 1–2 (`3V3`, VCC_3V3) | 3.3 V LDO output. Not used to power the amps; do not connect amp `VIN` here |
 | Reset / EN | Left header pin 3 (`RST`, CHIP_PU) | Active-low reset; on-board `RESET` button pulls it low. Avoid as a GPIO |
-| 5 V rail | Left header pin 21 (`5V`, net `+5V`) | Board's +5 V rail from USB VBUS through onboard diodes (D1 from the `UART` USB-C port, D5 from the `ESP` USB-C port on the ESP32S3-A schematic), or external 5 V applied here. Feeds A1 `VIN` in the USB single-motor path; not a GPIO and not named `VIN` |
+| 5 V rail | Left header pin 21 (`5V`, net `+5V`) | Board's +5 V rail from USB VBUS through onboard diodes (D1 from the `UART` USB-C port, D5 from the `USB` USB-C port on the ESP32S3-A schematic, labelled `ESP USB` in the schematic block), or external 5 V applied here. Feeds A1 `VIN` in the USB single-motor path; not a GPIO and not named `VIN` |
 | Ground | Left header pin 22; right header pins 1, 21, 22 (`GND`) | All common ground; connects to A1 `GND`, decoupling returns and supply/USB negative |
 | BOOT button | Right header pin 14 (`0`, GPIO0) | `BOOT` pulls GPIO0 low; enter download mode by holding BOOT, pressing/releasing RESET, then releasing BOOT. Strapping pin |
 | USER key | Right header pin 15 (`45`, GPIO45) | On-board KEY@USER (SW3) with 10 kΩ pull-down to GND; pressing connects to VCC_3V3. Strapping pin, avoid for I2S |
 | USB-UART port | USB-C labelled `UART` (CH343P bridge) | Connects to U0TXD/U0RXD (GPIO43/44) for flashing/serial console; also supplies board VBUS |
-| Native USB port | USB-C labelled `ESP` (ESP32S3-A board drawing) | ESP32-S3 native USB on GPIO19 (D−)/GPIO20 (D+); also supplies board VBUS |
+| Native USB port | USB-C labelled `USB` (ESP32S3-A board drawing; `ESP USB` schematic block) | ESP32-S3 native USB on GPIO19 (D−)/GPIO20 (D+); also supplies board VBUS |
 | On-board RGB LED | Right header pin 16 (`48`, GPIO48) | WS2812B data via 0 Ω R11; powered from +5 V; reserve for status LED, avoid for I2S |
 | On-board red LED | 3V3 rail (hardwired via resistor) | Power indicator only, not a GPIO |
 
@@ -111,7 +111,7 @@ unambiguous.
 - **GPIO35, GPIO36, GPIO37** (right header pins 13, 12, 11): consumed by the octal PSRAM on the
   N16R8 module; do not use.
 - **GPIO26–GPIO32**: module-internal SPI flash; not exposed on the headers.
-- **GPIO19, GPIO20** (right header pins 20, 19): native USB D−/D+ (`ESP` USB-C port); avoid.
+- **GPIO19, GPIO20** (right header pins 20, 19): native USB D−/D+ (`USB` USB-C port); avoid.
 - **GPIO43, GPIO44** (`TX`/`RX`, right header pins 2, 3): UART0 to the CH343P `UART` USB-C
   bridge/flashing/console; avoid.
 - **GPIO0** (right header pin 14): strapping pin and on-board `BOOT` button; do not load or pull.
@@ -234,9 +234,10 @@ bench measurement is required or gated.
 | Transient/start-up/tolerance headroom (100 % of subtotal for in-phase peaks, cable/connector drop and unmeasured 643235 variation) | 0.62 A headroom → 1 × subtotal + 1 × headroom = 2 × 0.62 A | ≈1.25 A total design budget |
 | **Final external PSU PS1 (brief Q4)** | 5 V × 3 A = 15 W; 3 A / 1.25 A ≈ 2.4× margin | **5 V ≥3 A** |
 
-- ESP32-S3 peak source: Espressif ESP32-S3 datasheet Table 4-6 / ESP32-S3-WROOM-1 datasheet Wi-Fi TX
-  peaks are 340–355 mA at 3.3 V; 0.5 A at 5 V is a conservative planning allowance for radio + CPU +
-  board LDO, not a measurement on our kit.
+- ESP32-S3 peak source: Espressif ESP32-S3 Series datasheet v2.2 Tables 5-7/5-8 (Wi-Fi TX peak
+  340 mA, BLE TX peak 335 mA at 3.3 V) and ESP32-S3-WROOM-1 datasheet Tables 6-4/6-5 (355 mA Wi-Fi,
+  344 mA BLE). 0.5 A at 5 V is a conservative planning allowance for radio + CPU + board LDO, not a
+  measurement on our kit.
 - The **final three-motor PSU rating is 5 V ≥3 A** (15 W), barrel/screw-terminal or USB-C input, not
   a laptop USB port (brief Q4). H4 confirms connector/fuse ratings for the final harness; this is a
   planning calculation, not a bench result.
@@ -253,7 +254,7 @@ supply is optional if one becomes available, not required.
 
 | Path | Source | Load allowed | Rules |
 |---|---|---|---|
-| **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `ESP`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
+| **First single-motor bring-up (default owner path)** | USB 5 V bus → U1 USB-C (`UART` or `USB`) → U1 `5V` pin → A1 `VIN` | **One** A1 + **one** M1 only, ≤10 % initial digital amplitude, short runs | Use a known-good short USB cable and capable USB port/charger; add the 470 µF bulk + local decoupling; watch for resets/brownouts; never add A2/A3 or raise amplitude on USB power |
 | Optional bench supply (if available) | Current-limited 5 V supply to U1 `5V` and A1 `VIN`, common GND | One A1 + one M1 for first bring-up | Set 5.0 V and a conservative current limit; use **one** 5 V source at a time (disconnect USB power/back-feed path); no bench measurement gate |
 | **Final three-motor path** | External PS1 5 V ≥3 A to U1 `5V` and A1–A3 `VIN`, common GND (H4 harness) | Three amps/motors per H4 | Brief Q4 default; USB bus power is not sized for three amps or high amplitude |
 
@@ -331,7 +332,7 @@ only the firmware backend changes to `tdm8_16`. Motor limits are provisional/unm
 | BTL speaker `−` | A1 `−` speaker terminal | M1 other lead (marked `−`) | Differential; never ground or 5 V; keep pair short/twisted |
 | Bulk decoupling | 5 V rail / GND at A1 | 470 µF low-ESR capacitor across A1 `VIN`–`GND` | Polarity marked; placed at distribution point |
 | Local decoupling | 5 V rail / GND at A1 | 10 µF + 0.1 µF ceramic across A1 `VIN`–`GND` | Placed immediately at A1 `VIN`/`GND` pins |
-| USB supply/flashing (not to amp signals) | Host USB port / 5 V USB adapter → U1 USB-C `UART` (CH343) or `ESP` (native USB) | U1 board `+5V` rail via board OR-ing diode | Supplies board and, via U1 `5V` pin, A1 `VIN`; one USB cable/source only |
+| USB supply/flashing (not to amp signals) | Host USB port / 5 V USB adapter → U1 USB-C `UART` (CH343) or `USB` (native USB) | U1 board `+5V` rail via board OR-ing diode | Supplies board and, via U1 `5V` pin, A1 `VIN`; one USB cable/source only |
 | Unused U1 pins | U1 `3V3` (left pins 1–2), `RST`/CHIP_PU (left pin 3), other GPIOs | Not connected to A1/M1 | Leave `3V3` unconnected to amp; no amp input driven >3.3 V |
 
 No amp logic input exceeds 3.3 V: BCLK/LRC/DIN are 3.3 V from U1, and `SD`/`GAIN` are static
