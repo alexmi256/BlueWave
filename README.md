@@ -64,6 +64,7 @@ Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specifie
 | [docs/03-conventions.md](docs/03-conventions.md) | tooling, safety, testing, logging and documentation rules |
 | [docs/04-delivery-plan.md](docs/04-delivery-plan.md) | milestones, issue map, critical path, working order |
 | [docs/05-hardware.md](docs/05-hardware.md) | component notes, pin map, TDM channel strapping, power and limits |
+| [docs/protocol.md](docs/protocol.md) | BLE GATT profile, binary framing/chunking, command table, motor parameter model, state/lease rules and hex fixtures |
 | [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
 | [AGENTS.md](AGENTS.md) | the ground rules an agent or contributor reads before changing anything |
 
