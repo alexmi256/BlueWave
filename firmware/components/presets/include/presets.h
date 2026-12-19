@@ -38,6 +38,7 @@ extern "C" {
 /* Result codes match docs/protocol.md section 8 result bytes. */
 typedef enum {
     BW_PRESET_OK = 0x00,
+    BW_PRESET_ERR_BAD_FRAME = 0x01,
     BW_PRESET_ERR_BAD_ARGUMENT = 0x05,
     BW_PRESET_ERR_INVALID_STATE = 0x06,
     BW_PRESET_ERR_PRESET_NOT_FOUND = 0x0B,
@@ -88,6 +89,41 @@ typedef struct {
     uint8_t name_len[BW_MAX_PRESETS];
     char names[BW_MAX_PRESETS][BW_MAX_PRESET_NAME_LEN + 1u];
 } bw_preset_list_t;
+
+#define BW_PRESET_LIST_MAX_DATA 427u
+
+/*
+ * Off-render preset job for the app's NVS worker task: the render/control
+ * task prepares one request without touching NVS, a worker executes it via
+ * bw_preset_job_execute() against its own store, and the render/control task
+ * applies the result at a block boundary.
+ */
+typedef enum {
+    BW_PRESET_JOB_SAVE = 1,
+    BW_PRESET_JOB_LOAD = 2,
+    BW_PRESET_JOB_DELETE = 3,
+    BW_PRESET_JOB_LIST = 4,
+    BW_PRESET_JOB_SET_AUTOPLAY = 5
+} bw_preset_job_kind_t;
+
+typedef struct {
+    uint8_t kind;    /* bw_preset_job_kind_t */
+    uint8_t enabled; /* SET_AUTOPLAY */
+    uint8_t name_len;
+    char name[BW_MAX_PRESET_NAME_LEN + 1u];
+    bw_seq_table_t table; /* SAVE snapshot of the active table */
+} bw_preset_job_request_t;
+
+typedef struct {
+    bw_preset_result_t result;
+    uint8_t has_table;
+    uint8_t autoplay_enabled;
+    uint16_t data_len;
+    union {
+        bw_seq_table_t table; /* LOAD decoded active table */
+        uint8_t data[BW_PRESET_LIST_MAX_DATA]; /* LIST response data */
+    } payload;
+} bw_preset_job_result_t;
 
 /* CRC-16/CCITT-FALSE (same parameters as protocol section 3). */
 uint16_t bw_preset_crc16(const uint8_t *data, size_t len);
@@ -168,6 +204,14 @@ bool bw_preset_list_encode(const bw_preset_list_t *list, uint8_t *out,
 bw_preset_result_t bw_preset_store_boot(
     bw_preset_store_t *store, bw_seq_table_t *table_out,
     uint8_t *autoplay_enabled_out);
+
+/*
+ * Execute one prepared preset job against *store. Intended for a dedicated
+ * storage worker task (NVS I/O must stay off the audio/render task).
+ */
+void bw_preset_job_execute(bw_preset_store_t *store,
+                           const bw_preset_job_request_t *request,
+                           bw_preset_job_result_t *result);
 
 #ifdef __cplusplus
 }

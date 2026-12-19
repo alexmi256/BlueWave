@@ -560,6 +560,152 @@ static void execute_preset_command(bw_exec_t *exec,
     }
 }
 
+static void copy_preset_name(const bw_proto_command_t *command,
+                             bw_preset_job_request_t *request)
+{
+    const char *name;
+    uint8_t len;
+    if (command->opcode == BW_OP_SET_AUTOPLAY) {
+        name = command->args.set_autoplay.name;
+        len = command->args.set_autoplay.name_len;
+    } else {
+        name = command->args.preset.name;
+        len = command->args.preset.name_len;
+    }
+    request->name_len = len;
+    if (len > 0u) {
+        memcpy(request->name, name, len);
+    }
+    request->name[len] = '\0';
+}
+
+bool bw_exec_begin_preset_job(bw_exec_t *exec,
+                              const bw_proto_command_t *command,
+                              bw_preset_job_request_t *request,
+                              bw_exec_result_t *immediate)
+{
+    if (exec == NULL || command == NULL || request == NULL ||
+        immediate == NULL) {
+        return false;
+    }
+    memset(immediate, 0, sizeof(*immediate));
+    immediate->result = BW_ERR_OK;
+    memset(request, 0, sizeof(*request));
+    copy_preset_name(command, request);
+
+    switch (command->opcode) {
+    case BW_OP_SAVE_PRESET:
+        if (exec->sequencer.active.step_count == 0u) {
+            finish_preset_mutation(exec, immediate,
+                                   BW_PRESET_ERR_INVALID_STATE);
+            return false;
+        }
+        request->kind = (uint8_t)BW_PRESET_JOB_SAVE;
+        request->table = exec->sequencer.active;
+        return true;
+
+    case BW_OP_LOAD_PRESET:
+        if (exec->mode == BW_MODE_SEQUENCE) {
+            finish_preset_mutation(exec, immediate,
+                                   BW_PRESET_ERR_INVALID_STATE);
+            return false;
+        }
+        request->kind = (uint8_t)BW_PRESET_JOB_LOAD;
+        return true;
+
+    case BW_OP_DELETE_PRESET:
+        request->kind = (uint8_t)BW_PRESET_JOB_DELETE;
+        return true;
+
+    case BW_OP_LIST_PRESETS:
+        request->kind = (uint8_t)BW_PRESET_JOB_LIST;
+        return true;
+
+    case BW_OP_SET_AUTOPLAY:
+        request->kind = (uint8_t)BW_PRESET_JOB_SET_AUTOPLAY;
+        request->enabled = command->args.set_autoplay.enabled;
+        return true;
+
+    default:
+        immediate->result = BW_ERR_UNKNOWN_OPCODE;
+        return false;
+    }
+}
+
+void bw_exec_apply_preset_job_result(bw_exec_t *exec,
+                                     const bw_preset_job_request_t *request,
+                                     const bw_preset_job_result_t *result,
+                                     bw_exec_result_t *out)
+{
+    if (exec == NULL || request == NULL || result == NULL || out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->result = BW_ERR_OK;
+    bw_preset_result_t r = result->result;
+
+    switch (request->kind) {
+    case BW_PRESET_JOB_SAVE:
+        finish_preset_mutation(exec, out, r);
+        return;
+
+    case BW_PRESET_JOB_LOAD:
+        if (r == BW_PRESET_OK) {
+            if (!result->has_table) {
+                r = BW_PRESET_ERR_PRESET_INVALID;
+            } else {
+                bw_seq_result_t lr = bw_sequencer_load_active(
+                    &exec->sequencer, &result->payload.table);
+                r = (bw_preset_result_t)lr;
+            }
+        }
+        finish_preset_mutation(exec, out, r);
+        return;
+
+    case BW_PRESET_JOB_DELETE:
+        if (r == BW_PRESET_OK) {
+            exec->autoplay_enabled =
+                result->autoplay_enabled != 0u ? 1u : 0u;
+        }
+        finish_preset_mutation(exec, out, r);
+        return;
+
+    case BW_PRESET_JOB_LIST:
+        if (r != BW_PRESET_OK) {
+            uint8_t before = exec->error_code;
+            exec->error_code = (uint8_t)r;
+            out->result = (uint8_t)r;
+            out->data_len = 0u;
+            out->state_changed = exec->error_code != before;
+            return;
+        }
+        if (result->data_len > sizeof(out->data)) {
+            out->result = BW_ERR_BAD_FRAME;
+            out->data_len = 0u;
+            return;
+        }
+        out->result = BW_ERR_OK;
+        out->data_len = result->data_len;
+        if (result->data_len > 0u) {
+            memcpy(out->data, result->payload.data, result->data_len);
+        }
+        out->state_changed = false;
+        return;
+
+    case BW_PRESET_JOB_SET_AUTOPLAY:
+        if (r == BW_PRESET_OK) {
+            exec->autoplay_enabled =
+                result->autoplay_enabled != 0u ? 1u : 0u;
+        }
+        finish_preset_mutation(exec, out, r);
+        return;
+
+    default:
+        out->result = BW_ERR_UNKNOWN_OPCODE;
+        return;
+    }
+}
+
 bool bw_exec_handle_command(bw_exec_t *exec,
                             const bw_proto_command_t *command,
                             uint32_t uptime_ms, bool lease_active,

@@ -171,9 +171,15 @@ channel) and changes only `i2s_out` plus wiring, not the protocol, synth or web 
   payload and wears across pages. Each write uses `nvs_set_blob` + `nvs_commit` before replying
   `OK`; overwrite/delete/storage-failure paths keep the previous blob and setting intact (best-effort
   rollback on metadata failure).
-- **Boot autoplay.** After `nvs_flash_init` the app opens `bw_presets` and the render task calls
-  `bw_control_boot()` before its first render block. If autoplay is enabled, the named blob is fully
-  validated (magic, version, length, CRC, name, loop metadata and every step field) before the
+- **Render-task isolation.** `app_main` opens `bw_presets` and runs boot validation on the main
+  task before the audio/render task exists. After boot, BLE preset commands are prepared by the
+  control path without touching NVS, handed to a dedicated preset worker task over non-blocking
+  queues, and applied (response + active table/autoplay/status update) at a later render block
+  boundary. The render task therefore never performs flash/NVS I/O; only non-preset command
+  handling and audio rendering run there.
+- **Boot autoplay.** After `nvs_flash_init` the app opens `bw_presets` and runs `bw_control_boot()`
+  on the main task before the audio/render task starts. If autoplay is enabled, the named blob is
+  fully validated (magic, version, length, CRC, name, loop metadata and every step field) before the
   active table is written (no full-table stack copy; validation completes before any write) and
   playback starts with step-0 ramps. On missing/corrupt/wrong-version data or storage read failure
   the synth is never touched, mode stays `IDLE`, `Status.flags.autoplay_enabled` still reflects the

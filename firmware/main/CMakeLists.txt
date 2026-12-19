@@ -5,7 +5,7 @@ endif()
 
 set(bw_main_srcs "app_main.c" "bringup_synth.c")
 if(BW_APP_MODE STREQUAL "ble")
-    list(APPEND bw_main_srcs "control.c")
+    list(APPEND bw_main_srcs "control.c" "preset_worker.c")
 endif()
 
 idf_component_register(

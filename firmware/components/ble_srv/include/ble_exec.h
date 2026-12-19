@@ -91,6 +91,24 @@ bool bw_exec_handle_command(bw_exec_t *exec,
                             bw_exec_result_t *out);
 
 /*
+ * Async preset split for the app's storage worker: begin prepares a job
+ * request without touching the preset backend. Returns true when the caller
+ * must submit *request and later call bw_exec_apply_preset_job_result(); it
+ * returns false when the command completed immediately (e.g. SAVE with no
+ * active table, LOAD while SEQUENCE) with the response in *immediate.
+ */
+bool bw_exec_begin_preset_job(bw_exec_t *exec,
+                              const bw_proto_command_t *command,
+                              bw_preset_job_request_t *request,
+                              bw_exec_result_t *immediate);
+
+/* Apply a completed preset job result at a render block boundary. */
+void bw_exec_apply_preset_job_result(bw_exec_t *exec,
+                                     const bw_preset_job_request_t *request,
+                                     const bw_preset_job_result_t *result,
+                                     bw_exec_result_t *out);
+
+/*
  * Link/lease safety hook called once per render block. On loss of the live
  * lease (disconnect or heartbeat expiry) while mode=LIVE, ramps all motors to
  * silence over SILENCE_RAMP_MS and moves to IDLE, preserving stored targets.

@@ -14,6 +14,7 @@
 #include "control.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
+#include "preset_worker.h"
 #include "presets_nvs.h"
 #endif
 
@@ -21,6 +22,9 @@ static const char *TAG = "bw.app";
 static const char *I2S_TAG = "bw.i2s";
 #ifdef BW_APP_MODE_BLE
 static const char *NVS_TAG = "bw.nvs";
+static bw_control_t s_control;
+static bw_presets_nvs_t s_presets_nvs;
+static bw_preset_worker_t s_preset_worker;
 #endif
 
 /* 10 ms render block at 16 kHz; control updates apply between blocks. */
@@ -72,7 +76,6 @@ static uint32_t app_now_ms(void)
 static void render_task(void *arg)
 {
     i2s_chan_handle_t tx_handle = (i2s_chan_handle_t)arg;
-    static bw_control_t control;
     static bw_ble_event_t event;
     static uint8_t response[BW_MAX_FRAME_LEN];
     static uint8_t notification[BW_PROTO_STATUS_LEN +
@@ -81,47 +84,39 @@ static void render_task(void *arg)
     static int16_t scratch1[BW_RENDER_BLOCK_SAMPLES];
     static int16_t scratch2[BW_RENDER_BLOCK_SAMPLES];
 
-    static bw_presets_nvs_t presets_nvs;
-    esp_err_t perr = bw_presets_nvs_open(&presets_nvs);
-    if (perr != ESP_OK) {
-        ESP_LOGE(NVS_TAG, "preset namespace open failed: %s",
-                 esp_err_to_name(perr));
-    }
-    bw_control_config_t cfg = {
-        .fw_major = BLUEWAVE_VERSION_MAJOR,
-        .fw_minor = BLUEWAVE_VERSION_MINOR,
-        .fw_patch = BLUEWAVE_VERSION_PATCH,
-        .active_mask = BW_BRINGUP_ACTIVE_MASK,
-        .preset_backend = bw_presets_nvs_iface(&presets_nvs),
-    };
-    bw_control_init(&control, &cfg);
-    (void)bw_control_boot(&control);
-    if (control.exec.error_code != (uint8_t)BW_ERR_OK) {
-        ESP_LOGE(NVS_TAG,
-                 "boot autoplay failed mode=%u autoplay=%u error=%u; "
-                 "motors silent",
-                 (unsigned)control.exec.mode,
-                 (unsigned)control.exec.autoplay_enabled,
-                 (unsigned)control.exec.error_code);
-    } else {
-        ESP_LOGI(NVS_TAG, "boot ok mode=%u autoplay=%u",
-                 (unsigned)control.exec.mode,
-                 (unsigned)control.exec.autoplay_enabled);
-    }
-
     for (;;) {
         uint32_t now_ms = app_now_ms();
         bw_ble_link_state_t link;
         ble_srv_get_link_state(&link);
-        bw_control_sync_link(&control, link.connected,
+        bw_control_sync_link(&s_control, link.connected,
                              link.notifications_enabled, link.epoch, now_ms);
+
+        bool response_slot = ble_srv_can_enqueue_response();
+        /* Apply a completed off-render preset job at this block boundary.
+         * When disconnected, still consume the result so the worker queue
+         * drains, but drop its response. */
+        if (bw_control_preset_busy(&s_control) &&
+            (response_slot || !link.connected)) {
+            size_t preset_len = 0u;
+            if (bw_control_poll_preset_result(&s_control, response,
+                                              sizeof(response),
+                                              &preset_len)) {
+                if (link.connected && preset_len > 0u) {
+                    if (!ble_srv_enqueue_response(response, preset_len)) {
+                        ESP_LOGE(TAG, "response queue rejected frame");
+                    }
+                    response_slot = ble_srv_can_enqueue_response();
+                }
+            }
+        }
 
         /* Drain BLE transport events and apply at this block boundary. When
          * disconnected, discard stale events; when connected, only pop an
          * event while the response queue has a free slot so a RESPONSE can
-         * never be dropped. */
-        bool response_slot = ble_srv_can_enqueue_response();
-        while (!link.connected || response_slot) {
+         * never be dropped. While a preset job is in flight, leave further
+         * commands queued to preserve response ordering. */
+        while (!bw_control_preset_busy(&s_control) &&
+               (!link.connected || response_slot)) {
             if (!ble_srv_receive_event(&event, 0)) {
                 break;
             }
@@ -132,7 +127,7 @@ static void render_task(void *arg)
             if (event.type == BW_BLE_EVENT_RX_FRAME) {
                 size_t response_len = 0u;
                 if (bw_control_process_frame(
-                        &control, event.frame, event.frame_len, now_ms,
+                        &s_control, event.frame, event.frame_len, now_ms,
                         response, sizeof(response), &response_len) ==
                         (uint8_t)BW_ERR_OK &&
                     response_len > 0u) {
@@ -144,8 +139,8 @@ static void render_task(void *arg)
             } else if (event.type == BW_BLE_EVENT_CHUNK_ERROR) {
                 size_t response_len = 0u;
                 if (bw_control_process_chunk_error(
-                        &control, event.error_code, event.has_seq, event.seq,
-                        event.has_opcode, event.opcode, response,
+                        &s_control, event.error_code, event.has_seq,
+                        event.seq, event.has_opcode, event.opcode, response,
                         sizeof(response), &response_len) ==
                         (uint8_t)BW_ERR_OK &&
                     response_len > 0u) {
@@ -160,16 +155,16 @@ static void render_task(void *arg)
             }
         }
 
-        bw_control_tick(&control, now_ms);
+        bw_control_tick(&s_control, now_ms);
 
         size_t notify_len = 0u;
-        if (bw_control_poll_status(&control, now_ms, notification,
+        if (bw_control_poll_status(&s_control, now_ms, notification,
                                    sizeof(notification), &notify_len)) {
             (void)ble_srv_enqueue_status(notification, notify_len);
         }
 
         int16_t *channels[BW_SYNTH_VOICES] = {left, scratch1, scratch2};
-        bw_control_render(&control, channels, BW_RENDER_BLOCK_SAMPLES);
+        bw_control_render(&s_control, channels, BW_RENDER_BLOCK_SAMPLES);
         size_t bytes_written = 0u;
         esp_err_t err = i2s_channel_write(tx_handle, left, sizeof(left),
                                           &bytes_written, portMAX_DELAY);
@@ -193,6 +188,48 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    /* NVS open and boot autoplay validation happen here on the main task
+     * before the audio/render task exists; subsequent preset commands go to
+     * the dedicated worker task so the render task never performs NVS I/O. */
+    esp_err_t perr = bw_presets_nvs_open(&s_presets_nvs);
+    if (perr != ESP_OK) {
+        ESP_LOGE(NVS_TAG, "preset namespace open failed: %s",
+                 esp_err_to_name(perr));
+    }
+    const bw_preset_backend_t *preset_backend =
+        bw_presets_nvs_iface(&s_presets_nvs);
+    esp_err_t werr =
+        bw_preset_worker_start(&s_preset_worker, preset_backend);
+    if (werr != ESP_OK) {
+        ESP_LOGE(NVS_TAG, "preset worker start failed: %s",
+                 esp_err_to_name(werr));
+    }
+
+    bw_control_config_t cfg = {
+        .fw_major = BLUEWAVE_VERSION_MAJOR,
+        .fw_minor = BLUEWAVE_VERSION_MINOR,
+        .fw_patch = BLUEWAVE_VERSION_PATCH,
+        .active_mask = BW_BRINGUP_ACTIVE_MASK,
+        .preset_backend = preset_backend,
+        .preset_ctx = &s_preset_worker,
+        .preset_submit = bw_preset_worker_submit,
+        .preset_poll = bw_preset_worker_poll,
+    };
+    bw_control_init(&s_control, &cfg);
+    (void)bw_control_boot(&s_control);
+    if (s_control.exec.error_code != (uint8_t)BW_ERR_OK) {
+        ESP_LOGE(NVS_TAG,
+                 "boot autoplay failed mode=%u autoplay=%u error=%u; "
+                 "motors silent",
+                 (unsigned)s_control.exec.mode,
+                 (unsigned)s_control.exec.autoplay_enabled,
+                 (unsigned)s_control.exec.error_code);
+    } else {
+        ESP_LOGI(NVS_TAG, "boot ok mode=%u autoplay=%u",
+                 (unsigned)s_control.exec.mode,
+                 (unsigned)s_control.exec.autoplay_enabled);
+    }
 
     i2s_chan_handle_t tx_handle = init_std_bringup_i2s();
     BaseType_t ok = xTaskCreate(render_task, "bw_render", 8192, tx_handle,

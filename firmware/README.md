@@ -102,7 +102,9 @@ exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-te
 
 Presets are stored in the dedicated NVS namespace `bw_presets`: `slot00`..`slot15` hold the
 BWP1-format blobs (versioned, length-checked, CRC-16 protected; max 3366 B each) and `autoplay`
-holds the versioned+CRC enabled flag and name. The partition table reserves 256 KiB for NVS
+holds the versioned+CRC enabled flag and name. Boot opens/reads NVS on the main task before the
+audio task exists; subsequent BLE preset commands run on a dedicated `bw_presets` worker task so
+the audio/render task never performs flash/NVS I/O. The partition table reserves 256 KiB for NVS
 (`partitions.csv`), documented with the budget in `docs/02-architecture.md` §3.6. For a
 corrupt-blob bench check, configure with `idf.py -DBW_TEST_CORRUPT_AUTOPLAY_BLOB=ON build` (project
 option in `CMakeLists.txt`) to flip the stored CRC on every NVS slot read; boot must then stay

@@ -24,8 +24,22 @@ typedef struct {
     int fail_erase_slot;
     bool fail_read_autoplay;
     bool fail_write_autoplay;
+    unsigned read_slot_calls;
+    unsigned write_slot_calls;
+    unsigned erase_slot_calls;
+    unsigned read_autoplay_calls;
+    unsigned write_autoplay_calls;
     bw_preset_backend_t backend;
 } bw_fake_presets_t;
+
+static inline void bw_fake_presets_reset_calls(bw_fake_presets_t *f)
+{
+    f->read_slot_calls = 0u;
+    f->write_slot_calls = 0u;
+    f->erase_slot_calls = 0u;
+    f->read_autoplay_calls = 0u;
+    f->write_autoplay_calls = 0u;
+}
 
 static inline void bw_fake_presets_init(bw_fake_presets_t *f)
 {
@@ -44,6 +58,7 @@ static inline bw_preset_io_result_t bw_fake_read_slot(
         out_len == NULL) {
         return BW_PRESET_IO_ERROR;
     }
+    f->read_slot_calls++;
     if (f->fail_read_slot == (int)slot ||
         f->fail_read_slot == BW_FAKE_FAIL_ALL) {
         return BW_PRESET_IO_ERROR;
@@ -67,6 +82,7 @@ static inline bw_preset_io_result_t bw_fake_write_slot(
         len > BW_PRESET_BLOB_MAX_LEN) {
         return BW_PRESET_IO_ERROR;
     }
+    f->write_slot_calls++;
     if (f->fail_write_slot == (int)slot ||
         f->fail_write_slot == BW_FAKE_FAIL_ALL) {
         return BW_PRESET_IO_ERROR;
@@ -84,6 +100,7 @@ static inline bw_preset_io_result_t bw_fake_erase_slot(void *ctx,
     if (f == NULL || slot >= BW_MAX_PRESETS) {
         return BW_PRESET_IO_ERROR;
     }
+    f->erase_slot_calls++;
     if (f->fail_erase_slot == (int)slot ||
         f->fail_erase_slot == BW_FAKE_FAIL_ALL) {
         return BW_PRESET_IO_ERROR;
@@ -104,6 +121,7 @@ static inline bw_preset_io_result_t bw_fake_read_autoplay(
     if (f == NULL || enabled == NULL || name == NULL || name_len == NULL) {
         return BW_PRESET_IO_ERROR;
     }
+    f->read_autoplay_calls++;
     if (f->fail_read_autoplay) {
         return BW_PRESET_IO_ERROR;
     }
@@ -123,6 +141,7 @@ static inline bw_preset_io_result_t bw_fake_write_autoplay(
     if (f == NULL || enabled > 1u || name_len > BW_MAX_PRESET_NAME_LEN) {
         return BW_PRESET_IO_ERROR;
     }
+    f->write_autoplay_calls++;
     if (f->fail_write_autoplay) {
         return BW_PRESET_IO_ERROR;
     }

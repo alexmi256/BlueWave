@@ -692,6 +692,74 @@ bool bw_preset_list_encode(const bw_preset_list_t *list, uint8_t *out,
     return true;
 }
 
+void bw_preset_job_execute(bw_preset_store_t *store,
+                           const bw_preset_job_request_t *request,
+                           bw_preset_job_result_t *result)
+{
+    if (result == NULL) {
+        return;
+    }
+    memset(result, 0, sizeof(*result));
+    result->result = BW_PRESET_ERR_BAD_ARGUMENT;
+    if (store == NULL || request == NULL) {
+        return;
+    }
+
+    switch (request->kind) {
+    case BW_PRESET_JOB_SAVE:
+        result->result = bw_preset_store_save(
+            store, request->name, request->name_len, &request->table);
+        break;
+
+    case BW_PRESET_JOB_LOAD:
+        result->result = bw_preset_store_load(
+            store, request->name, request->name_len, &result->payload.table);
+        if (result->result == BW_PRESET_OK) {
+            result->has_table = 1u;
+        }
+        break;
+
+    case BW_PRESET_JOB_DELETE: {
+        uint8_t autoplay_after = 0u;
+        result->result = bw_preset_store_delete(
+            store, request->name, request->name_len, &autoplay_after);
+        if (result->result == BW_PRESET_OK) {
+            result->autoplay_enabled = autoplay_after != 0u ? 1u : 0u;
+        }
+        break;
+    }
+
+    case BW_PRESET_JOB_LIST: {
+        bw_preset_list_t list;
+        result->result = bw_preset_store_list(store, &list);
+        if (result->result == BW_PRESET_OK) {
+            size_t len = 0u;
+            if (!bw_preset_list_encode(&list, result->payload.data,
+                                       sizeof(result->payload.data), &len)) {
+                result->result = BW_PRESET_ERR_BAD_FRAME;
+                result->data_len = 0u;
+            } else {
+                result->data_len = (uint16_t)len;
+            }
+        }
+        break;
+    }
+
+    case BW_PRESET_JOB_SET_AUTOPLAY:
+        result->result = bw_preset_store_set_autoplay(
+            store, request->enabled, request->name, request->name_len);
+        if (result->result == BW_PRESET_OK) {
+            result->autoplay_enabled =
+                request->enabled != 0u ? 1u : 0u;
+        }
+        break;
+
+    default:
+        result->result = BW_PRESET_ERR_BAD_ARGUMENT;
+        break;
+    }
+}
+
 bw_preset_result_t bw_preset_store_boot(
     bw_preset_store_t *store, bw_seq_table_t *table_out,
     uint8_t *autoplay_enabled_out)

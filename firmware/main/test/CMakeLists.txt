@@ -31,6 +31,7 @@ endif()
 set(CONTROL_TESTS
     control_fixture_matrix
     control_preset_and_errors
+    control_preset_offload_render_path
     control_boot_autoplay_no_ble
     control_sequence_command_fixtures
     control_sequence_upload_errors_and_atomic_commit
