@@ -1,0 +1,27 @@
+# Build output (ESP-IDF / CMake / ctest)
+build/
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig.old
+*.o
+*.a
+*.elf
+*.map
+*.bin.part
+
+# Node (tests use the built-in runner; no node_modules expected)
+node_modules/
+npm-debug.log*
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local env / scratch (never commit credentials or host-specific paths)
+.env
+.env.*
+!.env.example
+scratch/
+tools/issue-map.json

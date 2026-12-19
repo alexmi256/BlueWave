@@ -1,0 +1,75 @@
+# BlueWave
+
+BlueWave is a miniature "wave pool" for grains: three linear voice-coil actuators — PS5 DualSense
+haptic motors (FOSTER 643235) — are mounted 120° apart under a small plate. Each motor is driven
+independently by an ESP32-S3 through its own MAX98357A I2S class-D amplifier, and all three amplifiers
+share a single TDM I2S bus. A static, no-build web page served from GitHub Pages talks to the ESP32
+over Web Bluetooth: it sets per-motor waveform, frequency, amplitude and phase, and uploads looping
+choreographies that the ESP32 plays on its own timer with or without the browser connected.
+
+The project is in **planning**. This repository holds the brief, the component research, the
+architecture, the hardware notes, the conventions, and an issue graph that carries the build
+sequence. No firmware or web code exists yet.
+
+## What the research already established
+
+- **One I2S bus can drive all three amplifiers, but not the way the first sketch assumed.** The
+  MAX98357A does support 8-channel TDM (16-bit or 32-bit slots, 128 or 256 BCLK per frame, fixed
+  12 dB gain) and selects its channel from the combination of `SD_MODE` and `GAIN_SLOT`. So the
+  shared-bus idea holds, and the three boards' `GAIN` pins (GND / VDD / float) select TDM channels
+  0 / 1 / 2 — not 1 / 2 / 3 — provided `SD` is tied directly high. The details are in
+  [docs/01-research-findings.md](docs/01-research-findings.md).
+- **The ESP32-S3 pins the frame to 8 × 16 bits.** Its I2S peripheral supports at most 4 slots at
+  32-bit width, 8 at 16-bit, 16 at 8-bit, so the MAX98357A TDM mode to use is the 16-bit one
+  (128 BCLK per frame), with all 8 slots enabled and only slots 0–2 carrying signal.
+- **Prototype first with standard I2S, then switch the backend to TDM.** The same wiring works in
+  both modes, so one motor can be brought up in 2-slot I2S and the other two added by changing the
+  firmware's I2S output backend.
+- **The motors are the least-documented part.** No public datasheet for FOSTER 643235 was found.
+  The nearest published Foster actuator (ACOUSTICHAPTIC 639897, used by ADACHACY-hapStak) is
+  5.7 Ω, 1.0 Vrms, 65 Hz, 28 g. Bench measurement of the 643235 is issue M1 in the plan.
+- **Whether these motors visibly pattern sand is an open risk.** It is de-risked by an early
+  single-motor sand-on-plate spike (issue M1), not assumed.
+
+## The kit
+
+| Qty | Part | Role |
+|---|---|---|
+| 4 | FOSTER 643235 (PS5 DualSense voice-coil motor) | actuators; 3 used, 1 spare |
+| 5 | MAX98357A I2S mono class-D amplifier breakout | one per motor; 2 spare |
+| 1 | WeAct Studio ESP32-S3 Core N16R8 (black PCB) | BLE + synthesis + I2S master |
+
+Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specified in
+[docs/05-hardware.md](docs/05-hardware.md) as the wiring issues land.
+
+## How the work is organised
+
+- **Milestones are sequence:** M1 bench recon → M2 single-motor bring-up and control foundation →
+  M3 three-motor TDM and independent control → M4 choreography, sequences and presets → M5 rig,
+  pattern catalogue, enclosure and release.
+- **Epics are areas:** hardware, firmware, web/protocol, mechanics, delivery. Each epic is a parent
+  with its work items as native sub-issues; dependencies are native `blocked_by` edges and repeated
+  as a `Depends on` line in each issue body.
+- The issue graph is generated from `tools/plan.py` by `tools/seed_issues.py` and
+  `tools/seed_dependencies.py`. Re-running them reconciles titles, milestones, bodies, links and
+  edges. See [docs/04-delivery-plan.md](docs/04-delivery-plan.md) for the full map.
+
+## Documents
+
+| File | What it answers |
+|---|---|
+| [docs/00-brief.md](docs/00-brief.md) | what BlueWave must do, what it refuses to do, what is still undecided |
+| [docs/01-research-findings.md](docs/01-research-findings.md) | what the sources and datasheets actually say, and what that changed |
+| [docs/02-architecture.md](docs/02-architecture.md) | which layers exist, who owns what, the invariants |
+| [docs/03-conventions.md](docs/03-conventions.md) | tooling, safety, testing, logging and documentation rules |
+| [docs/04-delivery-plan.md](docs/04-delivery-plan.md) | milestones, issue map, critical path, working order |
+| [docs/05-hardware.md](docs/05-hardware.md) | component notes, pin map, TDM channel strapping, power and limits |
+| [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
+| [AGENTS.md](AGENTS.md) | the ground rules an agent or contributor reads before changing anything |
+
+## Links
+
+- Issues and milestones: https://github.com/alexmi256/BlueWave/issues
+- Web app (GitHub Pages, enabled; goes live when the deploy issue lands):
+  https://alexmi256.github.io/BlueWave/
+- No license has been chosen yet — see the open questions in the brief.
