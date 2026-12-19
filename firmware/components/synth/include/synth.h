@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pattern.h"
 #include "safety_limits.h"
 
 #ifdef __cplusplus
@@ -88,6 +89,17 @@ typedef struct {
     bw_global_params_t global;
     bw_synth_glide_t master_gain_q16;  /* 0..100 % Q16, mute folded into target */
     bw_synth_glide_t output_gate_q16;  /* 0..1 Q16, run latch soft stop/start */
+
+    /* Firmware pattern primitive layer (docs/protocol.md section 7.6). The
+     * live voices keep running underneath for click-free crossfades. */
+    bool pattern_on;
+    bw_pattern_state_t pattern_cur;
+    bw_pattern_state_t pattern_prev;
+    bool pattern_has_prev;
+    bw_synth_glide_t pattern_blend_q16;    /* prev -> cur crossfade */
+    bw_synth_glide_t pattern_presence_q16; /* live -> pattern crossfade */
+    bool output_gate_cleanup_pending;      /* finish silence fade at gate==0 */
+    bool output_gate_auto_reopen;          /* PATTERN_OFF reopens silent gate */
 } bw_synth_t;
 
 /* Defaults from docs/protocol.md sections 5.1-5.2. */
@@ -152,6 +164,25 @@ bool bw_synth_stop_all(bw_synth_t *synth, uint16_t ramp_ms);
  */
 void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
                      size_t frames);
+
+/*
+ * Firmware pattern primitives (docs/protocol.md section 7.6). set_pattern
+ * validates/normalizes the parameters, overrides a stopped run latch with a
+ * soft start, preserves carrier phase continuity across pattern switches and
+ * crossfades from the current output over params->ramp_ms. Stored live motor
+ * targets are never modified. clear_pattern fades the pattern out over
+ * ramp_ms revealing the live/sequence layer underneath (live/sequence
+ * preemption); pattern_active turns false immediately for status purposes.
+ * pattern_off fades the current mixed output to exact silence over ramp_ms while
+ * keeping the hidden live layer muted (PATTERN_OFF), then reopens the silent
+ * gate so stored targets are not exposed.
+ */
+bool bw_synth_set_pattern(bw_synth_t *synth,
+                          const bw_pattern_params_t *params);
+bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms);
+bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms);
+bool bw_synth_pattern_active(const bw_synth_t *synth);
+const bw_pattern_params_t *bw_synth_pattern_params(const bw_synth_t *synth);
 
 /* Read-only accessors for stored targets and global state. */
 const bw_motor_params_t *bw_synth_motor_params(const bw_synth_t *synth,

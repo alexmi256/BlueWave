@@ -1,8 +1,8 @@
 # Protocol — BLE profile, binary framing and motor parameter model
 
-**Status:** normative, protocol version **1**. Single source of truth for everything that crosses
-the BLE link and for the 3-motor parameter model shared by firmware and web (issue W1,
-ADRs 0003/0004/0005). Any change to bytes, UUIDs, limits or semantics in this file lands with the
+**Status:** normative, protocol version **1** (including the additive firmware pattern primitive
+extension in §7.6, issue #73). Single source of truth for everything that crosses the BLE link and
+for the 3-motor parameter model shared by firmware and web (issue W1, ADRs 0003/0004/0005). Any change to bytes, UUIDs, limits or semantics in this file lands with the
 matching firmware parser/dispatcher, `web/js/protocol.js`, host tests, Node tests and updated hex
 fixtures in the same PR (invariant I8).
 
@@ -32,14 +32,17 @@ issues, not by inventing extra bytes):
 - Motor parameter model for three motors (motor 1/2/3 = TDM slots 0/1/2) and a hardware-reported
   active-slot mask.
 - Live control, status/info, 128-step sequence upload/playback, NVS preset management and autoplay.
-- Lease/heartbeat, disconnect safety, live-vs-sequence preemption and status notifications.
+- Parameterized firmware pattern primitives (gate/throb, ping/burst + heartbeat, swell/LFO and
+  normalized true two-tone beat) configured by one `SET_PATTERN` command (§7.6).
+- Lease/heartbeat, disconnect safety, live-vs-sequence/pattern preemption and status notifications.
 - Error codes, reserved/versioning rules and reusable hex fixtures.
 
 ### 1.2 Non-goals (v1)
 
 - Streaming audio or waveform samples over BLE; the ESP32 synthesises every sample (R2).
 - OTA firmware updates, pairing/security/access control, multi-client arbitration or telemetry.
-- Arbitrary waveforms, duty-cycle parameter, more than 3 voices, or >128 sequence steps.
+- Arbitrary waveforms, a duty-cycle parameter on `MotorParams` (Q5 remains a 50 % square in v1;
+  duty exists only inside the gate pattern in §7.6), more than 3 voices, or >128 sequence steps.
 - Streaming sequence playback progress per step over BLE (progress is sampled/throttled only).
 - Preset transfer/export over BLE (the web app's JSON import/export is a browser-side document
   format over the same step schema, not a BLE message).
@@ -112,6 +115,13 @@ issues, not by inventing extra bytes):
 | `SILENCE_RAMP_MS` | `300` | Ramp to silence on lease expiry/disconnect/SEQ_STOP/natural end; ≤500 ms |
 | `STATUS_MIN_INTERVAL_MS` | `100` | Status notification throttle (≤10 Hz, latest-wins) |
 | `SEQ_PROGRESS_INTERVAL_MS` | `500` | Periodic progress status while playing (≤2 Hz) |
+| `PATTERN_PARAMS_LEN` | `26` | Packed `PatternParams` wire record (§7.6) |
+| `PATTERN_STATUS_LEN` | `28` | `PatternStatus` response data: +2 B active/mode |
+| `PATTERN_RATE_GATE_MHZ` | `1000..50000` | Gate rate 1–50 Hz in millihertz |
+| `PATTERN_RATE_PING_MHZ` | `100..20000` | Ping repeat rate 0.1–20 Hz in millihertz |
+| `PATTERN_RATE_SWELL_MHZ` | `50..20000` | Swell/LFO rate 0.05–20 Hz in millihertz |
+| `PATTERN_DUTY_PCT` | `5..95` | Gate on-duty percentage |
+| `PATTERN_ENV_MAX_MS` | `5000` | Maximum attack/sustain/decay/edge time |
 
 Device-dependent limits are reported by `INFO` (`DeviceInfo`, §7.1.2); the constants above are the
 v1 defaults. Raising a safety ceiling requires a new measurement recorded in `docs/05-hardware.md`;
@@ -266,6 +276,11 @@ live command or a valid preset with the explicit autoplay flag starts output (in
   DC (AGENTS.md rule, R8). Values 1..19 Hz are rejected at the protocol boundary.
 - The engine computes all 3 voices always; slots with bit clear in `active_mask` always emit exact
   zero samples.
+- Pattern primitives (§7.6) obey the same ceiling after all modulation/mixing: the pattern's
+  deterministic envelope (0..100 %) and requested amplitude are multiplied by `master_amplitude_pct`
+  and mute, then clamped to `max_amplitude_pct`. Two-tone beat mixes are peak-normalized by 1/2 per
+  tone before that clamp, so the ceiling is never exceeded regardless of relative phase. Pattern
+  carriers and beat components use the same 20 Hz floor / 1000 Hz ceiling; there is no DC.
 
 ### 5.4 Ramp/glide semantics
 
@@ -285,6 +300,10 @@ instantaneous value to the new target over its own ramp time.
 - **Stops:** `SET_RUN(0)`/`ALL_STOP` use their `ramp_ms`; lease expiry, disconnect, `SEQ_STOP` and
   natural sequence end use `SILENCE_RAMP_MS` (300 ms). If a stop ramp is interrupted by a new
   command, the new glide starts from the current output level.
+- **Pattern start/switch/off:** `SET_PATTERN` crossfades from the current output to the new pattern
+  over its `ramp_ms`, preserving carrier phase continuity across pattern switches; `PATTERN_OFF`
+  ramps to silence over its `ramp_ms`; live/sequence preemption crossfades over the
+  preempting command's ramp. All are sample-accurate at 16 kHz and never step the output.
 - **Sequence step transition:** at the exact sample boundary each motor glides to the new step's
   targets over that step's per-motor `ramp_ms`; the last→first loop seam uses step 0's ramps and the
   same rules with no gap or click.
@@ -303,7 +322,9 @@ instantaneous value to the new target over its own ramp time.
 `run_latch` (`flags` bit0) is 0 exactly in `STOPPED` and 1 in the other three modes.
 `flags` (`Status.flags`): bit0 `run_latch`, bit1 `mute`, bit2 `autoplay_enabled` (stored flag even
 if boot validation failed), bit3 `lease_active` (connection has an active lease timer), bits4–7
-zero. `mode` 4..255 and flag bits4–7 are reserved.
+zero. `mode` 4..255 and flag bits4–7 are reserved. An active firmware pattern (§7.6) is a LIVE-mode
+output source, not a new `mode` value: `Status.mode` stays `1` (LIVE) and `GET_PATTERN` reports the
+active pattern state/params. This keeps `DeviceInfo`/`Status`/`STATUS` layouts unchanged.
 
 ### 6.2 Lease, heartbeat and disconnect
 
@@ -317,6 +338,10 @@ zero. `mode` 4..255 and flag bits4–7 are reserved.
   over `SILENCE_RAMP_MS` (300 ms, i.e. silence in ≤300 ms), set `mode=IDLE`, `lease_active=0`,
   `lease_remaining_ms=0`; stored live targets are preserved. Send a `STATUS` notification if still
   connected/subscribed.
+- **Pattern active (mode `LIVE`) is leased exactly like live output:** lease expiry or disconnect
+  clears the active pattern, ramps all motors to silence over `SILENCE_RAMP_MS` (300 ms), sets
+  `mode=IDLE`, `lease_active=0` and pattern inactive; stored live targets and the active sequence
+  table are preserved. Reconnect does not resume the pattern; the client must resend `SET_PATTERN`.
 - **Disconnect while mode `LIVE` or `IDLE`:** immediately start the same silence ramp (if any live
   output), set `mode=IDLE`, `lease_active=0`; RX/TX partial frames are discarded; stored targets are
   preserved. Reconnect does not resume live output; the client re-reads `INFO`/status and must send
@@ -365,15 +390,32 @@ Events not listed do not change `mode`. Every transition happens at the next ren
 | `SEQUENCE` | natural end (ONCE / REPEAT count done) | `IDLE` | Ramp silence over `SILENCE_RAMP_MS`; `seq_current_step=0xFFFF` |
 | `SEQUENCE` | disconnect or lease expiry | `SEQUENCE` | Exempt; playback continues |
 
-**Live-vs-sequence preemption rule (explicit):** `SET_MOTOR`, `SET_GLOBAL`, `SET_RUN` and
+| `IDLE` | `SET_PATTERN` | `LIVE` | Pattern active; soft start over its `ramp_ms`; no sequence upload |
+| `LIVE` | `SET_PATTERN` | `LIVE` | Replace/update active pattern with phase-continuous crossfade over its `ramp_ms` |
+| `LIVE` (pattern active) | `PATTERN_OFF` | `IDLE` | Ramp all to silence over command ramp; pattern inactive; stored targets preserved |
+| `LIVE` (pattern active) | `SET_MOTOR` / `SET_GLOBAL` / `SET_RUN(1)` | `LIVE` | Preempt pattern: crossfade to stored live targets (updated motor uses its new ramp; others their stored ramps) |
+| `LIVE` (pattern active) | `SET_RUN(0)` / `ALL_STOP` | `STOPPED` | Ramp to silence over command ramp; clear pattern and latch stopped |
+| `LIVE` (pattern active) | `SEQ_START` | `SEQUENCE` | Preempt pattern; crossfade to step 0 over step-0 ramps |
+| `LIVE` (pattern active) | lease expiry or disconnect | `IDLE` | Ramp silence over `SILENCE_RAMP_MS`; clear pattern |
+| `STOPPED` | `SET_PATTERN` | `LIVE` | Explicit pattern start overrides stop latch; soft start over its `ramp_ms` |
+| `SEQUENCE` | `SET_PATTERN` | `LIVE` | Preempt sequence immediately; start pattern with soft start |
+| any mode (no pattern active) | `PATTERN_OFF` | unchanged | OK no-op |
+| `SEQUENCE` | `PATTERN_OFF` | `SEQUENCE` | OK no-op (no pattern can be active in SEQUENCE) |
+
+**Live-vs-sequence/pattern preemption rule (explicit):** `SET_MOTOR`, `SET_GLOBAL`, `SET_RUN` and
 `ALL_STOP` are live-control commands. Any of them received while `mode=SEQUENCE` stops sequence
 playback at the next render block boundary (the partially played step is abandoned, not counted as a
 completed loop), enters `LIVE` (or `STOPPED` for `SET_RUN(0)`/`ALL_STOP`) and glides from the
-instantaneous sequence output to the live targets. `SEQ_CLEAR`, `SEQ_APPEND`, `SAVE_PRESET`,
+instantaneous sequence output to the live targets. The same commands received while a pattern is
+active preempt the pattern: `SET_MOTOR`/`SET_GLOBAL`/`SET_RUN(1)` crossfade to stored live targets,
+`SET_RUN(0)`/`ALL_STOP` ramp to silence and clear the pattern. `SET_PATTERN` received while
+`mode=SEQUENCE` preempts sequence playback to `LIVE` (pattern active); `SEQ_START` received while a
+pattern is active preempts the pattern to `SEQUENCE`. `SEQ_CLEAR`, `SEQ_APPEND`, `SAVE_PRESET`,
 `DELETE_PRESET`, `LIST_PRESETS`, `SET_AUTOPLAY` are allowed during sequence playback and do not
 preempt; `SEQ_COMMIT` and `LOAD_PRESET` are rejected with `ERR_INVALID_STATE` during `SEQUENCE`
 (the client must `SEQ_STOP` first). `SEQ_CLEAR`/`SEQ_APPEND` affect only the staging buffer, never
-the playing active table.
+the playing active table. Patterns are live-only and are not persisted in presets or NVS; a
+pattern preempted by `SEQ_START` is not resumed when the sequence stops.
 
 ## 7. Command reference
 
@@ -389,6 +431,9 @@ Request payloads always start with a 1-byte opcode. Response payloads start with
 | `0x11` | `SET_RUN` | `run` u8 + `ramp_ms` u16 | none | §7.2.2 |
 | `0x12` | `SET_GLOBAL` | `master_amplitude_pct` u8 + `mute` u8 + `ramp_ms` u16 | none | §7.2.3 |
 | `0x13` | `ALL_STOP` | `ramp_ms` u16 | none | §7.2.4 |
+| `0x14` | `SET_PATTERN` | `PatternParams` 26 B | none | §7.6 |
+| `0x15` | `PATTERN_OFF` | `ramp_ms` u16 | none | §7.6 |
+| `0x16` | `GET_PATTERN` | none | `PatternStatus` 28 B | §7.6 |
 | `0x20` | `SEQ_CLEAR` | none | none | §7.3.2 |
 | `0x21` | `SEQ_APPEND` | `start_index` u8 + `step_count` u8 + steps | none | §7.3.3 |
 | `0x22` | `SEQ_COMMIT` | `loop_mode` u8 + `loop_count` u16 | none | §7.3.4 |
@@ -401,9 +446,11 @@ Request payloads always start with a 1-byte opcode. Response payloads start with
 | `0x33` | `LIST_PRESETS` | none | preset list (§7.4.4) | §7.4.4 |
 | `0x34` | `SET_AUTOPLAY` | `enabled` u8 + `name_len` u8 + name | none | §7.4.5 |
 
-Opcodes not listed (including `0x00`, ranges `0x04–0x0F`, `0x14–0x1F`, `0x26–0x2F`,
+Opcodes not listed (including `0x00`, ranges `0x04–0x0F`, `0x17–0x1F`, `0x26–0x2F`,
 `0x35–0x6F`, `0x71–0xFF`) are reserved and return `ERR_UNKNOWN_OPCODE`. Notification opcode `0x70`
-is valid only in type NOTIFICATION frames; in a COMMAND frame it is unknown.
+is valid only in type NOTIFICATION frames; in a COMMAND frame it is unknown. The pattern opcodes
+`0x14–0x16` are an additive, backwards-compatible extension in the previously reserved live-control
+block (§7.6); existing opcodes and `INFO`/`Status` layouts are unchanged.
 
 ### 7.1 System commands
 
@@ -737,6 +784,124 @@ Emission and throttling:
 - RESPONSE frames are sent for every valid command and are separate from the throttled status
   stream (they may precede the status notification for that command).
 
+### 7.6 Firmware pattern primitive commands (`0x14`–`0x16`)
+
+Firmware patterns replace multi-step sequence uploads for quick shaker patterns. One `SET_PATTERN`
+command configures and starts a sample-accurate pattern rendered by the synth/pattern layer at
+16 kHz; there is no step-table upload, BLE timing dependency or per-step transmission. Arbitrary
+authored sequences, presets and autoplay (§7.3–§7.4) are unchanged and remain the power-up/custom
+path.
+
+**Extension/version compatibility.** These three opcodes are additive in the reserved range
+`0x14–0x16`; `PROTOCOL_VERSION` stays `1` and no existing command, `DeviceInfo`, `Status` or
+`STATUS` notification layout changes. Clients feature-detect by sending `GET_PATTERN` and treating
+`ERR_UNKNOWN_OPCODE` from older firmware as "patterns unavailable" (keeping the sequence fallback).
+Older clients never send these opcodes. Future pattern parameters must use new messages or a
+version bump as in §9. Patterns are live control, not stored in presets/NVS; `Status.mode` reports
+`LIVE` while a pattern is active and `GET_PATTERN` reports its state.
+
+#### 7.6.1 `PatternParams` (26 bytes)
+
+Used in `SET_PATTERN` and inside `GET_PATTERN`/`PatternStatus`. All fields are little-endian.
+Validation is all-or-nothing before any state change; any invalid value or non-zero unused/reserved
+field rejects the command with `ERR_OUT_OF_RANGE` and leaves pattern/mode unchanged.
+
+| Offset | Size | Field | Type | Range | Notes |
+|---|---|---|---|---|---|
+| 0 | 1 | `kind` | u8 enum | 1..4 | 1=GATE/throb, 2=PING/burst+heartbeat, 3=SWELL/LFO, 4=BEAT; 0 or 5..255 → `ERR_OUT_OF_RANGE` |
+| 1 | 1 | `motor_mask` | u8 | `0x01..0x07` (bits 0..2) | Motors 1/2/3 selected (bit0=motor1); 0 or bits3..7 set → `ERR_OUT_OF_RANGE`. Unselected motors are silent while the pattern is active. |
+| 2 | 1 | `waveform` | u8 enum | 1..3 | Carrier waveform 1=sine, 2=triangle, 3=pulse (50 % square, Q5); 0/4..255 → `ERR_OUT_OF_RANGE` |
+| 3 | 1 | `flags` | u8 | bit0 or 0 | bit0=`double_tap` (PING only; must be 0 for other kinds); bits1..7 must be 0 |
+| 4 | 2 | `phase_deg` | u16 | 0..360 | Base carrier phase; 360 normalises to 0; >360 → `ERR_OUT_OF_RANGE` |
+| 6 | 2 | `phase_spread_deg` | u16 | 0..360 | Added per motor: motor `i` offset = `(phase_deg + i·phase_spread_deg) mod 360` (motor1 i=0); 360→0 |
+| 8 | 2 | `frequency_a_hz` | u16 | 20..`max_frequency_hz` (1000) | Carrier (or tone A); outside range → `ERR_OUT_OF_RANGE` |
+| 10 | 2 | `frequency_b_hz` | u16 | BEAT: 20..1000 and ≠ `frequency_a_hz`; others: 0 | Second beat tone; equal tones (zero beat) → `ERR_OUT_OF_RANGE`; must be 0 for non-BEAT |
+| 12 | 2 | `rate_mhz` | u16 | millihertz | Envelope rate: GATE 1000..50000 (1–50 Hz), PING 100..20000 (0.1–20 Hz), SWELL 50..20000 (0.05–20 Hz); BEAT must be 0 |
+| 14 | 1 | `envelope_shape` | u8 enum | SWELL: 0..2; others: 0 | SWELL 0=sine, 1=triangle, 2=ramp; non-SWELL must be 0 |
+| 15 | 1 | `duty_pct` | u8 | GATE: 5..95; others: 0 | Gate on-duty percentage; non-GATE must be 0 |
+| 16 | 1 | `depth_pct` | u8 | SWELL: 0..100; others: 0 | Swell modulation depth; non-SWELL must be 0 |
+| 17 | 1 | `amplitude_pct` | u8 | 0..100 | Requested pattern amplitude; stored target not pre-clamped (safety ceiling applied at render time) |
+| 18 | 2 | `attack_ms` | u16 | GATE/PING: 1..5000; others: 0 | Gate edge ramp time; PING attack time; non-GATE/PING must be 0 |
+| 20 | 2 | `sustain_ms` | u16 | PING: 0..5000; others: 0 | PING sustain time; non-PING must be 0 |
+| 22 | 2 | `decay_ms` | u16 | PING: 1..5000; others: 0 | PING decay time; non-PING must be 0 |
+| 24 | 2 | `ramp_ms` | u16 | 0..5000 | Start/switch/stop crossfade; >5000 → `ERR_OUT_OF_RANGE`; effective/stored value is `max(value, 20)` |
+
+Kind semantics:
+
+- **GATE/THROB (1)** — carrier starts and stops as a periodic trapezoid gate at `rate_mhz` with
+  `duty_pct` on-time; off-time is exact silence. `attack_ms` is the linear edge ramp on both edges
+  (effective edge = `min(attack_ms, on_time/2)` at render so the edge always fits). The gate period
+  is `16,000,000 / rate_mhz` samples (16 kHz), sample-accurate with no step edges.
+- **PING/BURST + HEARTBEAT (2)** — each burst is a linear attack (`attack_ms`), sustain for
+  `sustain_ms`, then linear decay to 0 (`decay_ms`); silence for the remainder of the repeat period
+  `16,000,000 / rate_mhz` samples. With `flags.double_tap=1`, the period is split in half, giving
+  two identical bursts per cycle separated by the remaining gap (heartbeat lub-dub). Validation
+  requires `(attack+sustain+decay)·16 <= period_samples` (or `<= period_samples/2` for double-tap)
+  so a burst is never truncated; otherwise `ERR_OUT_OF_RANGE`.
+- **SWELL/LFO (3)** — continuous amplitude modulation at `rate_mhz`: `lfo` in 0..1 follows
+  `envelope_shape` (0 sine: `0.5 + 0.5·sin(2πφ)`; 1 triangle: phase-aligned triangle mapped to
+  0..1 with 0.5 at phase 0, 1 at ¼, 0 at ¾; 2 ramp: linear rise 0→1 over the first 75 % of the
+  period then linear fall 1→0 over the last 25 %, continuous at wrap). Envelope = `(1 - depth) +
+  depth·lfo`, i.e. min = `(100-depth_pct)` % and max = 100 % of the requested amplitude;
+  `depth_pct=0` gives a constant envelope. Optional frequency sweep/vibrato is not in v1
+  (reserved fields stay 0); carriers ramp only per §5.4.
+- **BEAT (4)** — true two-tone simultaneous mix: waveform(fA) and waveform(fB) run continuously
+  with the same per-motor phase offsets and are mixed as `(toneA + toneB) / 2` (each tone at ½
+  full scale). The beat frequency is `|fB − fA|`. Peak-normalizing each tone by ½ guarantees the
+  sum never exceeds one tone's full-scale peak regardless of phase, so the safety ceiling is never
+  exceeded; the tradeoff is RMS: for sine tones the mix has 0.5·FS RMS (≈ −3 dB versus a single
+  full-scale tone's 0.707·FS) with worst-case 1.0·FS peak. FM/vibrato is not in v1 (unused fields 0).
+
+Phase/frequency rules: each selected motor uses its own phase offset above; carrier phase
+accumulators are shared per carrier and are **not reset** across pattern updates (phase-continuous
+switches). `SET_PATTERN` validates/normalizes parameters and starts or updates the pattern at the
+next render block boundary (≤5–10 ms). While a pattern is active, selected motors render the pattern
+and unselected motors are silent; stored live `MotorParams` (`Status.motors[]`) are never modified by
+pattern commands. Engine safety clamps (20 Hz floor, 1000 Hz ceiling, `max_amplitude_pct` after all
+modulation/mix/master scaling, no DC) apply exactly as in §5.3.
+
+#### 7.6.2 `SET_PATTERN` (`0x14`)
+
+- Request payload (27 B): `[0x14]` + `PatternParams` 26 B (§7.6.1); frame length 35 B (2 chunks:
+  18+17 data → 20+19 byte writes). Invalid parameters → `ERR_OUT_OF_RANGE` (no state change).
+- Response data: none.
+- Semantics: live-control command; refreshes lease. Preempts a playing sequence immediately (mode
+  `LIVE`), overrides a `STOPPED` run latch with a soft start, and from `IDLE`/`LIVE` starts/updates
+  the pattern with a crossfade over its `ramp_ms` (carrier phase continuous). `mode=LIVE`; stored
+  live motor targets, active/staging sequence tables and presets are unchanged. One command starts
+  output — no sequence upload, `SEQ_COMMIT` or `SEQ_START` is needed.
+
+#### 7.6.3 `PATTERN_OFF` (`0x15`)
+
+- Request payload (3 B): `[0x15, ramp_lo, ramp_hi]`; `ramp_ms` 0..5000 (clamped to ≥20), >5000 →
+  `ERR_OUT_OF_RANGE`.
+- Response data: none.
+- If a pattern is active: ramp all motors to silence over the effective ramp, clear the pattern
+  (pattern inactive), set `mode=IDLE`, `run_latch=1`; stored live targets, sequence tables and presets
+  are preserved. If no pattern is active: OK no-op in every mode (including `SEQUENCE`). Lease stays
+  active/refreshed.
+
+#### 7.6.4 `GET_PATTERN` (`0x16`)
+
+- Request payload (1 B): `[0x16]`.
+- Response data: `PatternStatus` (28 B):
+
+| Offset | Size | Field | Type | Notes |
+|---|---|---|---|---|
+| 0 | 1 | `active` | u8 | 0 inactive, 1 active |
+| 1 | 1 | `mode` | u8 | Current `Status.mode` (0..3); MUST be `1` (LIVE) when `active=1` |
+| 2 | 26 | `params` | `PatternParams` | Normalized active params when `active=1`; all 26 bytes zero when `active=0` |
+
+- Response frame length 38 B (3 chunks: 18+18+2 data → 20+20+4 B). `active=1` reports the same
+  normalized values accepted by `SET_PATTERN` (phase 360→0, `ramp_ms`≥20); after `PATTERN_OFF`,
+  preemption, lease expiry or disconnect `active=0` and params are zero.
+- Status/notifications: no new notification opcode is added. `SET_PATTERN`, `PATTERN_OFF` and
+  preemption/lease transitions mark status dirty and emit the normal throttled `STATUS`
+  notification (§7.5) whose `mode`/`flags`/`error_code` reflect `LIVE`/`IDLE`/`STOPPED` and lease
+  state; clients use `GET_PATTERN` to read active pattern details. Error results use existing codes
+  in §8 (`ERR_OUT_OF_RANGE` for invalid kind/fields/unused nonzero, `ERR_BAD_ARGUMENT` for wrong
+  payload length, `ERR_UNKNOWN_OPCODE` on older firmware).
+
 ## 8. Error codes
 
 `result` / `Status.error_code` values:
@@ -747,13 +912,13 @@ Emission and throttling:
 | `0x01` | `ERR_BAD_FRAME` | Bad CRC, malformed header/frame, invalid type, zero payload, non-zero reserved field/bit, bad chunk payload |
 | `0x02` | `ERR_UNSUPPORTED_VERSION` | Frame `version` is not 1 |
 | `0x03` | `ERR_UNKNOWN_OPCODE` | Opcode not defined for v1 |
-| `0x04` | `ERR_OUT_OF_RANGE` | Numeric field outside documented range or reserved enum value (waveform, freq, amplitude, phase, ramp, duration, loop mode/count, run/mute/enabled not 0/1) |
-| `0x05` | `ERR_BAD_ARGUMENT` | Wrong payload length; invalid `motor_index`; invalid name length/charset; malformed `SEQ_APPEND` count/index encoding |
+| `0x04` | `ERR_OUT_OF_RANGE` | Numeric field outside documented range or reserved enum value (waveform, freq, amplitude, phase, ramp, duration, loop mode/count, run/mute/enabled not 0/1, pattern kind/kinds-specific fields/non-zero unused pattern fields) |
+| `0x05` | `ERR_BAD_ARGUMENT` | Wrong payload length; invalid `motor_index`; invalid name length/charset; malformed `SEQ_APPEND` count/index encoding; malformed pattern payload length |
 | `0x06` | `ERR_INVALID_STATE` | Command not allowed in current mode (e.g. `SEQ_START` without active table; `SEQ_COMMIT`/`LOAD_PRESET` while `SEQUENCE`; `SAVE_PRESET` with no active table) |
 | `0x07` | `ERR_SEQUENCE_CHUNK` | `SEQ_APPEND` out-of-order/duplicate/wrong `start_index` |
 | `0x08` | `ERR_SEQUENCE_INVALID` | `SEQ_COMMIT` with empty staging table / invalid sequence |
 | `0x09` | `ERR_SEQUENCE_TOO_LARGE` | Append would exceed 128 steps |
-| `0x0A` | `ERR_NOT_READY` | Known opcode not implemented in this firmware build (e.g. sequence/preset ops before F6/F7) |
+| `0x0A` | `ERR_NOT_READY` | Known opcode not implemented in this firmware build (e.g. sequence/preset ops before F6/F7, or pattern opcodes in a build without the pattern extension) |
 | `0x0B` | `ERR_PRESET_NOT_FOUND` | Named preset does not exist / autoplay name missing |
 | `0x0C` | `ERR_PRESET_INVALID` | Preset blob corrupt, wrong version/CRC/length, or invalid step content |
 | `0x0D` | `ERR_STORAGE_FULL` | Preset capacity (16) reached for a new name |
@@ -778,6 +943,10 @@ Emission and throttling:
 - Device limits that can change without wire changes (`max_amplitude_pct`, `max_frequency_hz`,
   `lease_timeout_ms`, etc.) are advertised in `INFO`; clients MUST use reported values rather than
   hard-coded copies for UI validation.
+- The pattern primitive commands `0x14–0x16` (§7.6) are an additive v1 extension in reserved
+  opcode space; they do not change `PROTOCOL_VERSION`, existing frame/struct layouts or existing
+  command semantics. Older firmware rejects them with `ERR_UNKNOWN_OPCODE`; clients detect support
+  by probing `GET_PATTERN`.
 
 ## 10. Hex test vectors (fixtures)
 
@@ -797,7 +966,9 @@ same split rule applies.
 Fixtures are **independent codec vectors**: a response assumes only the fixture device context plus
 the precondition named in its section (e.g. F9/F13 assume the staged/committed one-step table
 shown, F14 assumes an active committed table, F15/F18 assume a valid preset named `"demo"` exists,
-F16 assumes it exists, F17 assumes none exist); do not carry state from one fixture into the next.
+F16 assumes it exists, F17 assumes none exist, F25 assumes the F24 pattern is active on an otherwise
+idle device, F26 assumes a pattern is active, F27 is invalid, F28 assumes fresh boot idle); do not
+carry state from one fixture into the next.
 
 Each fixture lists the request frame and the expected response frame (or error response). Error
 fixtures use synthetic invalid frames that a correct client codec would refuse to emit; firmware
@@ -986,6 +1157,54 @@ PING payload with frame `version=2`.
 - Request frame (18 B): `01 01 17 00 0a 00 10 00 01 c8 00 14 5a 00 32 00 a7 02`
 - Expected error response (10 B): `01 02 17 00 02 00 10 05 75 7a` (`result=0x05`)
 
+### F24 — `SET_PATTERN` gate/throb (`seq=24`)
+
+Gate/throb, motor mask `0x07`, sine carrier 200 Hz, rate 5 Hz (`5000` mHz), duty 50 %, depth 0,
+amplitude 10 %, edge 5 ms, ramp 100 ms, phase 0, spread 0.
+
+- `PatternParams` (26 B): `01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00`
+- Request frame (35 B): `01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00 e2 cb`
+- Chunked GATT writes (20 + 19 B, sequential Write With Response):
+  - offset `0x0000`: `00 00 01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00`
+  - offset `0x0012` (18): `12 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00 e2 cb`
+- Expected response frame (10 B): `01 02 18 00 02 00 14 00 17 23`
+
+### F25 — `GET_PATTERN`, active (`seq=25`)
+
+State: F24 pattern active on an otherwise idle device (`active=1`, `mode=1` LIVE).
+
+- Request frame (9 B): `01 01 19 00 01 00 16 ee e5`
+- Response data `PatternStatus` (28 B): `01 01 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00`
+- Expected response frame (38 B): `01 02 19 00 1e 00 16 00 01 01 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00 34 93`
+- Chunked response (20 + 20 + 4 B):
+  - `00 00 01 02 19 00 1e 00 16 00 01 01 01 07 01 00 00 00 00 00`
+  - `12 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00`
+  - `24 00 34 93`
+
+### F26 — `PATTERN_OFF` (`seq=26`)
+
+Ramp 100 ms (`0x0064`). State: pattern active.
+
+- Request frame (11 B): `01 01 1a 00 03 00 15 64 00 18 f1`
+- Expected response frame (10 B): `01 02 1a 00 02 00 15 00 66 9b`
+
+### F27 — invalid pattern kind (`seq=27`) → `ERR_OUT_OF_RANGE`
+
+Same `SET_PATTERN` fields as F24 with `kind=9` (invalid).
+
+- Request frame (35 B): `01 01 1b 00 1b 00 14 09 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00 15 7a`
+- Expected error response (10 B): `01 02 1b 00 02 00 14 04 73 ad` (`result=0x04`)
+- State after: unchanged (pattern/mode untouched).
+
+### F28 — `GET_PATTERN`, inactive (`seq=28`)
+
+State: fresh boot idle (`active=0`, `mode=0` IDLE).
+
+- Request frame (9 B): `01 01 1c 00 01 00 16 b9 c6`
+- Response data `PatternStatus` (28 B): `00 00` followed by 26 zero bytes
+  (`00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00`)
+- Expected response frame (38 B): `01 02 1c 00 1e 00 16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ad 8a`
+
 ## 11. Self-check: field arithmetic
 
 - Frame: header `1+1+2+2 = 6` bytes; trailer CRC `2` bytes; frame length `6 + payload_len + 2 =
@@ -1002,3 +1221,7 @@ PING payload with frame `version=2`.
 - `SequenceStatus` = `1+1+2+2+2+2+2+4 = 16` bytes; response frame `8 + 2 + 16 = 26`.
 - Step = `2 + 3×8 = 26` bytes; 128 steps = 3328 bytes (fits `SEQ_APPEND` chunking and preset/NVS
   budget).
+- `PatternParams` = `1+1+1+1+2+2+2+2+2+1+1+1+1+2+2+2+2 = 26` bytes; `SET_PATTERN` payload = `1 + 26
+  = 27` → frame 35 B (chunks 18+17 data → 20+19 B).
+- `PatternStatus` = `1 (active) + 1 (mode) + 26 (PatternParams) = 28` bytes; `GET_PATTERN` response
+  frame = `8 + 2 + 28 = 38` B (chunks 20+20+4 B). `PATTERN_OFF` payload `1+2 = 3` → frame 11 B.

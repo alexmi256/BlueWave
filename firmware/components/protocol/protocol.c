@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pattern.h"
+
 #define BW_PROTO_MAX_DATA_IN_RESPONSE (BW_MAX_PAYLOAD_LEN - 2u)
 
 static uint16_t read_le16(const uint8_t *p)
@@ -118,6 +120,150 @@ bool bw_proto_decode_motor_params(const uint8_t in[BW_PROTO_MOTOR_PARAMS_LEN],
         return false;
     }
     *out = params;
+    return true;
+}
+
+static void to_pattern_params(const bw_proto_pattern_params_t *in,
+                              bw_pattern_params_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->kind = in->kind;
+    out->motor_mask = in->motor_mask;
+    out->waveform = in->waveform;
+    out->flags = in->flags;
+    out->phase_deg = in->phase_deg;
+    out->phase_spread_deg = in->phase_spread_deg;
+    out->frequency_a_hz = in->frequency_a_hz;
+    out->frequency_b_hz = in->frequency_b_hz;
+    out->rate_mhz = in->rate_mhz;
+    out->envelope_shape = in->envelope_shape;
+    out->duty_pct = in->duty_pct;
+    out->depth_pct = in->depth_pct;
+    out->amplitude_pct = in->amplitude_pct;
+    out->attack_ms = in->attack_ms;
+    out->sustain_ms = in->sustain_ms;
+    out->decay_ms = in->decay_ms;
+    out->ramp_ms = in->ramp_ms;
+}
+
+static void from_pattern_params(const bw_pattern_params_t *in,
+                                bw_proto_pattern_params_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->kind = in->kind;
+    out->motor_mask = in->motor_mask;
+    out->waveform = in->waveform;
+    out->flags = in->flags;
+    out->phase_deg = in->phase_deg;
+    out->phase_spread_deg = in->phase_spread_deg;
+    out->frequency_a_hz = in->frequency_a_hz;
+    out->frequency_b_hz = in->frequency_b_hz;
+    out->rate_mhz = in->rate_mhz;
+    out->envelope_shape = in->envelope_shape;
+    out->duty_pct = in->duty_pct;
+    out->depth_pct = in->depth_pct;
+    out->amplitude_pct = in->amplitude_pct;
+    out->attack_ms = in->attack_ms;
+    out->sustain_ms = in->sustain_ms;
+    out->decay_ms = in->decay_ms;
+    out->ramp_ms = in->ramp_ms;
+}
+
+bool bw_proto_normalize_pattern_params(bw_proto_pattern_params_t *params)
+{
+    if (params == NULL) {
+        return false;
+    }
+    bw_pattern_params_t internal;
+    to_pattern_params(params, &internal);
+    if (!bw_pattern_normalize_params(&internal)) {
+        return false;
+    }
+    from_pattern_params(&internal, params);
+    return true;
+}
+
+void bw_proto_encode_pattern_params(
+    const bw_proto_pattern_params_t *params,
+    uint8_t out[BW_PROTO_PATTERN_PARAMS_LEN])
+{
+    if (params == NULL || out == NULL) {
+        return;
+    }
+    out[0] = params->kind;
+    out[1] = params->motor_mask;
+    out[2] = params->waveform;
+    out[3] = params->flags;
+    write_le16(out + 4, params->phase_deg);
+    write_le16(out + 6, params->phase_spread_deg);
+    write_le16(out + 8, params->frequency_a_hz);
+    write_le16(out + 10, params->frequency_b_hz);
+    write_le16(out + 12, params->rate_mhz);
+    out[14] = params->envelope_shape;
+    out[15] = params->duty_pct;
+    out[16] = params->depth_pct;
+    out[17] = params->amplitude_pct;
+    write_le16(out + 18, params->attack_ms);
+    write_le16(out + 20, params->sustain_ms);
+    write_le16(out + 22, params->decay_ms);
+    write_le16(out + 24, params->ramp_ms);
+}
+
+bool bw_proto_decode_pattern_params(
+    const uint8_t in[BW_PROTO_PATTERN_PARAMS_LEN],
+    bw_proto_pattern_params_t *out)
+{
+    if (in == NULL || out == NULL) {
+        return false;
+    }
+    bw_proto_pattern_params_t params = {
+        .kind = in[0],
+        .motor_mask = in[1],
+        .waveform = in[2],
+        .flags = in[3],
+        .phase_deg = read_le16(in + 4),
+        .phase_spread_deg = read_le16(in + 6),
+        .frequency_a_hz = read_le16(in + 8),
+        .frequency_b_hz = read_le16(in + 10),
+        .rate_mhz = read_le16(in + 12),
+        .envelope_shape = in[14],
+        .duty_pct = in[15],
+        .depth_pct = in[16],
+        .amplitude_pct = in[17],
+        .attack_ms = read_le16(in + 18),
+        .sustain_ms = read_le16(in + 20),
+        .decay_ms = read_le16(in + 22),
+        .ramp_ms = read_le16(in + 24),
+    };
+    if (!bw_proto_normalize_pattern_params(&params)) {
+        return false;
+    }
+    *out = params;
+    return true;
+}
+
+bool bw_proto_encode_pattern_status(
+    const bw_proto_pattern_status_t *status,
+    uint8_t out[BW_PROTO_PATTERN_STATUS_LEN])
+{
+    if (status == NULL || out == NULL || status->active > 1u ||
+        status->mode > BW_MODE_STOPPED) {
+        return false;
+    }
+    memset(out, 0, BW_PROTO_PATTERN_STATUS_LEN);
+    out[0] = status->active;
+    out[1] = status->mode;
+    if (status->active == 0u) {
+        return true;
+    }
+    if (status->mode != BW_MODE_LIVE) {
+        return false;
+    }
+    bw_proto_pattern_params_t params = status->params;
+    if (!bw_proto_normalize_pattern_params(&params)) {
+        return false;
+    }
+    bw_proto_encode_pattern_params(&params, out + 2u);
     return true;
 }
 
@@ -637,6 +783,9 @@ static bool opcode_is_known(uint8_t opcode)
     case BW_OP_SET_RUN:
     case BW_OP_SET_GLOBAL:
     case BW_OP_ALL_STOP:
+    case BW_OP_SET_PATTERN:
+    case BW_OP_PATTERN_OFF:
+    case BW_OP_GET_PATTERN:
     case BW_OP_SEQ_CLEAR:
     case BW_OP_SEQ_APPEND:
     case BW_OP_SEQ_COMMIT:
@@ -679,6 +828,7 @@ bool bw_proto_command_length_ok(const uint8_t *payload, uint16_t payload_len,
     case BW_OP_SEQ_START:
     case BW_OP_SEQ_STOP:
     case BW_OP_SEQ_STATUS:
+    case BW_OP_GET_PATTERN:
     case BW_OP_LIST_PRESETS:
         ok = (payload_len == 1u);
         break;
@@ -692,6 +842,12 @@ bool bw_proto_command_length_ok(const uint8_t *payload, uint16_t payload_len,
         ok = (payload_len == 5u);
         break;
     case BW_OP_ALL_STOP:
+        ok = (payload_len == 3u);
+        break;
+    case BW_OP_SET_PATTERN:
+        ok = (payload_len == (1u + BW_PROTO_PATTERN_PARAMS_LEN));
+        break;
+    case BW_OP_PATTERN_OFF:
         ok = (payload_len == 3u);
         break;
     case BW_OP_SEQ_APPEND: {
@@ -865,6 +1021,29 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
         break;
     }
 
+    case BW_OP_SET_PATTERN: {
+        bw_proto_pattern_params_t params;
+        if (!bw_proto_decode_pattern_params(body, &params)) {
+            *error = BW_ERR_OUT_OF_RANGE;
+            return false;
+        }
+        cmd.args.set_pattern.params = params;
+        break;
+    }
+
+    case BW_OP_PATTERN_OFF: {
+        uint16_t ramp_ms = read_le16(body);
+        if (ramp_ms > BW_RAMP_MAX_MS) {
+            *error = BW_ERR_OUT_OF_RANGE;
+            return false;
+        }
+        if (ramp_ms < BW_RAMP_MIN_MS) {
+            ramp_ms = (uint16_t)BW_RAMP_MIN_MS;
+        }
+        cmd.args.pattern_off.ramp_ms = ramp_ms;
+        break;
+    }
+
     case BW_OP_SEQ_APPEND: {
         uint8_t start_index = body[0];
         uint8_t step_count = body[1];
@@ -933,6 +1112,7 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
     case BW_OP_SEQ_START:
     case BW_OP_SEQ_STOP:
     case BW_OP_SEQ_STATUS:
+    case BW_OP_GET_PATTERN:
     case BW_OP_LIST_PRESETS:
         break;
 

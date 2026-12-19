@@ -59,6 +59,14 @@ static void render_into_global(bw_synth_t *synth, size_t frames)
     bw_synth_render(synth, out, frames);
 }
 
+static void render_into_global_at(bw_synth_t *synth, size_t offset,
+                                  size_t frames)
+{
+    int16_t *out[BW_SYNTH_VOICES] = {g_ch[0] + offset, g_ch[1] + offset,
+                                     g_ch[2] + offset};
+    bw_synth_render(synth, out, frames);
+}
+
 static bw_motor_params_t motor_params(uint8_t waveform, uint16_t frequency_hz,
                                       uint8_t amplitude_pct, uint16_t phase_deg,
                                       uint16_t ramp_ms)
@@ -895,6 +903,338 @@ static void test_no_dynamic_allocation(void)
     BW_TEST_PASS("no dynamic allocation in synth init/update/render paths");
 }
 
+static bw_pattern_params_t synth_pattern_gate(void)
+{
+    bw_pattern_params_t p = {
+        .kind = BW_PATTERN_KIND_GATE,
+        .motor_mask = 0x05,
+        .waveform = BW_WAVEFORM_SINE,
+        .flags = 0u,
+        .phase_deg = 0u,
+        .phase_spread_deg = 0u,
+        .frequency_a_hz = 200u,
+        .frequency_b_hz = 0u,
+        .rate_mhz = 10000u,
+        .envelope_shape = 0u,
+        .duty_pct = 50u,
+        .depth_pct = 0u,
+        .amplitude_pct = 100u,
+        .attack_ms = 5u,
+        .sustain_ms = 0u,
+        .decay_ms = 0u,
+        .ramp_ms = 20u,
+    };
+    return p;
+}
+
+static bw_pattern_params_t synth_pattern_swell(void)
+{
+    bw_pattern_params_t p = {
+        .kind = BW_PATTERN_KIND_SWELL,
+        .motor_mask = 0x07,
+        .waveform = BW_WAVEFORM_SINE,
+        .flags = 0u,
+        .phase_deg = 0u,
+        .phase_spread_deg = 0u,
+        .frequency_a_hz = 200u,
+        .frequency_b_hz = 0u,
+        .rate_mhz = 1000u,
+        .envelope_shape = BW_PATTERN_ENV_SINE,
+        .duty_pct = 0u,
+        .depth_pct = 0u,
+        .amplitude_pct = 100u,
+        .attack_ms = 0u,
+        .sustain_ms = 0u,
+        .decay_ms = 0u,
+        .ramp_ms = 100u,
+    };
+    return p;
+}
+
+static bw_pattern_params_t synth_pattern_beat(void)
+{
+    bw_pattern_params_t p = {
+        .kind = BW_PATTERN_KIND_BEAT,
+        .motor_mask = 0x07,
+        .waveform = BW_WAVEFORM_SINE,
+        .flags = 0u,
+        .phase_deg = 0u,
+        .phase_spread_deg = 0u,
+        .frequency_a_hz = 200u,
+        .frequency_b_hz = 210u,
+        .rate_mhz = 0u,
+        .envelope_shape = 0u,
+        .duty_pct = 0u,
+        .depth_pct = 0u,
+        .amplitude_pct = 100u,
+        .attack_ms = 0u,
+        .sustain_ms = 0u,
+        .decay_ms = 0u,
+        .ramp_ms = 20u,
+    };
+    return p;
+}
+
+static void test_pattern_gate_mask(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_pattern_params_t p = synth_pattern_gate();
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &p));
+    BW_TEST_ASSERT(bw_synth_pattern_active(&synth));
+    const bw_pattern_params_t *stored = bw_synth_pattern_params(&synth);
+    BW_TEST_ASSERT(stored != NULL && stored->kind == BW_PATTERN_KIND_GATE);
+    /* Stored live motor targets are untouched by pattern configuration. */
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        const bw_motor_params_t *m = bw_synth_motor_params(&synth, v);
+        BW_TEST_ASSERT(m->waveform == BW_WAVEFORM_OFF &&
+                       m->amplitude_pct == 0u);
+    }
+    render_into_global(&synth, TEST_MAX_FRAMES);
+    int16_t peak0 = peak_abs(&g_ch[0][2000], TEST_MAX_FRAMES - 2000u);
+    int16_t peak1 = peak_abs(&g_ch[1][2000], TEST_MAX_FRAMES - 2000u);
+    int16_t peak2 = peak_abs(&g_ch[2][2000], TEST_MAX_FRAMES - 2000u);
+    BW_TEST_ASSERT(peak0 >= 3000 && peak0 <= 3277);
+    BW_TEST_ASSERT(peak2 >= 3000 && peak2 <= 3277);
+    BW_TEST_ASSERT(all_zero(g_ch[1], TEST_MAX_FRAMES));
+    BW_TEST_ASSERT(peak1 == 0);
+    BW_TEST_PASS("pattern gate mask selects channels and respects ceiling");
+}
+
+static void test_pattern_beat_ceiling(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_pattern_params_t p = synth_pattern_beat();
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &p));
+    render_into_global(&synth, TEST_MAX_FRAMES);
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        int16_t peak = peak_abs(&g_ch[v][1000], TEST_MAX_FRAMES - 1000u);
+        BW_TEST_ASSERT(peak >= 2500 && peak <= 3277);
+    }
+    int16_t peak_full = peak_abs(g_ch[0], TEST_MAX_FRAMES);
+    BW_TEST_ASSERT(peak_full <= 3277);
+
+    /* Master gain still scales after the beat mix; ceiling still enforced. */
+    bw_synth_t half;
+    bw_synth_init(&half);
+    BW_TEST_ASSERT(bw_synth_set_global(&half, 5u, 0u, 20u));
+    BW_TEST_ASSERT(bw_synth_set_pattern(&half, &p));
+    render_into_global(&half, TEST_MAX_FRAMES);
+    int16_t peak_half = peak_abs(&g_ch[0][1000], TEST_MAX_FRAMES - 1000u);
+    BW_TEST_ASSERT(peak_half >= 1500 && peak_half <= 1640);
+
+    /* Invalid pattern params are rejected defensively without changing state. */
+    bw_pattern_params_t bad = p;
+    bad.frequency_b_hz = bad.frequency_a_hz;
+    BW_TEST_ASSERT(!bw_synth_set_pattern(&half, &bad));
+    BW_TEST_ASSERT(bw_synth_pattern_active(&half));
+
+    BW_TEST_PASS("pattern two-tone beat and ceiling/master scaling");
+}
+
+static void test_pattern_ramps_and_stop(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    const bw_pattern_params_t swell = synth_pattern_swell();
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &swell));
+
+    /* Soft start from silence over 100 ms ramp: early peak much lower than
+     * settled peak, first sample essentially zero. */
+    render_into_global(&synth, TEST_MAX_FRAMES);
+    BW_TEST_ASSERT(i32_abs(g_ch[0][0]) < 32);
+    int16_t early = peak_abs(g_ch[0], 160u);
+    int16_t settled = peak_abs(&g_ch[0][4000], 4000u);
+    BW_TEST_ASSERT(settled >= 3000 && settled <= 3277);
+    BW_TEST_ASSERT(early < settled / 3);
+
+    /* Pattern switch while active: no step discontinuity across the boundary. */
+    bw_pattern_params_t beat = synth_pattern_beat();
+    beat.ramp_ms = 100u;
+    bw_synth_t switched;
+    bw_synth_init(&switched);
+    BW_TEST_ASSERT(bw_synth_set_pattern(&switched, &swell));
+    render_into_global(&switched, 3200u);
+    int16_t prev = g_ch[0][3199];
+    bool has_prev = true;
+    int32_t max_step = 0;
+    BW_TEST_ASSERT(bw_synth_set_pattern(&switched, &beat));
+    render_into_global(&switched, 3200u);
+    max_step = max_sample_step(g_ch[0], 3200u, prev, &has_prev);
+    /* Continuity bound: a 3277-peak 200 Hz wave moves < ~260 PCM/sample; allow
+     * crossfade headroom while still rejecting an un-glided step to full scale. */
+    BW_TEST_ASSERT(max_step < 1200);
+
+    /* PATTERN_OFF ramps to exact zero and stays silent after gate cleanup. */
+    BW_TEST_ASSERT(bw_synth_pattern_off(&switched, 100u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&switched));
+    render_into_global(&switched, 3200u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][2000], 1200u));
+    BW_TEST_ASSERT(all_zero(&g_ch[1][2000], 1200u));
+    BW_TEST_ASSERT(all_zero(&g_ch[2][2000], 1200u));
+
+    /* Pattern start overrides STOPPED latch; SET_RUN(0) stops it again. */
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 20u));
+    render_into_global(&synth, 1000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][500], 500u));
+    bw_pattern_params_t gate = synth_pattern_gate();
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &gate));
+    BW_TEST_ASSERT(synth.global.run_latch == 1u);
+    render_into_global(&synth, TEST_MAX_FRAMES);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][4000], 8000u) >= 2500);
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 20u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    render_into_global(&synth, 2000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][1000], 1000u));
+
+    BW_TEST_PASS("pattern soft start, switch crossfade, stop and stop override");
+}
+
+static void test_pattern_stop_no_live_leak(void)
+{
+    /* Stored live targets on every motor; pattern only selects motor 1. */
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_motor_params_t live_m1 =
+        motor_params(BW_WAVEFORM_SINE, 200u, 10u, 0u, 20u);
+    bw_motor_params_t live_m2 =
+        motor_params(BW_WAVEFORM_SINE, 300u, 10u, 0u, 20u);
+    bw_motor_params_t live_m3 =
+        motor_params(BW_WAVEFORM_SINE, 400u, 10u, 0u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &live_m1));
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 1u, &live_m2));
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 2u, &live_m3));
+    render_into_global(&synth, 4000u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[1][2000], 2000u) > 1000);
+
+    bw_pattern_params_t pattern = synth_pattern_swell();
+    pattern.motor_mask = 0x01; /* only motor 1; motors 2/3 unselected */
+    pattern.ramp_ms = 20u;
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &pattern));
+    render_into_global(&synth, 8000u);
+    /* Pattern masks the stored live layer completely once the ramp settles. */
+    BW_TEST_ASSERT(all_zero(&g_ch[1][400], 7600u));
+    BW_TEST_ASSERT(all_zero(&g_ch[2][400], 7600u));
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][4000], 4000u) > 1000);
+
+    /* PATTERN_OFF fade must not unmask the excluded live targets. */
+    BW_TEST_ASSERT(bw_synth_pattern_off(&synth, 100u));
+    render_into_global(&synth, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[1], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 1600u));
+    BW_TEST_ASSERT(g_ch[0][1599] == 0);
+    render_into_global(&synth, 3200u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 3200u));
+    BW_TEST_ASSERT(all_zero(g_ch[1], 3200u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 3200u));
+
+    /* ALL_STOP from a pattern also fades only the pattern, then SET_RUN(1)
+     * restores stored live targets (not the old pattern). */
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &live_m1));
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 1u, &live_m2));
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 2u, &live_m3));
+    render_into_global(&synth, 4000u);
+    pattern = synth_pattern_swell();
+    pattern.motor_mask = 0x01;
+    pattern.ramp_ms = 20u;
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &pattern));
+    render_into_global(&synth, 8000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[1][400], 7600u));
+    BW_TEST_ASSERT(all_zero(&g_ch[2][400], 7600u));
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 100u));
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&synth));
+    render_into_global(&synth, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[1], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 1600u));
+    render_into_global(&synth, 3200u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 3200u));
+
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 1u, 20u));
+    render_into_global(&synth, 4000u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[1][2000], 2000u) > 1000);
+    BW_TEST_ASSERT(peak_abs(&g_ch[2][2000], 2000u) > 1000);
+
+    BW_TEST_PASS("pattern stop/off fades do not leak hidden live targets");
+}
+
+static void test_pattern_amplitude_switch(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_pattern_params_t high = synth_pattern_swell();
+    high.amplitude_pct = 10u;
+    high.ramp_ms = 100u;
+    bw_pattern_params_t low = high;
+    low.amplitude_pct = 2u;
+
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &high));
+    render_into_global(&synth, 4020u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][2000], 2020u) >= 3000);
+    /* Sample 4019 is near the 200 Hz sine peak, making an instantaneous
+     * amplitude step on the next sample obvious. */
+    BW_TEST_ASSERT(g_ch[0][4019] > 3000);
+
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &low));
+    render_into_global_at(&synth, 4020u, 3200u);
+    int16_t prev = g_ch[0][4018];
+    bool has_prev = true;
+    int32_t max_step =
+        max_sample_step(&g_ch[0][4019], 220u, prev, &has_prev);
+    BW_TEST_ASSERT(max_step < 700);
+    int16_t settled_low = peak_abs(&g_ch[0][6420], 800u);
+    BW_TEST_ASSERT(settled_low >= 600 && settled_low <= 700);
+
+    /* Sample 7219 is again near the peak; switching low -> high must glide. */
+    BW_TEST_ASSERT(g_ch[0][7219] > 600);
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &high));
+    render_into_global_at(&synth, 7220u, 3200u);
+    prev = g_ch[0][7218];
+    has_prev = true;
+    max_step = max_sample_step(&g_ch[0][7219], 220u, prev, &has_prev);
+    BW_TEST_ASSERT(max_step < 700);
+    int16_t settled_high = peak_abs(&g_ch[0][9620], 800u);
+    BW_TEST_ASSERT(settled_high >= 3000 && settled_high <= 3277);
+
+    BW_TEST_PASS("pattern amplitude switches glide without an amplitude step");
+}
+
+static void test_pattern_restart_during_stop_ramp(void)
+{
+    bw_synth_t synth;
+    bw_synth_init(&synth);
+    bw_motor_params_t live =
+        motor_params(BW_WAVEFORM_SINE, 200u, 10u, 0u, 20u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &live));
+    render_into_global(&synth, 4020u);
+    BW_TEST_ASSERT(g_ch[0][4019] > 3000);
+
+    /* Start ALL_STOP and interrupt it 25 ms into the 100 ms ramp. */
+    BW_TEST_ASSERT(bw_synth_set_run(&synth, 0u, 100u));
+    render_into_global_at(&synth, 4020u, 400u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][4020], 400u) > 1000);
+    BW_TEST_ASSERT(synth.output_gate_q16.current > 0);
+
+    bw_pattern_params_t pattern = synth_pattern_swell();
+    pattern.ramp_ms = 100u;
+    BW_TEST_ASSERT(bw_synth_set_pattern(&synth, &pattern));
+    render_into_global_at(&synth, 4420u, 4000u);
+    int16_t prev = g_ch[0][4418];
+    bool has_prev = true;
+    int32_t max_step =
+        max_sample_step(&g_ch[0][4419], 220u, prev, &has_prev);
+    BW_TEST_ASSERT(max_step < 800);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][7000], 1000u) >= 3000);
+
+    /* Error-tolerance sanity: the state machine still has run_latch=1 and an
+     * active pattern after overriding the stop. */
+    BW_TEST_ASSERT(synth.global.run_latch == 1u);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&synth));
+
+    BW_TEST_PASS("SET_PATTERN interrupts a stop ramp without a click");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -913,6 +1253,13 @@ static const test_case_t tests[] = {
     {"synth_I3_inactive_zero_state", test_i3_inactive_zero_state},
     {"synth_I5_safety_clamps", test_i5_safety_clamps},
     {"synth_no_dynamic_allocation", test_no_dynamic_allocation},
+    {"synth_pattern_gate_mask", test_pattern_gate_mask},
+    {"synth_pattern_beat_ceiling", test_pattern_beat_ceiling},
+    {"synth_pattern_ramps_and_stop", test_pattern_ramps_and_stop},
+    {"synth_pattern_stop_no_live_leak", test_pattern_stop_no_live_leak},
+    {"synth_pattern_amplitude_switch", test_pattern_amplitude_switch},
+    {"synth_pattern_restart_during_stop_ramp",
+     test_pattern_restart_during_stop_ramp},
 };
 
 int main(int argc, char **argv)

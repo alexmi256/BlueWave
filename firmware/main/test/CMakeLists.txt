@@ -4,6 +4,8 @@ add_executable(test_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ble_srv/ble_exec.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/synth.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/synth/waveform.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/sequencer/sequencer.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/presets/presets.c
 )
@@ -39,6 +41,7 @@ set(CONTROL_TESTS
     control_sequence_notifications_and_lease_exemption
     control_sequence_natural_end_notification
     control_sequence_preemption_transitions
+    control_pattern_dispatch_and_notifications
     control_lease_and_throttle
     control_sync_link_epoch
     control_no_dynamic_allocation

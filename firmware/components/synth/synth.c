@@ -1,63 +1,9 @@
 #include "synth.h"
 
+#include "waveform.h"
+
 /* Fixed-point base: Q16 for glides, 2^32 = one cycle for phase. */
 #define Q16_ONE 65536
-
-/*
- * Static waveform tables, 256 entries over one cycle (phase top 8 bits).
- * Values are signed 16-bit full scale +/-32767 using the phase convention
- * 0 deg = 0, 90 deg = +32767. Pulse is the 50 % square derived directly from
- * the top phase bit (Q5 in docs/protocol.md).
- */
-static const int16_t SINE_TABLE[256] = {
-         0,    804,   1608,   2410,   3212,   4011,   4808,   5602,   6393,   7179,   7962,   8739,
-      9512,  10278,  11039,  11793,  12539,  13279,  14010,  14732,  15446,  16151,  16846,  17530,
-     18204,  18868,  19519,  20159,  20787,  21403,  22005,  22594,  23170,  23731,  24279,  24811,
-     25329,  25832,  26319,  26790,  27245,  27683,  28105,  28510,  28898,  29268,  29621,  29956,
-     30273,  30571,  30852,  31113,  31356,  31580,  31785,  31971,  32137,  32285,  32412,  32521,
-     32609,  32678,  32728,  32757,  32767,  32757,  32728,  32678,  32609,  32521,  32412,  32285,
-     32137,  31971,  31785,  31580,  31356,  31113,  30852,  30571,  30273,  29956,  29621,  29268,
-     28898,  28510,  28105,  27683,  27245,  26790,  26319,  25832,  25329,  24811,  24279,  23731,
-     23170,  22594,  22005,  21403,  20787,  20159,  19519,  18868,  18204,  17530,  16846,  16151,
-     15446,  14732,  14010,  13279,  12539,  11793,  11039,  10278,   9512,   8739,   7962,   7179,
-      6393,   5602,   4808,   4011,   3212,   2410,   1608,    804,      0,   -804,  -1608,  -2410,
-     -3212,  -4011,  -4808,  -5602,  -6393,  -7179,  -7962,  -8739,  -9512, -10278, -11039, -11793,
-    -12539, -13279, -14010, -14732, -15446, -16151, -16846, -17530, -18204, -18868, -19519, -20159,
-    -20787, -21403, -22005, -22594, -23170, -23731, -24279, -24811, -25329, -25832, -26319, -26790,
-    -27245, -27683, -28105, -28510, -28898, -29268, -29621, -29956, -30273, -30571, -30852, -31113,
-    -31356, -31580, -31785, -31971, -32137, -32285, -32412, -32521, -32609, -32678, -32728, -32757,
-    -32767, -32757, -32728, -32678, -32609, -32521, -32412, -32285, -32137, -31971, -31785, -31580,
-    -31356, -31113, -30852, -30571, -30273, -29956, -29621, -29268, -28898, -28510, -28105, -27683,
-    -27245, -26790, -26319, -25832, -25329, -24811, -24279, -23731, -23170, -22594, -22005, -21403,
-    -20787, -20159, -19519, -18868, -18204, -17530, -16846, -16151, -15446, -14732, -14010, -13279,
-    -12539, -11793, -11039, -10278,  -9512,  -8739,  -7962,  -7179,  -6393,  -5602,  -4808,  -4011,
-     -3212,  -2410,  -1608,   -804,
-};
-
-static const int16_t TRIANGLE_TABLE[256] = {
-         0,    512,   1024,   1536,   2048,   2560,   3072,   3584,   4096,   4608,   5120,   5632,
-      6144,   6656,   7168,   7680,   8192,   8704,   9216,   9728,  10240,  10752,  11264,  11776,
-     12288,  12800,  13312,  13824,  14336,  14848,  15360,  15872,  16384,  16895,  17407,  17919,
-     18431,  18943,  19455,  19967,  20479,  20991,  21503,  22015,  22527,  23039,  23551,  24063,
-     24575,  25087,  25599,  26111,  26623,  27135,  27647,  28159,  28671,  29183,  29695,  30207,
-     30719,  31231,  31743,  32255,  32767,  32255,  31743,  31231,  30719,  30207,  29695,  29183,
-     28671,  28159,  27647,  27135,  26623,  26111,  25599,  25087,  24575,  24063,  23551,  23039,
-     22527,  22015,  21503,  20991,  20479,  19967,  19455,  18943,  18431,  17919,  17407,  16895,
-     16384,  15872,  15360,  14848,  14336,  13824,  13312,  12800,  12288,  11776,  11264,  10752,
-     10240,   9728,   9216,   8704,   8192,   7680,   7168,   6656,   6144,   5632,   5120,   4608,
-      4096,   3584,   3072,   2560,   2048,   1536,   1024,    512,      0,   -512,  -1024,  -1536,
-     -2048,  -2560,  -3072,  -3584,  -4096,  -4608,  -5120,  -5632,  -6144,  -6656,  -7168,  -7680,
-     -8192,  -8704,  -9216,  -9728, -10240, -10752, -11264, -11776, -12288, -12800, -13312, -13824,
-    -14336, -14848, -15360, -15872, -16384, -16895, -17407, -17919, -18431, -18943, -19455, -19967,
-    -20479, -20991, -21503, -22015, -22527, -23039, -23551, -24063, -24575, -25087, -25599, -26111,
-    -26623, -27135, -27647, -28159, -28671, -29183, -29695, -30207, -30719, -31231, -31743, -32255,
-    -32767, -32255, -31743, -31231, -30719, -30207, -29695, -29183, -28671, -28159, -27647, -27135,
-    -26623, -26111, -25599, -25087, -24575, -24063, -23551, -23039, -22527, -22015, -21503, -20991,
-    -20479, -19967, -19455, -18943, -18431, -17919, -17407, -16895, -16384, -15872, -15360, -14848,
-    -14336, -13824, -13312, -12800, -12288, -11776, -11264, -10752, -10240,  -9728,  -9216,  -8704,
-     -8192,  -7680,  -7168,  -6656,  -6144,  -5632,  -5120,  -4608,  -4096,  -3584,  -3072,  -2560,
-     -2048,  -1536,  -1024,   -512,
-};
 
 /* Compile-time checks that the wire enum values match docs/protocol.md 5.1. */
 _Static_assert(BW_WAVEFORM_OFF == 0, "waveform off must be 0");
@@ -291,6 +237,12 @@ void bw_synth_init(bw_synth_t *synth)
                (int32_t)synth->global.master_amplitude_pct * Q16_ONE);
     /* Gate starts open (run_latch default 1); voices are off/silent anyway. */
     glide_init(&synth->output_gate_q16, Q16_ONE);
+    glide_init(&synth->pattern_blend_q16, Q16_ONE);
+    glide_init(&synth->pattern_presence_q16, 0);
+    synth->pattern_on = false;
+    synth->pattern_has_prev = false;
+    synth->output_gate_cleanup_pending = false;
+    synth->output_gate_auto_reopen = false;
 }
 
 bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
@@ -310,7 +262,16 @@ bool bw_synth_set_motor(bw_synth_t *synth, uint8_t voice,
         return true;
     }
 
-    start_voice_glides(v, &target, ramp_samples(target.ramp_ms));
+    uint32_t samples = ramp_samples(target.ramp_ms);
+    if (synth->output_gate_cleanup_pending) {
+        /* Interrupt a PATTERN_OFF fade from the current output level. */
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+        glide_start(&synth->pattern_presence_q16, 0, samples);
+    }
+
+    start_voice_glides(v, &target, samples);
     return true;
 }
 
@@ -350,10 +311,29 @@ bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms)
     synth->global.run_latch = run_flag;
 
     uint32_t samples = ramp_samples(ramp_ms);
-    int32_t target = run_flag ? Q16_ONE : 0;
-    glide_start(&synth->output_gate_q16, target, samples);
+    if (run_flag == 0u) {
+        /* SET_RUN(0)/ALL_STOP fades the current mix to silence through the
+         * output gate; pattern presence is held until gate==0 so hidden live
+         * targets cannot leak during the ramp. */
+        synth->pattern_on = false;
+        synth->output_gate_cleanup_pending = true;
+        synth->output_gate_auto_reopen = false;
+        glide_start(&synth->output_gate_q16, 0, samples);
+        return true;
+    }
 
-    if (run_flag != 0u && was_running == 0u) {
+    synth->output_gate_cleanup_pending = false;
+    synth->output_gate_auto_reopen = false;
+    if (!synth->pattern_on &&
+        (synth->pattern_presence_q16.current != 0 ||
+         synth->pattern_presence_q16.remaining != 0u)) {
+        /* Resuming live output from an interrupted pattern stop: fade any
+         * residual pattern out to the stored live layer. */
+        glide_start(&synth->pattern_presence_q16, 0, samples);
+    }
+    glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+
+    if (was_running == 0u) {
         /* Resuming from STOPPED: glide all stored targets over the command ramp. */
         for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
             bw_synth_voice_t *v = &synth->voices[voice];
@@ -371,6 +351,115 @@ bool bw_synth_set_run(bw_synth_t *synth, uint8_t run, uint16_t ramp_ms)
 bool bw_synth_stop_all(bw_synth_t *synth, uint16_t ramp_ms)
 {
     return bw_synth_set_run(synth, 0u, ramp_ms);
+}
+
+static void silence_live_glides(bw_synth_t *synth, uint32_t samples)
+{
+    for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
+        bw_synth_voice_t *v = &synth->voices[voice];
+        bw_motor_params_t saved = v->params;
+        bw_motor_params_t silent = saved;
+        silent.waveform = (uint8_t)BW_WAVEFORM_OFF;
+        start_voice_glides(v, &silent, samples);
+        v->params = saved;
+    }
+}
+
+bool bw_synth_set_pattern(bw_synth_t *synth,
+                          const bw_pattern_params_t *params)
+{
+    if (synth == NULL || params == NULL) {
+        return false;
+    }
+    bw_pattern_params_t target = *params;
+    if (!bw_pattern_normalize_params(&target)) {
+        return false;
+    }
+    uint32_t samples = ramp_samples(target.ramp_ms);
+    bool gate_zero = synth->output_gate_q16.current == 0;
+    bool was_cleanup = synth->output_gate_cleanup_pending;
+
+    if (synth->global.run_latch == 0u) {
+        /* Explicit pattern start overrides a stopped latch. Resume from the
+         * current gate level when interrupted mid-stop ramp; only silence the
+         * hidden live layer while the gate is already exactly closed. */
+        synth->global.run_latch = 1u;
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        if (gate_zero) {
+            silence_live_glides(synth, 0u);
+        }
+        glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+        int32_t master_target =
+            synth->global.mute
+                ? 0
+                : (int32_t)synth->global.master_amplitude_pct * Q16_ONE;
+        glide_start(&synth->master_gain_q16, master_target, samples);
+    } else if (was_cleanup) {
+        /* Interrupt a PATTERN_OFF fade from the current output level. */
+        synth->output_gate_cleanup_pending = false;
+        synth->output_gate_auto_reopen = false;
+        if (gate_zero) {
+            silence_live_glides(synth, 0u);
+        }
+        glide_start(&synth->output_gate_q16, Q16_ONE, samples);
+    }
+
+    bool had_pattern = synth->pattern_on ||
+                       synth->pattern_presence_q16.current > 0 ||
+                       synth->pattern_presence_q16.remaining != 0u;
+    if (had_pattern) {
+        synth->pattern_prev = synth->pattern_cur;
+        synth->pattern_has_prev = true;
+        bw_pattern_state_continue(&synth->pattern_cur, &target,
+                                  &synth->pattern_prev);
+        glide_init(&synth->pattern_blend_q16, 0);
+        glide_start(&synth->pattern_blend_q16, Q16_ONE, samples);
+        glide_start(&synth->pattern_presence_q16, Q16_ONE, samples);
+    } else {
+        synth->pattern_has_prev = false;
+        bw_pattern_state_init(&synth->pattern_cur, &target);
+        glide_init(&synth->pattern_blend_q16, Q16_ONE);
+        glide_start(&synth->pattern_presence_q16, Q16_ONE, samples);
+    }
+    synth->pattern_on = true;
+    return true;
+}
+
+bool bw_synth_clear_pattern(bw_synth_t *synth, uint16_t ramp_ms)
+{
+    if (synth == NULL) {
+        return false;
+    }
+    bool was_on = synth->pattern_on;
+    synth->pattern_on = false;
+    glide_start(&synth->pattern_presence_q16, 0, ramp_samples(ramp_ms));
+    return was_on;
+}
+
+bool bw_synth_pattern_off(bw_synth_t *synth, uint16_t ramp_ms)
+{
+    if (synth == NULL || !synth->pattern_on) {
+        return false;
+    }
+    synth->pattern_on = false;
+    synth->output_gate_cleanup_pending = true;
+    synth->output_gate_auto_reopen = true;
+    glide_start(&synth->output_gate_q16, 0, ramp_samples(ramp_ms));
+    return true;
+}
+
+bool bw_synth_pattern_active(const bw_synth_t *synth)
+{
+    return synth != NULL && synth->pattern_on;
+}
+
+const bw_pattern_params_t *bw_synth_pattern_params(const bw_synth_t *synth)
+{
+    if (synth == NULL || !synth->pattern_on) {
+        return NULL;
+    }
+    return &synth->pattern_cur.params;
 }
 
 static uint32_t phase_increment(int32_t freq_q16)
@@ -396,34 +485,22 @@ static uint32_t phase_offset_u32(int32_t phase_deg_q16)
     return (uint32_t)scaled;
 }
 
-static int32_t table_lookup(const int16_t *table, uint32_t phase)
+static int64_t scale_to_pcm(int64_t wave_sample, int32_t effective_pct_q16,
+                            int32_t gate_q16, int64_t denominator)
 {
-    uint32_t index = phase >> 24;
-    int32_t fraction = (int32_t)((phase >> 16) & 0xFFu);
-    int32_t current = table[index];
-    int32_t next = table[(index + 1u) & 0xFFu];
-    return current + ((next - current) * fraction) / 256;
-}
-
-static int32_t mix_waveforms(uint32_t phase, int32_t sine_weight,
-                             int32_t triangle_weight, int32_t pulse_weight)
-{
-    int32_t sine = table_lookup(SINE_TABLE, phase);
-    int32_t triangle = table_lookup(TRIANGLE_TABLE, phase);
-    int32_t pulse = ((phase & 0x80000000u) != 0u) ? -BW_SYNTH_PCM_MAX
-                                                 : BW_SYNTH_PCM_MAX;
-
-    int64_t mixed = (int64_t)sine_weight * sine +
-                    (int64_t)triangle_weight * triangle +
-                    (int64_t)pulse_weight * pulse;
-    int64_t sample = mixed / Q16_ONE;
-
-    if (sample > BW_SYNTH_PCM_MAX) {
-        sample = BW_SYNTH_PCM_MAX;
-    } else if (sample < -BW_SYNTH_PCM_MAX) {
-        sample = -BW_SYNTH_PCM_MAX;
+    int64_t scaled =
+        wave_sample * (int64_t)effective_pct_q16 * (int64_t)gate_q16;
+    if (scaled >= 0) {
+        scaled = (scaled + denominator / 2) / denominator;
+    } else {
+        scaled = -(((-scaled) + denominator / 2) / denominator);
     }
-    return (int32_t)sample;
+    if (scaled > BW_SYNTH_PCM_MAX) {
+        scaled = BW_SYNTH_PCM_MAX;
+    } else if (scaled < -BW_SYNTH_PCM_MAX) {
+        scaled = -BW_SYNTH_PCM_MAX;
+    }
+    return scaled;
 }
 
 void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
@@ -451,6 +528,73 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
         } else if (gate_q16 > Q16_ONE) {
             gate_q16 = Q16_ONE;
         }
+        if (synth->output_gate_cleanup_pending && gate_q16 == 0) {
+            /* Fade complete at exact zero: finish cleanup while muted. */
+            bool reopen = synth->output_gate_auto_reopen;
+            synth->output_gate_cleanup_pending = false;
+            synth->output_gate_auto_reopen = false;
+            synth->pattern_on = false;
+            synth->pattern_has_prev = false;
+            glide_init(&synth->pattern_presence_q16, 0);
+            glide_init(&synth->pattern_blend_q16, Q16_ONE);
+            if (reopen) {
+                silence_live_glides(synth, 0u);
+                glide_init(&synth->output_gate_q16, Q16_ONE);
+                gate_q16 = Q16_ONE;
+            }
+        }
+
+        int32_t presence_q16 = 0;
+        int32_t blend_q16 = Q16_ONE;
+        bool pattern_path = false;
+        bool fading_pattern = synth->pattern_on ||
+                              synth->pattern_presence_q16.current != 0 ||
+                              synth->pattern_presence_q16.remaining != 0u;
+        if (fading_pattern) {
+            presence_q16 = glide_next(&synth->pattern_presence_q16);
+            blend_q16 = glide_next(&synth->pattern_blend_q16);
+            if (presence_q16 < 0) {
+                presence_q16 = 0;
+            } else if (presence_q16 > Q16_ONE) {
+                presence_q16 = Q16_ONE;
+            }
+            if (blend_q16 < 0) {
+                blend_q16 = 0;
+            } else if (blend_q16 > Q16_ONE) {
+                blend_q16 = Q16_ONE;
+            }
+            pattern_path = synth->pattern_on || presence_q16 > 0;
+            if (pattern_path) {
+                bw_pattern_state_tick(&synth->pattern_cur);
+                if (synth->pattern_has_prev) {
+                    bw_pattern_state_tick(&synth->pattern_prev);
+                }
+            }
+        }
+
+        int32_t pattern_amp_cur =
+            (int32_t)synth->pattern_cur.params.amplitude_pct * Q16_ONE;
+        int32_t pattern_effective_cur =
+            (int32_t)(((int64_t)pattern_amp_cur * (int64_t)master_q16) /
+                      ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
+        if (pattern_effective_cur < 0) {
+            pattern_effective_cur = 0;
+        } else if (pattern_effective_cur > ceiling_q16) {
+            pattern_effective_cur = ceiling_q16;
+        }
+        int32_t pattern_effective_prev = pattern_effective_cur;
+        if (synth->pattern_has_prev) {
+            int32_t pattern_amp_prev =
+                (int32_t)synth->pattern_prev.params.amplitude_pct * Q16_ONE;
+            pattern_effective_prev =
+                (int32_t)(((int64_t)pattern_amp_prev * (int64_t)master_q16) /
+                          ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
+            if (pattern_effective_prev < 0) {
+                pattern_effective_prev = 0;
+            } else if (pattern_effective_prev > ceiling_q16) {
+                pattern_effective_prev = ceiling_q16;
+            }
+        }
 
         for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
             bw_synth_voice_t *v = &synth->voices[voice];
@@ -466,8 +610,9 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             int32_t triangle_weight = glide_next(&v->wave_q16[1]);
             int32_t pulse_weight = glide_next(&v->wave_q16[2]);
 
-            int32_t wave_sample = mix_waveforms(effective_phase, sine_weight,
-                                                triangle_weight, pulse_weight);
+            int32_t wave_sample = bw_waveform_mix(effective_phase, sine_weight,
+                                                  triangle_weight,
+                                                  pulse_weight);
 
             int32_t amp_q16 = glide_next(&v->amp_q16);
             if (amp_q16 < 0) {
@@ -487,23 +632,71 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             }
 
             int64_t scaled =
-                (int64_t)wave_sample * (int64_t)effective_pct_q16 *
-                (int64_t)gate_q16;
-            if (scaled >= 0) {
-                scaled = (scaled + scale_denominator / 2) / scale_denominator;
-            } else {
-                scaled =
-                    -(((-scaled) + scale_denominator / 2) / scale_denominator);
-            }
-            if (scaled > BW_SYNTH_PCM_MAX) {
-                scaled = BW_SYNTH_PCM_MAX;
-            } else if (scaled < -BW_SYNTH_PCM_MAX) {
-                scaled = -BW_SYNTH_PCM_MAX;
+                scale_to_pcm(wave_sample, effective_pct_q16, gate_q16,
+                             scale_denominator);
+
+            if (pattern_path) {
+                int32_t cur_sample =
+                    bw_pattern_state_sample(&synth->pattern_cur, voice);
+                int64_t pattern_scaled;
+                if (synth->pattern_has_prev) {
+                    int32_t prev_sample =
+                        bw_pattern_state_sample(&synth->pattern_prev, voice);
+                    int64_t prev_scaled =
+                        scale_to_pcm(prev_sample, pattern_effective_prev,
+                                     gate_q16, scale_denominator);
+                    int64_t cur_scaled =
+                        scale_to_pcm(cur_sample, pattern_effective_cur,
+                                     gate_q16, scale_denominator);
+                    int64_t blended =
+                        prev_scaled * (Q16_ONE - blend_q16) +
+                        cur_scaled * blend_q16;
+                    if (blended >= 0) {
+                        pattern_scaled = (blended + Q16_ONE / 2) / Q16_ONE;
+                    } else {
+                        pattern_scaled =
+                            -(((-blended) + Q16_ONE / 2) / Q16_ONE);
+                    }
+                    if (pattern_scaled > BW_SYNTH_PCM_MAX) {
+                        pattern_scaled = BW_SYNTH_PCM_MAX;
+                    } else if (pattern_scaled < -BW_SYNTH_PCM_MAX) {
+                        pattern_scaled = -BW_SYNTH_PCM_MAX;
+                    }
+                } else {
+                    pattern_scaled =
+                        scale_to_pcm(cur_sample, pattern_effective_cur,
+                                     gate_q16, scale_denominator);
+                }
+                int64_t combined =
+                    (scaled * (Q16_ONE - presence_q16) +
+                     pattern_scaled * presence_q16);
+                if (combined >= 0) {
+                    combined = (combined + Q16_ONE / 2) / Q16_ONE;
+                } else {
+                    combined =
+                        -(((-combined) + Q16_ONE / 2) / Q16_ONE);
+                }
+                if (combined > BW_SYNTH_PCM_MAX) {
+                    combined = BW_SYNTH_PCM_MAX;
+                } else if (combined < -BW_SYNTH_PCM_MAX) {
+                    combined = -BW_SYNTH_PCM_MAX;
+                }
+                scaled = combined;
             }
 
             if (out[voice] != NULL) {
                 out[voice][frame] = (int16_t)scaled;
             }
+        }
+
+        if (pattern_path) {
+            bw_pattern_state_advance(&synth->pattern_cur);
+            if (synth->pattern_has_prev) {
+                bw_pattern_state_advance(&synth->pattern_prev);
+            }
+        }
+        if (!synth->pattern_on && presence_q16 == 0) {
+            synth->pattern_has_prev = false;
         }
     }
 }

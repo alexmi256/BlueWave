@@ -909,7 +909,7 @@ static void test_lengths_and_commands(void)
     uint8_t err = 0;
 
     /* Unknown/reserved opcodes, including STATUS notify opcode on RX. */
-    const uint8_t unknown_ops[] = {0x00, 0x04, 0x0F, 0x14, 0x1F,
+    const uint8_t unknown_ops[] = {0x00, 0x04, 0x0F, 0x17, 0x1F,
                                    0x26, 0x2F, 0x35, 0x6F, 0x70,
                                    0x71, 0xFF};
     for (size_t i = 0; i < sizeof(unknown_ops); i++) {
@@ -918,7 +918,7 @@ static void test_lengths_and_commands(void)
             !bw_proto_command_length_ok(payload, 1u, &err));
         BW_TEST_ASSERT(err == BW_ERR_UNKNOWN_OPCODE);
     }
-    uint8_t payload[16] = {0};
+    uint8_t payload[32] = {0};
     BW_TEST_ASSERT(!bw_proto_command_length_ok(payload, 0u, &err));
     BW_TEST_ASSERT(err == BW_ERR_BAD_FRAME);
     BW_TEST_ASSERT(!bw_proto_command_length_ok(NULL, 0u, &err));
@@ -935,7 +935,8 @@ static void test_lengths_and_commands(void)
         {BW_OP_ALL_STOP, 3},    {BW_OP_SEQ_CLEAR, 1},
         {BW_OP_SEQ_COMMIT, 4},  {BW_OP_SEQ_START, 1},
         {BW_OP_SEQ_STOP, 1},    {BW_OP_SEQ_STATUS, 1},
-        {BW_OP_LIST_PRESETS, 1},
+        {BW_OP_LIST_PRESETS, 1}, {BW_OP_SET_PATTERN, 27},
+        {BW_OP_PATTERN_OFF, 3}, {BW_OP_GET_PATTERN, 1},
     };
     for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
         memset(payload, 0, sizeof(payload));
@@ -1131,6 +1132,165 @@ static void test_lengths_and_commands(void)
     BW_TEST_ASSERT(err == BW_ERR_UNKNOWN_OPCODE);
 
     BW_TEST_PASS("command lengths, range errors and preset opcodes");
+}
+
+static void test_pattern_commands_and_fixtures(void)
+{
+    bw_proto_frame_t frame;
+    bw_proto_frame_error_t ferr;
+    bw_proto_command_t cmd;
+    uint8_t err = 0;
+
+    /* F24 SET_PATTERN gate request + response. */
+    const char *set_pattern_req =
+        "01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 "
+        "32 00 0a 05 00 00 00 00 00 64 00 e2 cb";
+    uint8_t raw[BW_MAX_FRAME_LEN];
+    size_t len = hex_to_bytes(set_pattern_req, raw, sizeof(raw));
+    BW_TEST_ASSERT(len == 35u);
+    BW_TEST_ASSERT(bw_proto_decode_command_frame(raw, (uint16_t)len, &frame,
+                                                 &ferr));
+    BW_TEST_ASSERT(bw_proto_command_length_ok(frame.payload, frame.payload_len,
+                                              &err));
+    BW_TEST_ASSERT(bw_proto_decode_command(frame.payload, frame.payload_len,
+                                           &cmd, &err));
+    BW_TEST_ASSERT(cmd.opcode == BW_OP_SET_PATTERN);
+    const bw_proto_pattern_params_t *gp = &cmd.args.set_pattern.params;
+    bw_proto_pattern_params_t gate = *gp;
+    BW_TEST_ASSERT(gp->kind == BW_PROTO_PATTERN_KIND_GATE);
+    BW_TEST_ASSERT(gp->motor_mask == 0x07u);
+    BW_TEST_ASSERT(gp->waveform == BW_WAVE_SINE);
+    BW_TEST_ASSERT(gp->frequency_a_hz == 200u);
+    BW_TEST_ASSERT(gp->frequency_b_hz == 0u);
+    BW_TEST_ASSERT(gp->rate_mhz == 5000u);
+    BW_TEST_ASSERT(gp->duty_pct == 50u);
+    BW_TEST_ASSERT(gp->amplitude_pct == 10u);
+    BW_TEST_ASSERT(gp->attack_ms == 5u);
+    BW_TEST_ASSERT(gp->ramp_ms == 100u);
+    uint8_t set_resp[BW_MAX_FRAME_LEN];
+    uint16_t set_resp_len = 0;
+    BW_TEST_ASSERT(bw_proto_encode_response(24u, BW_OP_SET_PATTERN, BW_ERR_OK,
+                                            NULL, 0u, set_resp,
+                                            (uint16_t)sizeof(set_resp),
+                                            &set_resp_len));
+    assert_bytes_hex(set_resp, set_resp_len, "01 02 18 00 02 00 14 00 17 23");
+
+    /* F25 GET_PATTERN active response (status data + frame). */
+    bw_proto_pattern_status_t active;
+    memset(&active, 0, sizeof(active));
+    active.active = 1u;
+    active.mode = BW_MODE_LIVE;
+    active.params = gate;
+    uint8_t status_data[BW_PROTO_PATTERN_STATUS_LEN];
+    BW_TEST_ASSERT(bw_proto_encode_pattern_status(&active, status_data));
+    assert_bytes_hex(
+        status_data, sizeof(status_data),
+        "01 01 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 32 00 0a 05 00 "
+        "00 00 00 00 64 00");
+    uint8_t get_resp[BW_MAX_FRAME_LEN];
+    uint16_t get_resp_len = 0;
+    BW_TEST_ASSERT(bw_proto_encode_response(
+        25u, BW_OP_GET_PATTERN, BW_ERR_OK, status_data,
+        BW_PROTO_PATTERN_STATUS_LEN, get_resp, (uint16_t)sizeof(get_resp),
+        &get_resp_len));
+    assert_bytes_hex(
+        get_resp, get_resp_len,
+        "01 02 19 00 1e 00 16 00 01 01 01 07 01 00 00 00 00 00 c8 00 00 00 "
+        "88 13 00 32 00 0a 05 00 00 00 00 00 64 00 34 93");
+
+    /* F26 PATTERN_OFF ramp 100 ms. */
+    uint8_t off_frame[BW_MAX_FRAME_LEN];
+    size_t off_len =
+        hex_to_bytes("01 01 1a 00 03 00 15 64 00 18 f1", off_frame,
+                     sizeof(off_frame));
+    BW_TEST_ASSERT(bw_proto_decode_command_frame(off_frame, (uint16_t)off_len,
+                                                 &frame, &ferr));
+    BW_TEST_ASSERT(bw_proto_command_length_ok(frame.payload, frame.payload_len,
+                                              &err));
+    BW_TEST_ASSERT(bw_proto_decode_command(frame.payload, frame.payload_len,
+                                           &cmd, &err));
+    BW_TEST_ASSERT(cmd.args.pattern_off.ramp_ms == 100u);
+    uint8_t off_resp[BW_MAX_FRAME_LEN];
+    uint16_t off_resp_len = 0;
+    BW_TEST_ASSERT(bw_proto_encode_response(26u, BW_OP_PATTERN_OFF, BW_ERR_OK,
+                                            NULL, 0u, off_resp,
+                                            (uint16_t)sizeof(off_resp),
+                                            &off_resp_len));
+    assert_bytes_hex(off_resp, off_resp_len, "01 02 1a 00 02 00 15 00 66 9b");
+
+    /* F27 invalid kind -> ERR_OUT_OF_RANGE. */
+    const char *bad_req =
+        "01 01 1b 00 1b 00 14 09 07 01 00 00 00 00 00 c8 00 00 00 88 13 00 "
+        "32 00 0a 05 00 00 00 00 00 64 00 15 7a";
+    len = hex_to_bytes(bad_req, raw, sizeof(raw));
+    BW_TEST_ASSERT(bw_proto_decode_command_frame(raw, (uint16_t)len, &frame,
+                                                 &ferr));
+    BW_TEST_ASSERT(bw_proto_command_length_ok(frame.payload, frame.payload_len,
+                                              &err));
+    BW_TEST_ASSERT(!bw_proto_decode_command(frame.payload, frame.payload_len,
+                                            &cmd, &err));
+    BW_TEST_ASSERT(err == BW_ERR_OUT_OF_RANGE);
+    uint8_t bad_resp[BW_MAX_FRAME_LEN];
+    uint16_t bad_resp_len = 0;
+    BW_TEST_ASSERT(bw_proto_encode_response(27u, BW_OP_SET_PATTERN,
+                                            BW_ERR_OUT_OF_RANGE, NULL, 0u,
+                                            bad_resp, (uint16_t)sizeof(bad_resp),
+                                            &bad_resp_len));
+    assert_bytes_hex(bad_resp, bad_resp_len, "01 02 1b 00 02 00 14 04 73 ad");
+
+    /* F28 GET_PATTERN inactive: all parameter bytes zero. */
+    bw_proto_pattern_status_t inactive;
+    memset(&inactive, 0, sizeof(inactive));
+    inactive.active = 0u;
+    inactive.mode = BW_MODE_IDLE;
+    BW_TEST_ASSERT(bw_proto_encode_pattern_status(&inactive, status_data));
+    assert_bytes_hex(
+        status_data, sizeof(status_data),
+        "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+        "00 00 00 00 00 00");
+
+    /* Kind-specific validation errors. */
+    bw_proto_pattern_params_t p = gate;
+    p.kind = BW_PROTO_PATTERN_KIND_BEAT;
+    p.frequency_b_hz = 200u;
+    BW_TEST_ASSERT(!bw_proto_normalize_pattern_params(&p)); /* equal tones */
+    p = gate;
+    p.flags = BW_PROTO_PATTERN_FLAG_DOUBLE_TAP;
+    BW_TEST_ASSERT(!bw_proto_normalize_pattern_params(&p)); /* PING only */
+    p = gate;
+    p.duty_pct = 4u;
+    BW_TEST_ASSERT(!bw_proto_normalize_pattern_params(&p));
+    p = gate;
+    p.phase_deg = 360u;
+    p.phase_spread_deg = 360u;
+    p.ramp_ms = 0u;
+    BW_TEST_ASSERT(bw_proto_normalize_pattern_params(&p));
+    BW_TEST_ASSERT(p.phase_deg == 0u && p.phase_spread_deg == 0u &&
+                   p.ramp_ms == BW_RAMP_MIN_MS);
+
+    /* PatternStatus rejects active pattern outside LIVE and nonzero inactive
+     * payload. */
+    active.mode = BW_MODE_IDLE;
+    BW_TEST_ASSERT(!bw_proto_encode_pattern_status(&active, status_data));
+    active.active = 0u;
+    active.params.amplitude_pct = 5u;
+    BW_TEST_ASSERT(bw_proto_encode_pattern_status(&active, status_data));
+    BW_TEST_ASSERT(status_data[2] == 0u && status_data[27] == 0u);
+    BW_TEST_ASSERT(!bw_proto_encode_pattern_status(NULL, status_data));
+
+    /* GET_PATTERN frame decodes with no args. */
+    uint8_t get_req[BW_MAX_FRAME_LEN];
+    len = hex_to_bytes("01 01 19 00 01 00 16 ee e5", get_req,
+                       sizeof(get_req));
+    BW_TEST_ASSERT(bw_proto_decode_command_frame(get_req, (uint16_t)len, &frame,
+                                                 &ferr));
+    BW_TEST_ASSERT(bw_proto_command_length_ok(frame.payload, frame.payload_len,
+                                              &err));
+    BW_TEST_ASSERT(bw_proto_decode_command(frame.payload, frame.payload_len,
+                                           &cmd, &err));
+    BW_TEST_ASSERT(cmd.opcode == BW_OP_GET_PATTERN);
+
+    BW_TEST_PASS("pattern commands, validation and F24-F28 fixtures");
 }
 
 static void test_sequence_status_encoding(void)
@@ -1356,6 +1516,7 @@ static const test_case_t tests[] = {
     {"protocol_parameter_ranges", test_parameter_ranges},
     {"protocol_lengths_and_commands", test_lengths_and_commands},
     {"protocol_sequence_status_encoding", test_sequence_status_encoding},
+    {"protocol_pattern_commands_and_fixtures", test_pattern_commands_and_fixtures},
     {"protocol_fuzz_lengths", test_fuzz_lengths},
     {"protocol_no_dynamic_allocation", test_no_dynamic_allocation},
 };

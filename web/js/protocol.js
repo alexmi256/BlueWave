@@ -67,6 +67,8 @@ export const SEQUENCE_STEP_LEN = 26;
 export const DEVICE_INFO_LEN = 42;
 export const STATUS_LEN = 44;
 export const SEQUENCE_STATUS_LEN = 16;
+export const PATTERN_PARAMS_LEN = 26;
+export const PATTERN_STATUS_LEN = 28;
 export const MAX_PRESET_LIST_LEN = 427;
 export const PRESET_BLOB_MAGIC = Object.freeze([0x42, 0x57, 0x50, 0x31]); // "BWP1"
 export const PRESET_BLOB_VERSION = 1;
@@ -95,6 +97,34 @@ export const LOOP_MODE = Object.freeze({
   FOREVER: 2,
 });
 
+export const PATTERN_KIND = Object.freeze({
+  GATE: 1,
+  PING: 2,
+  SWELL: 3,
+  BEAT: 4,
+});
+
+export const PATTERN_ENV_SHAPE = Object.freeze({
+  SINE: 0,
+  TRIANGLE: 1,
+  RAMP: 2,
+});
+
+export const PATTERN_FLAG = Object.freeze({
+  DOUBLE_TAP: 0x01,
+});
+
+export const PATTERN_RATE_GATE_MIN_MHZ = 1000;
+export const PATTERN_RATE_GATE_MAX_MHZ = 50000;
+export const PATTERN_RATE_PING_MIN_MHZ = 100;
+export const PATTERN_RATE_PING_MAX_MHZ = 20000;
+export const PATTERN_RATE_SWELL_MIN_MHZ = 50;
+export const PATTERN_RATE_SWELL_MAX_MHZ = 20000;
+export const PATTERN_DUTY_MIN_PCT = 5;
+export const PATTERN_DUTY_MAX_PCT = 95;
+export const PATTERN_EDGE_MIN_MS = 1;
+export const PATTERN_ENV_MAX_MS = 5000;
+
 export const STATUS_FLAG = Object.freeze({
   RUN_LATCH: 0x01,
   MUTE: 0x02,
@@ -110,6 +140,9 @@ export const OPCODE = Object.freeze({
   SET_RUN: 0x11,
   SET_GLOBAL: 0x12,
   ALL_STOP: 0x13,
+  SET_PATTERN: 0x14,
+  PATTERN_OFF: 0x15,
+  GET_PATTERN: 0x16,
   SEQ_CLEAR: 0x20,
   SEQ_APPEND: 0x21,
   SEQ_COMMIT: 0x22,
@@ -1561,6 +1594,276 @@ export function decodePresetList(input) {
 }
 
 // ---------------------------------------------------------------------------
+// Firmware pattern primitives (§7.6)
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate and canonicalise firmware PatternParams (docs/protocol.md §7.6):
+ * kind-specific ranges, unused fields required zero, phase 360 -> 0,
+ * ramp_ms clamped to >= RAMP_MIN_MS.
+ * @param {object} params
+ * @param {{maxFrequencyHz?: number}} [options]
+ */
+export function normalizePatternParams(params, options = {}) {
+  assertObject(params, 'PatternParams');
+  const maxFrequencyHz = maxFrequencyOption(options);
+  const p = {
+    kind: uintField(params, 'kind', 8, 'PatternParams'),
+    motor_mask: uintField(params, 'motor_mask', 8, 'PatternParams'),
+    waveform: uintField(params, 'waveform', 8, 'PatternParams'),
+    flags: uintField(params, 'flags', 8, 'PatternParams'),
+    phase_deg: uintField(params, 'phase_deg', 16, 'PatternParams'),
+    phase_spread_deg: uintField(params, 'phase_spread_deg', 16, 'PatternParams'),
+    frequency_a_hz: uintField(params, 'frequency_a_hz', 16, 'PatternParams'),
+    frequency_b_hz: uintField(params, 'frequency_b_hz', 16, 'PatternParams'),
+    rate_mhz: uintField(params, 'rate_mhz', 16, 'PatternParams'),
+    envelope_shape: uintField(params, 'envelope_shape', 8, 'PatternParams'),
+    duty_pct: uintField(params, 'duty_pct', 8, 'PatternParams'),
+    depth_pct: uintField(params, 'depth_pct', 8, 'PatternParams'),
+    amplitude_pct: uintField(params, 'amplitude_pct', 8, 'PatternParams'),
+    attack_ms: uintField(params, 'attack_ms', 16, 'PatternParams'),
+    sustain_ms: uintField(params, 'sustain_ms', 16, 'PatternParams'),
+    decay_ms: uintField(params, 'decay_ms', 16, 'PatternParams'),
+    ramp_ms: uintField(params, 'ramp_ms', 16, 'PatternParams'),
+  };
+  const failRange = (message, field) =>
+    fail(ERR_OUT_OF_RANGE, message, { field });
+
+  if (![PATTERN_KIND.GATE, PATTERN_KIND.PING, PATTERN_KIND.SWELL, PATTERN_KIND.BEAT].includes(p.kind)) {
+    failRange(`PatternParams.kind ${p.kind} is reserved/invalid`, 'kind');
+  }
+  if (p.motor_mask < 1 || (p.motor_mask & ~0x07) !== 0) {
+    failRange('PatternParams.motor_mask must select motors 1..3 (bits 0..2)', 'motor_mask');
+  }
+  if (p.waveform < WAVEFORM.SINE || p.waveform > WAVEFORM.PULSE) {
+    failRange('PatternParams.waveform must be 1 (sine), 2 (triangle) or 3 (pulse)', 'waveform');
+  }
+  if ((p.flags & ~PATTERN_FLAG.DOUBLE_TAP) !== 0) {
+    failRange('PatternParams.flags reserved bits must be zero', 'flags');
+  }
+  if (p.flags === PATTERN_FLAG.DOUBLE_TAP && p.kind !== PATTERN_KIND.PING) {
+    failRange('PatternParams.flags double_tap is valid only for PING', 'flags');
+  }
+  if (p.phase_deg > PHASE_MAX_DEG) {
+    failRange('PatternParams.phase_deg must be 0..360', 'phase_deg');
+  }
+  if (p.phase_spread_deg > PHASE_MAX_DEG) {
+    failRange('PatternParams.phase_spread_deg must be 0..360', 'phase_spread_deg');
+  }
+  if (p.frequency_a_hz < FREQ_MIN_HZ || p.frequency_a_hz > maxFrequencyHz) {
+    failRange(
+      `PatternParams.frequency_a_hz must be ${FREQ_MIN_HZ}..${maxFrequencyHz}`,
+      'frequency_a_hz',
+    );
+  }
+  if (p.amplitude_pct > AMPLITUDE_MAX_PCT) {
+    failRange('PatternParams.amplitude_pct must be 0..100', 'amplitude_pct');
+  }
+  if (p.ramp_ms > RAMP_MAX_MS) {
+    failRange(`PatternParams.ramp_ms must be 0..${RAMP_MAX_MS}`, 'ramp_ms');
+  }
+
+  switch (p.kind) {
+    case PATTERN_KIND.GATE:
+      if (p.frequency_b_hz !== 0 || p.envelope_shape !== 0 || p.depth_pct !== 0 ||
+          p.sustain_ms !== 0 || p.decay_ms !== 0) {
+        failRange('GATE pattern requires frequency_b_hz/envelope_shape/depth_pct/sustain_ms/decay_ms = 0', 'kind');
+      }
+      if (p.rate_mhz < PATTERN_RATE_GATE_MIN_MHZ || p.rate_mhz > PATTERN_RATE_GATE_MAX_MHZ) {
+        failRange('GATE rate_mhz must be 1000..50000 (1..50 Hz)', 'rate_mhz');
+      }
+      if (p.duty_pct < PATTERN_DUTY_MIN_PCT || p.duty_pct > PATTERN_DUTY_MAX_PCT) {
+        failRange('GATE duty_pct must be 5..95', 'duty_pct');
+      }
+      if (p.attack_ms < PATTERN_EDGE_MIN_MS || p.attack_ms > PATTERN_ENV_MAX_MS) {
+        failRange('GATE attack_ms (edge) must be 1..5000', 'attack_ms');
+      }
+      break;
+    case PATTERN_KIND.PING: {
+      if (p.frequency_b_hz !== 0 || p.envelope_shape !== 0 || p.duty_pct !== 0 || p.depth_pct !== 0) {
+        failRange('PING pattern requires frequency_b_hz/envelope_shape/duty_pct/depth_pct = 0', 'kind');
+      }
+      if (p.rate_mhz < PATTERN_RATE_PING_MIN_MHZ || p.rate_mhz > PATTERN_RATE_PING_MAX_MHZ) {
+        failRange('PING rate_mhz must be 100..20000 (0.1..20 Hz)', 'rate_mhz');
+      }
+      if (p.attack_ms < PATTERN_EDGE_MIN_MS || p.attack_ms > PATTERN_ENV_MAX_MS ||
+          p.sustain_ms > PATTERN_ENV_MAX_MS ||
+          p.decay_ms < PATTERN_EDGE_MIN_MS || p.decay_ms > PATTERN_ENV_MAX_MS) {
+        failRange('PING attack_ms/decay_ms must be 1..5000 and sustain_ms 0..5000', 'attack_ms');
+      }
+      break;
+    }
+    case PATTERN_KIND.SWELL:
+      if (p.frequency_b_hz !== 0 || p.duty_pct !== 0 || p.attack_ms !== 0 ||
+          p.sustain_ms !== 0 || p.decay_ms !== 0) {
+        failRange('SWELL pattern requires frequency_b_hz/duty_pct/attack_ms/sustain_ms/decay_ms = 0', 'kind');
+      }
+      if (p.rate_mhz < PATTERN_RATE_SWELL_MIN_MHZ || p.rate_mhz > PATTERN_RATE_SWELL_MAX_MHZ) {
+        failRange('SWELL rate_mhz must be 50..20000 (0.05..20 Hz)', 'rate_mhz');
+      }
+      if (p.envelope_shape > PATTERN_ENV_SHAPE.RAMP) {
+        failRange('SWELL envelope_shape must be 0 (sine), 1 (triangle) or 2 (ramp)', 'envelope_shape');
+      }
+      if (p.depth_pct > AMPLITUDE_MAX_PCT) {
+        failRange('SWELL depth_pct must be 0..100', 'depth_pct');
+      }
+      break;
+    case PATTERN_KIND.BEAT:
+      if (p.envelope_shape !== 0 || p.duty_pct !== 0 || p.depth_pct !== 0 ||
+          p.attack_ms !== 0 || p.sustain_ms !== 0 || p.decay_ms !== 0 ||
+          p.rate_mhz !== 0) {
+        failRange('BEAT pattern requires envelope_shape/duty_pct/depth_pct/attack_ms/sustain_ms/decay_ms/rate_mhz = 0', 'kind');
+      }
+      if (p.frequency_b_hz < FREQ_MIN_HZ || p.frequency_b_hz > maxFrequencyHz ||
+          p.frequency_b_hz === p.frequency_a_hz) {
+        failRange(
+          `BEAT frequency_b_hz must be ${FREQ_MIN_HZ}..${maxFrequencyHz} and differ from frequency_a_hz`,
+          'frequency_b_hz',
+        );
+      }
+      break;
+    default:
+      break;
+  }
+
+  if (p.kind === PATTERN_KIND.PING) {
+    const periodSamples = Math.floor((SAMPLE_RATE_HZ * 1000) / p.rate_mhz);
+    const triggerSamples = (p.flags & PATTERN_FLAG.DOUBLE_TAP) !== 0
+      ? Math.floor(periodSamples / 2)
+      : periodSamples;
+    const burstSamples = (p.attack_ms + p.sustain_ms + p.decay_ms) * (SAMPLE_RATE_HZ / 1000);
+    if (burstSamples > triggerSamples) {
+      failRange('PING attack+sustain+decay must fit within its repeat period', 'attack_ms');
+    }
+  }
+
+  p.phase_deg = p.phase_deg === PHASE_MAX_DEG ? 0 : p.phase_deg;
+  p.phase_spread_deg = p.phase_spread_deg === PHASE_MAX_DEG ? 0 : p.phase_spread_deg;
+  p.ramp_ms = Math.max(p.ramp_ms, RAMP_MIN_MS);
+  return p;
+}
+
+/** Encode PatternParams to 26 bytes. */
+export function encodePatternParams(params, options = {}) {
+  const p = normalizePatternParams(params, options);
+  const out = new Uint8Array(PATTERN_PARAMS_LEN);
+  out[0] = p.kind;
+  out[1] = p.motor_mask;
+  out[2] = p.waveform;
+  out[3] = p.flags;
+  writeU16(out, 4, p.phase_deg);
+  writeU16(out, 6, p.phase_spread_deg);
+  writeU16(out, 8, p.frequency_a_hz);
+  writeU16(out, 10, p.frequency_b_hz);
+  writeU16(out, 12, p.rate_mhz);
+  out[14] = p.envelope_shape;
+  out[15] = p.duty_pct;
+  out[16] = p.depth_pct;
+  out[17] = p.amplitude_pct;
+  writeU16(out, 18, p.attack_ms);
+  writeU16(out, 20, p.sustain_ms);
+  writeU16(out, 22, p.decay_ms);
+  writeU16(out, 24, p.ramp_ms);
+  return out;
+}
+
+/** Decode 26-byte PatternParams. */
+export function decodePatternParams(input, options = {}) {
+  const bytes = bytesOf(input, ERR_BAD_FRAME, 'PatternParams');
+  requireLength(bytes, PATTERN_PARAMS_LEN, 'PatternParams');
+  return normalizePatternParams(
+    {
+      kind: bytes[0],
+      motor_mask: bytes[1],
+      waveform: bytes[2],
+      flags: bytes[3],
+      phase_deg: readU16(bytes, 4),
+      phase_spread_deg: readU16(bytes, 6),
+      frequency_a_hz: readU16(bytes, 8),
+      frequency_b_hz: readU16(bytes, 10),
+      rate_mhz: readU16(bytes, 12),
+      envelope_shape: bytes[14],
+      duty_pct: bytes[15],
+      depth_pct: bytes[16],
+      amplitude_pct: bytes[17],
+      attack_ms: readU16(bytes, 18),
+      sustain_ms: readU16(bytes, 20),
+      decay_ms: readU16(bytes, 22),
+      ramp_ms: readU16(bytes, 24),
+    },
+    options,
+  );
+}
+
+function normalizePatternStatus(status, options = {}) {
+  assertObject(status, 'PatternStatus');
+  const active = uintField(status, 'active', 8, 'PatternStatus');
+  if (active > 1) {
+    fail(ERR_OUT_OF_RANGE, 'PatternStatus.active must be 0 or 1', { field: 'active' });
+  }
+  const mode = uintField(status, 'mode', 8, 'PatternStatus');
+  if (mode > MODE.STOPPED) {
+    fail(ERR_OUT_OF_RANGE, `PatternStatus.mode ${mode} is reserved/invalid`, { field: 'mode' });
+  }
+  if (active === 1) {
+    if (mode !== MODE.LIVE) {
+      fail(ERR_OUT_OF_RANGE, 'PatternStatus.mode must be LIVE when active', { field: 'mode' });
+    }
+    return {
+      active,
+      mode,
+      params: normalizePatternParams(requireField(status, 'params', 'PatternStatus'), options),
+    };
+  }
+  if (status.params !== undefined && status.params !== null) {
+    fail(ERR_BAD_ARGUMENT, 'PatternStatus.params must be omitted when inactive', { field: 'params' });
+  }
+  return { active, mode, params: null };
+}
+
+/** Encode PatternStatus to 28 bytes. */
+export function encodePatternStatus(status, options = {}) {
+  const st = normalizePatternStatus(status, options);
+  const out = new Uint8Array(PATTERN_STATUS_LEN);
+  out[0] = st.active;
+  out[1] = st.mode;
+  if (st.active === 1) {
+    out.set(encodePatternParams(st.params, options), 2);
+  }
+  return out;
+}
+
+/** Decode 28-byte PatternStatus. */
+export function decodePatternStatus(input, options = {}) {
+  const bytes = bytesOf(input, ERR_BAD_FRAME, 'PatternStatus');
+  requireLength(bytes, PATTERN_STATUS_LEN, 'PatternStatus');
+  const active = bytes[0];
+  const mode = bytes[1];
+  if (active > 1) {
+    fail(ERR_OUT_OF_RANGE, 'PatternStatus.active must be 0 or 1', { field: 'active' });
+  }
+  if (mode > MODE.STOPPED) {
+    fail(ERR_OUT_OF_RANGE, `PatternStatus.mode ${mode} is reserved/invalid`, { field: 'mode' });
+  }
+  if (active === 0) {
+    for (let i = 2; i < PATTERN_STATUS_LEN; i += 1) {
+      if (bytes[i] !== 0) {
+        fail(ERR_BAD_FRAME, 'PatternStatus inactive params must be zero', { field: 'params' });
+      }
+    }
+    return { active: 0, mode, params: null };
+  }
+  if (mode !== MODE.LIVE) {
+    fail(ERR_OUT_OF_RANGE, 'PatternStatus.mode must be LIVE when active', { field: 'mode' });
+  }
+  return {
+    active: 1,
+    mode,
+    params: decodePatternParams(bytes.subarray(2), options),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Command payloads / frames (§7)
 // ---------------------------------------------------------------------------
 
@@ -1618,6 +1921,7 @@ export function encodeCommandPayload(opcode, args = {}, options = {}) {
     case OPCODE.SEQ_START:
     case OPCODE.SEQ_STOP:
     case OPCODE.SEQ_STATUS:
+    case OPCODE.GET_PATTERN:
     case OPCODE.LIST_PRESETS: {
       assertNoArgs(args, Object.keys(OPCODE).find((k) => OPCODE[k] === opcode));
       return Uint8Array.of(opcode);
@@ -1666,6 +1970,27 @@ export function encodeCommandPayload(opcode, args = {}, options = {}) {
     case OPCODE.ALL_STOP: {
       const obj = assertObject(args, 'ALL_STOP arguments');
       const ramp_ms = rampValue(requireField(obj, 'ramp_ms', 'ALL_STOP'));
+      const out = new Uint8Array(3);
+      out[0] = opcode;
+      writeU16(out, 1, ramp_ms);
+      return out;
+    }
+
+    case OPCODE.SET_PATTERN: {
+      const obj = assertObject(args, 'SET_PATTERN arguments');
+      const params = normalizePatternParams(
+        requireField(obj, 'params', 'SET_PATTERN'),
+        options,
+      );
+      const out = new Uint8Array(1 + PATTERN_PARAMS_LEN);
+      out[0] = opcode;
+      out.set(encodePatternParams(params, options), 1);
+      return out;
+    }
+
+    case OPCODE.PATTERN_OFF: {
+      const obj = assertObject(args, 'PATTERN_OFF arguments');
+      const ramp_ms = rampValue(requireField(obj, 'ramp_ms', 'PATTERN_OFF'));
       const out = new Uint8Array(3);
       out[0] = opcode;
       writeU16(out, 1, ramp_ms);
@@ -1822,6 +2147,7 @@ export function decodeCommandPayload(input, options = {}) {
     case OPCODE.SEQ_START:
     case OPCODE.SEQ_STOP:
     case OPCODE.SEQ_STATUS:
+    case OPCODE.GET_PATTERN:
     case OPCODE.LIST_PRESETS:
       requirePayloadLength(1);
       return { opcode, args: {} };
@@ -1865,6 +2191,18 @@ export function decodeCommandPayload(input, options = {}) {
     }
 
     case OPCODE.ALL_STOP: {
+      requirePayloadLength(3);
+      const ramp_ms = rampValue(readU16(body, 0));
+      return { opcode, args: { ramp_ms } };
+    }
+
+    case OPCODE.SET_PATTERN: {
+      requirePayloadLength(1 + PATTERN_PARAMS_LEN);
+      const params = decodePatternParams(body, options);
+      return { opcode, args: { params } };
+    }
+
+    case OPCODE.PATTERN_OFF: {
       requirePayloadLength(3);
       const ramp_ms = rampValue(readU16(body, 0));
       return { opcode, args: { ramp_ms } };
@@ -2028,12 +2366,16 @@ function encodeResponseData(opcode, value, options) {
       return encodeStatus(value, options);
     case OPCODE.SEQ_STATUS:
       return encodeSequenceStatus(value);
+    case OPCODE.GET_PATTERN:
+      return encodePatternStatus(value, options);
     case OPCODE.LIST_PRESETS:
       return encodePresetList(value);
     case OPCODE.SET_MOTOR:
     case OPCODE.SET_RUN:
     case OPCODE.SET_GLOBAL:
     case OPCODE.ALL_STOP:
+    case OPCODE.SET_PATTERN:
+    case OPCODE.PATTERN_OFF:
     case OPCODE.SEQ_CLEAR:
     case OPCODE.SEQ_APPEND:
     case OPCODE.SEQ_COMMIT:
@@ -2077,12 +2419,17 @@ function decodeResponseData(opcode, data, options) {
     case OPCODE.SEQ_STATUS:
       requireDataLength(SEQUENCE_STATUS_LEN);
       return decodeSequenceStatus(data);
+    case OPCODE.GET_PATTERN:
+      requireDataLength(PATTERN_STATUS_LEN);
+      return decodePatternStatus(data, options);
     case OPCODE.LIST_PRESETS:
       return decodePresetList(data);
     case OPCODE.SET_MOTOR:
     case OPCODE.SET_RUN:
     case OPCODE.SET_GLOBAL:
     case OPCODE.ALL_STOP:
+    case OPCODE.SET_PATTERN:
+    case OPCODE.PATTERN_OFF:
     case OPCODE.SEQ_CLEAR:
     case OPCODE.SEQ_APPEND:
     case OPCODE.SEQ_COMMIT:

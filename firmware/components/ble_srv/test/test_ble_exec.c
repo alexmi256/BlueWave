@@ -369,6 +369,80 @@ static bw_exec_result_t run_all_stop(bw_exec_t *exec, uint16_t ramp_ms)
     return run_payload(exec, payload, 3u);
 }
 
+static bw_proto_pattern_params_t exec_pattern_gate(void)
+{
+    bw_proto_pattern_params_t p = {
+        .kind = BW_PROTO_PATTERN_KIND_GATE,
+        .motor_mask = 0x07,
+        .waveform = BW_WAVE_SINE,
+        .flags = 0u,
+        .phase_deg = 0u,
+        .phase_spread_deg = 0u,
+        .frequency_a_hz = 200u,
+        .frequency_b_hz = 0u,
+        .rate_mhz = 5000u,
+        .envelope_shape = 0u,
+        .duty_pct = 50u,
+        .depth_pct = 0u,
+        .amplitude_pct = 10u,
+        .attack_ms = 5u,
+        .sustain_ms = 0u,
+        .decay_ms = 0u,
+        .ramp_ms = 100u,
+    };
+    return p;
+}
+
+static bw_proto_pattern_params_t exec_pattern_beat(void)
+{
+    bw_proto_pattern_params_t p = {
+        .kind = BW_PROTO_PATTERN_KIND_BEAT,
+        .motor_mask = 0x07,
+        .waveform = BW_WAVE_SINE,
+        .flags = 0u,
+        .phase_deg = 0u,
+        .phase_spread_deg = 0u,
+        .frequency_a_hz = 200u,
+        .frequency_b_hz = 210u,
+        .rate_mhz = 0u,
+        .envelope_shape = 0u,
+        .duty_pct = 0u,
+        .depth_pct = 0u,
+        .amplitude_pct = 10u,
+        .attack_ms = 0u,
+        .sustain_ms = 0u,
+        .decay_ms = 0u,
+        .ramp_ms = 100u,
+    };
+    return p;
+}
+
+static bw_exec_result_t run_set_pattern_raw(bw_exec_t *exec,
+                                            const bw_proto_pattern_params_t *p)
+{
+    uint8_t payload[1u + BW_PROTO_PATTERN_PARAMS_LEN];
+    payload[0] = (uint8_t)BW_OP_SET_PATTERN;
+    bw_proto_pattern_params_t copy = *p;
+    BW_TEST_ASSERT(bw_proto_normalize_pattern_params(&copy));
+    bw_proto_encode_pattern_params(&copy, payload + 1u);
+    return run_payload(exec, payload, (uint16_t)sizeof(payload));
+}
+
+static bw_exec_result_t run_pattern_off(bw_exec_t *exec, uint16_t ramp_ms)
+{
+    uint8_t payload[3] = {
+        (uint8_t)BW_OP_PATTERN_OFF,
+        (uint8_t)(ramp_ms & 0xFFu),
+        (uint8_t)((ramp_ms >> 8) & 0xFFu),
+    };
+    return run_payload(exec, payload, 3u);
+}
+
+static bw_exec_result_t run_get_pattern(bw_exec_t *exec)
+{
+    return run_simple(exec, (uint8_t)BW_OP_GET_PATTERN);
+}
+
 static bw_exec_result_t run_preset_name(bw_exec_t *exec, uint8_t opcode,
                                        const char *name)
 {
@@ -1764,6 +1838,190 @@ static void test_sequence_lease_exemption_executor(void)
     BW_TEST_PASS("sequence playback exempt from lease expiry and disconnect");
 }
 
+static void test_pattern_commands_and_lease(void)
+{
+    bw_exec_t exec;
+    bw_exec_config_t cfg = fixture_config();
+    bw_exec_init(&exec, &cfg);
+
+    /* Inactive boot status: active=0, mode=IDLE, all parameter bytes zero. */
+    bw_exec_result_t r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(r.data_len == BW_PROTO_PATTERN_STATUS_LEN);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_IDLE);
+    for (uint16_t i = 2u; i < BW_PROTO_PATTERN_STATUS_LEN; i++) {
+        BW_TEST_ASSERT(r.data[i] == 0u);
+    }
+
+    /* Invalid kind rejected atomically before state changes. */
+    uint8_t raw_payload[1u + BW_PROTO_PATTERN_PARAMS_LEN];
+    bw_proto_pattern_params_t valid = exec_pattern_gate();
+    raw_payload[0] = (uint8_t)BW_OP_SET_PATTERN;
+    bw_proto_encode_pattern_params(&valid, raw_payload + 1u);
+    raw_payload[1] = 9u;
+    r = run_payload(&exec, raw_payload, (uint16_t)sizeof(raw_payload));
+    BW_TEST_ASSERT(r.result == BW_ERR_OUT_OF_RANGE);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    /* One command starts the pattern with no sequence upload. */
+    bw_proto_pattern_params_t gate = exec_pattern_gate();
+    gate.phase_deg = 360u; /* normalizes to 0 */
+    gate.ramp_ms = 0u;     /* normalizes to 20 */
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&exec.synth));
+    gate.phase_deg = 0u;
+    gate.ramp_ms = BW_RAMP_MIN_MS;
+
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(r.data[0] == 1u && r.data[1] == BW_MODE_LIVE);
+    bw_proto_pattern_params_t decoded;
+    BW_TEST_ASSERT(bw_proto_decode_pattern_params(r.data + 2u, &decoded));
+    BW_TEST_ASSERT(decoded.kind == BW_PROTO_PATTERN_KIND_GATE);
+    BW_TEST_ASSERT(decoded.phase_deg == 0u);
+    BW_TEST_ASSERT(decoded.ramp_ms == BW_RAMP_MIN_MS);
+    /* Stored live targets are preserved unchanged. */
+    for (uint8_t v = 0; v < BW_SYNTH_VOICES; v++) {
+        const bw_motor_params_t *m = bw_synth_motor_params(&exec.synth, v);
+        BW_TEST_ASSERT(m->waveform == BW_WAVEFORM_OFF &&
+                       m->amplitude_pct == 0u);
+    }
+
+    render_into_global(&exec, TEST_RENDER_MAX);
+    int16_t peak = peak_abs(&g_ch[0][2000], TEST_RENDER_MAX - 2000u);
+    BW_TEST_ASSERT(peak > 0 && peak <= 3277);
+    BW_TEST_ASSERT(peak_abs(&g_ch[2][2000], TEST_RENDER_MAX - 2000u) > 0);
+
+    /* Raise lease then let it expire: mode LIVE is leased and goes silent. */
+    BW_TEST_ASSERT(bw_exec_update_link(&exec, true, true) == false);
+    BW_TEST_ASSERT(bw_exec_update_link(&exec, false, false) == true);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    render_into_global(&exec, TEST_RENDER_MAX);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][BW_SILENCE_RAMP_MS * 16u],
+                            TEST_RENDER_MAX - BW_SILENCE_RAMP_MS * 16u));
+
+    /* PATTERN_OFF on an inactive engine is an OK no-op. */
+    r = run_pattern_off(&exec, 100u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(!r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+
+    /* PATTERN_OFF while active returns to IDLE with a silence ramp. */
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK && r.state_changed);
+    render_into_global(&exec, 4000u);
+    r = run_pattern_off(&exec, 100u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK && r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_IDLE);
+    render_into_global(&exec, 4000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][2000], 2000u));
+
+    /* Pattern start overrides STOPPED; ALL_STOP clears and latches again. */
+    r = run_all_stop(&exec, 20u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_STOPPED);
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&exec.synth));
+    r = run_all_stop(&exec, 20u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_STOPPED);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    render_into_global(&exec, 2000u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][1000], 1000u));
+
+    /* Beat parameters travel through GET_PATTERN as well. */
+    bw_proto_pattern_params_t beat = exec_pattern_beat();
+    r = run_set_pattern_raw(&exec, &beat);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(bw_proto_decode_pattern_params(r.data + 2u, &decoded));
+    BW_TEST_ASSERT(decoded.kind == BW_PROTO_PATTERN_KIND_BEAT);
+    BW_TEST_ASSERT(decoded.frequency_b_hz == 210u);
+
+    BW_TEST_PASS("pattern command, GET_PATTERN, PATTERN_OFF and lease safety");
+}
+
+static void test_pattern_preemption_state_machine(void)
+{
+    bw_exec_t exec;
+    bw_exec_config_t cfg = fixture_config();
+    bw_exec_init(&exec, &cfg);
+    bw_proto_pattern_params_t gate = exec_pattern_gate();
+    bw_proto_pattern_params_t beat = exec_pattern_beat();
+
+    /* Playing sequence -> SET_PATTERN preempts sequence to LIVE pattern. */
+    bw_sequencer_step_t steps[2] = {
+        ble_step(100u, ble_motor(BW_WAVEFORM_SINE, 180u, 10u, 0u, 20u),
+                 ble_off(20u), ble_off(20u)),
+        ble_step(100u, ble_motor(BW_WAVEFORM_SINE, 220u, 10u, 0u, 20u),
+                 ble_off(20u), ble_off(20u)),
+    };
+    load_playing_sequence(&exec, steps, 2u, BW_LOOP_FOREVER, 0u);
+    bw_exec_result_t r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&exec.synth));
+    bw_sequencer_status_t ss;
+    bw_sequencer_status(&exec.sequencer, &ss);
+    BW_TEST_ASSERT(ss.play_state == 0u);
+
+    /* SEQ_START preempts pattern back to SEQUENCE. */
+    r = run_simple(&exec, (uint8_t)BW_OP_SEQ_START);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+    r = run_get_pattern(&exec);
+    BW_TEST_ASSERT(r.data[0] == 0u && r.data[1] == BW_MODE_SEQUENCE);
+    /* PATTERN_OFF is a no-op while a sequence is playing. */
+    r = run_pattern_off(&exec, 100u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK && !r.state_changed);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_SEQUENCE);
+    bw_sequencer_status(&exec.sequencer, &ss);
+    BW_TEST_ASSERT(ss.play_state == 1u);
+
+    /* Live commands preempt pattern to LIVE and clear pattern state. */
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    r = run_set_motor(&exec, 1u, ble_motor(BW_WAVEFORM_SINE, 200u, 10u, 0u, 50u));
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    r = run_set_pattern_raw(&exec, &beat);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    r = run_set_global(&exec, 80u, 0u, 50u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    r = run_set_run(&exec, 1u, 50u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_LIVE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    r = run_set_pattern_raw(&exec, &gate);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    r = run_set_run(&exec, 0u, 50u);
+    BW_TEST_ASSERT(r.result == BW_ERR_OK);
+    BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_STOPPED);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&exec.synth));
+
+    BW_TEST_PASS("pattern preemption by SEQ_START/live commands/ALL_STOP");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -1784,6 +2042,10 @@ static const test_case_t tests[] = {
      test_sequence_preemption_executor},
     {"ble_exec_sequence_lease_exemption_executor",
      test_sequence_lease_exemption_executor},
+    {"ble_exec_pattern_commands_and_lease",
+     test_pattern_commands_and_lease},
+    {"ble_exec_pattern_preemption_state_machine",
+     test_pattern_preemption_state_machine},
     {"ble_exec_lease_and_disconnect", test_lease_and_disconnect},
     {"ble_exec_no_dynamic_allocation", test_no_dynamic_allocation},
 };

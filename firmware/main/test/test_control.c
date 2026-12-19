@@ -1637,6 +1637,95 @@ static void test_sequence_preemption_transitions(void)
     BW_TEST_PASS("live/sequence preemption transitions match protocol");
 }
 
+static void test_pattern_dispatch_and_notifications(void)
+{
+    bw_control_t ctrl;
+    init_connected(&ctrl);
+    ctrl.last_status_ms = 0u;
+
+    /* F24 SET_PATTERN single command: response, lease refresh, status notify. */
+    send_hex(&ctrl,
+             "01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 "
+             "00 32 00 0a 05 00 00 00 00 00 64 00 e2 cb",
+             1000u, "01 02 18 00 02 00 14 00 17 23");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&ctrl.exec.synth));
+    BW_TEST_ASSERT(ctrl.lease_deadline_ms == 4000u);
+    BW_TEST_ASSERT(ctrl.status_dirty);
+
+    uint8_t notify[BW_MAX_FRAME_LEN];
+    size_t notify_len = 0u;
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1000u, notify,
+                                          sizeof(notify), &notify_len));
+    bw_proto_frame_t nf;
+    bw_proto_frame_error_t ferr;
+    BW_TEST_ASSERT(bw_proto_decode_frame(notify, (uint16_t)notify_len, &nf,
+                                         &ferr));
+    BW_TEST_ASSERT(nf.type == BW_PROTO_FRAME_NOTIFICATION);
+    BW_TEST_ASSERT(nf.payload[1] == BW_MODE_LIVE);
+    BW_TEST_ASSERT((nf.payload[2] & BW_STATUS_FLAG_LEASE_ACTIVE) != 0u);
+    BW_TEST_ASSERT(nf.payload[3] == 0x07u);
+
+    /* F25 GET_PATTERN returns active pattern and normalized params. */
+    send_hex(&ctrl, "01 01 19 00 01 00 16 ee e5", 1050u,
+             "01 02 19 00 1e 00 16 00 01 01 01 07 01 00 00 00 00 00 c8 00 00 "
+             "00 88 13 00 32 00 0a 05 00 00 00 00 00 64 00 34 93");
+    BW_TEST_ASSERT(ctrl.lease_deadline_ms == 4050u);
+
+    /* F27 invalid kind -> ERR_OUT_OF_RANGE; valid frame/length still refreshes
+     * the lease, and engine state is unchanged. */
+    send_hex(&ctrl,
+             "01 01 1b 00 1b 00 14 09 07 01 00 00 00 00 00 c8 00 00 00 88 13 "
+             "00 32 00 0a 05 00 00 00 00 00 64 00 15 7a",
+             1100u, "01 02 1b 00 02 00 14 04 73 ad");
+    BW_TEST_ASSERT(ctrl.lease_deadline_ms == 4100u);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_LIVE);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&ctrl.exec.synth));
+
+    /* Wrong payload length for a known opcode is rejected without refreshing
+     * the lease or touching state. */
+    uint8_t bad_payload[1] = {BW_OP_SET_PATTERN};
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+    BW_TEST_ASSERT(send_payload(&ctrl, 28u, bad_payload, 1u, 1150u, rb,
+                                sizeof(rb), &rf, &rl) == BW_ERR_BAD_ARGUMENT);
+    BW_TEST_ASSERT(ctrl.lease_deadline_ms == 4100u);
+    BW_TEST_ASSERT(bw_synth_pattern_active(&ctrl.exec.synth));
+
+    /* Render pattern output through the control task path. */
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    bw_control_render(&ctrl, ch, 5120u);
+    BW_TEST_ASSERT(peak_abs(g_ch[0], 5120u) > 0);
+    BW_TEST_ASSERT(peak_abs(g_ch[0], 5120u) <= 3277);
+
+    /* F26 PATTERN_OFF returns IDLE and notifies mode IDLE. */
+    send_hex(&ctrl, "01 01 1a 00 03 00 15 64 00 18 f1", 1200u,
+             "01 02 1a 00 02 00 15 00 66 9b");
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&ctrl.exec.synth));
+    BW_TEST_ASSERT(ctrl.status_dirty);
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 1200u, notify,
+                                          sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(bw_proto_decode_frame(notify, (uint16_t)notify_len, &nf,
+                                         &ferr));
+    BW_TEST_ASSERT(nf.payload[1] == BW_MODE_IDLE);
+
+    /* Disconnect while a pattern is active silences it (leased LIVE output). */
+    send_hex(&ctrl,
+             "01 01 18 00 1b 00 14 01 07 01 00 00 00 00 00 c8 00 00 00 88 13 "
+             "00 32 00 0a 05 00 00 00 00 00 64 00 e2 cb",
+             1300u, "01 02 18 00 02 00 14 00 17 23");
+    BW_TEST_ASSERT(bw_synth_pattern_active(&ctrl.exec.synth));
+    bw_control_disconnect(&ctrl, 1400u);
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(!bw_synth_pattern_active(&ctrl.exec.synth));
+    bw_control_render(&ctrl, ch, 5120u);
+    BW_TEST_ASSERT(all_zero(&g_ch[0][5120u - 320u], 320u));
+
+    BW_TEST_PASS("pattern dispatcher, notifications, lease and disconnect");
+}
+
 typedef struct {
     const char *name;
     void (*fn)(void);
@@ -1658,6 +1747,8 @@ static const test_case_t tests[] = {
      test_sequence_natural_end_notification},
     {"control_sequence_preemption_transitions",
      test_sequence_preemption_transitions},
+    {"control_pattern_dispatch_and_notifications",
+     test_pattern_dispatch_and_notifications},
     {"control_lease_and_throttle", test_lease_and_status_throttle},
     {"control_sync_link_epoch", test_sync_link_epoch},
     {"control_no_dynamic_allocation", test_no_dynamic_allocation},
