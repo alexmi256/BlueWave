@@ -49,8 +49,11 @@ static bool normalize_step(const bw_sequencer_step_t *input,
         return false;
     }
 
-    bw_sequencer_step_t normalized = *input;
+    bw_sequencer_step_t normalized;
+    memset(&normalized, 0, sizeof(normalized));
+    normalized.duration_ms = input->duration_ms;
     for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
+        normalized.motor[voice] = input->motor[voice];
         if (!bw_synth_normalize_motor_params(&normalized.motor[voice])) {
             return false;
         }
@@ -68,6 +71,7 @@ bool bw_sequencer_step_from_wire(
     }
 
     bw_sequencer_step_t raw;
+    memset(&raw, 0, sizeof(raw));
     raw.duration_ms = rd_u16_le(wire);
     for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
         const uint8_t *p = wire + 2u + (size_t)voice * 8u;
@@ -191,6 +195,60 @@ bw_seq_result_t bw_sequencer_commit(bw_sequencer_t *seq, uint8_t loop_mode,
     seq->staging.step_count = 0u;
     seq->staging.loop_mode = (uint8_t)BW_SEQ_LOOP_ONCE;
     seq->staging.loop_count = 0u;
+    return record_result(seq, BW_SEQ_OK);
+}
+
+bw_seq_result_t bw_sequencer_load_active(bw_sequencer_t *seq,
+                                         const bw_seq_table_t *table)
+{
+    if (seq == NULL || table == NULL) {
+        return BW_SEQ_ERR_BAD_ARGUMENT;
+    }
+    if (seq->state == (uint8_t)BW_SEQ_STATE_PLAYING) {
+        return record_result(seq, BW_SEQ_ERR_INVALID_STATE);
+    }
+    if (table->step_count < 1u ||
+        table->step_count > BW_SEQUENCER_MAX_STEPS) {
+        return record_result(seq, BW_SEQ_ERR_SEQUENCE_INVALID);
+    }
+    if (table->loop_mode > (uint8_t)BW_SEQ_LOOP_FOREVER) {
+        return record_result(seq, BW_SEQ_ERR_OUT_OF_RANGE);
+    }
+    if (table->loop_mode == (uint8_t)BW_SEQ_LOOP_REPEAT) {
+        if (table->loop_count == 0u) {
+            return record_result(seq, BW_SEQ_ERR_OUT_OF_RANGE);
+        }
+    } else if (table->loop_count != 0u) {
+        return record_result(seq, BW_SEQ_ERR_OUT_OF_RANGE);
+    }
+
+    /*
+     * Validate all steps first, then normalise in place one step at a time
+     * (no full-table local: this is called from the render/control task with
+     * a small stack). Works when table aliases seq->active too.
+     */
+    for (uint16_t i = 0u; i < table->step_count; i++) {
+        bw_sequencer_step_t normalized;
+        if (!normalize_step(&table->steps[i], &normalized)) {
+            return record_result(seq, BW_SEQ_ERR_OUT_OF_RANGE);
+        }
+    }
+    for (uint16_t i = 0u; i < table->step_count; i++) {
+        bw_sequencer_step_t normalized;
+        (void)normalize_step(&table->steps[i], &normalized);
+        seq->active.steps[i] = normalized;
+    }
+    for (uint16_t i = table->step_count; i < BW_SEQUENCER_MAX_STEPS; i++) {
+        memset(&seq->active.steps[i], 0, sizeof(seq->active.steps[i]));
+    }
+    seq->active.step_count = table->step_count;
+    seq->active.loop_mode = table->loop_mode;
+    seq->active.loop_count = table->loop_count;
+    seq->staging.step_count = 0u;
+    seq->staging.loop_mode = (uint8_t)BW_SEQ_LOOP_ONCE;
+    seq->staging.loop_count = 0u;
+    seq->current_step = 0xFFFFu;
+    seq->step_sample_pos = 0u;
     return record_result(seq, BW_SEQ_OK);
 }
 

@@ -38,9 +38,22 @@ void bw_control_init(bw_control_t *ctrl, const bw_control_config_t *cfg)
         .fw_minor = cfg != NULL ? cfg->fw_minor : 1u,
         .fw_patch = cfg != NULL ? cfg->fw_patch : 0u,
         .autoplay_enabled = 0u,
+        .preset_backend = cfg != NULL ? cfg->preset_backend : NULL,
     };
     bw_exec_init(&ctrl->exec, &exec_cfg);
     ctrl->notify_seq = 0u;
+}
+
+bool bw_control_boot(bw_control_t *ctrl)
+{
+    if (ctrl == NULL) {
+        return false;
+    }
+    bool changed = bw_exec_boot(&ctrl->exec);
+    if (changed) {
+        ctrl->status_dirty = true;
+    }
+    return changed;
 }
 
 void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms)
@@ -52,7 +65,9 @@ void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms)
     ctrl->notifications_enabled = false;
     ctrl->lease_active = true;
     ctrl->lease_deadline_ms = now_ms + BW_LEASE_TIMEOUT_MS;
-    ctrl->status_dirty = false;
+    /* Reconnect reports a latched boot/preset error promptly; sequence mode
+     * is also covered by poll_status's first-notification rule. */
+    ctrl->status_dirty = (ctrl->exec.error_code != (uint8_t)BW_ERR_OK);
     ctrl->status_sent_once = false;
     ctrl->last_status_ms = 0u;
 }

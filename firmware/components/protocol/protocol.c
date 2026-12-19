@@ -764,13 +764,6 @@ static bool validate_name_bytes(const uint8_t *name, uint8_t name_len,
     return true;
 }
 
-static bool command_is_deferred(uint8_t opcode)
-{
-    return opcode == BW_OP_SAVE_PRESET || opcode == BW_OP_LOAD_PRESET ||
-           opcode == BW_OP_DELETE_PRESET || opcode == BW_OP_LIST_PRESETS ||
-           opcode == BW_OP_SET_AUTOPLAY;
-}
-
 bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
                              bw_proto_command_t *out, uint8_t *error)
 {
@@ -792,7 +785,6 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
     bw_proto_command_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.opcode = opcode;
-    cmd.deferred = command_is_deferred(opcode);
 
     switch (opcode) {
     case BW_OP_PING:
@@ -911,6 +903,9 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
         if (!validate_name_bytes(body + 1, name_len, error)) {
             return false;
         }
+        cmd.args.preset.name_len = name_len;
+        memcpy(cmd.args.preset.name, body + 1, name_len);
+        cmd.args.preset.name[name_len] = '\0';
         break;
     }
 
@@ -924,6 +919,12 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
         if (enabled == 1u &&
             !validate_name_bytes(body + 2, name_len, error)) {
             return false;
+        }
+        cmd.args.set_autoplay.enabled = enabled;
+        cmd.args.set_autoplay.name_len = enabled == 1u ? name_len : 0u;
+        if (enabled == 1u) {
+            memcpy(cmd.args.set_autoplay.name, body + 2, name_len);
+            cmd.args.set_autoplay.name[name_len] = '\0';
         }
         break;
     }

@@ -24,6 +24,7 @@ typedef struct {
     uint8_t fw_minor;
     uint8_t fw_patch;
     uint8_t active_mask;
+    const bw_preset_backend_t *preset_backend;
 } bw_control_config_t;
 
 typedef struct {
@@ -41,6 +42,11 @@ typedef struct {
 } bw_control_t;
 
 void bw_control_init(bw_control_t *ctrl, const bw_control_config_t *cfg);
+/* Run the validated NVS autoplay boot path before the first render block.
+ * Leaves motors silent on absent/corrupt/wrong-version data (invariant I6).
+ * Returns true when boot changed engine state (started autoplay or latched
+ * an error). */
+bool bw_control_boot(bw_control_t *ctrl);
 void bw_control_connect(bw_control_t *ctrl, uint32_t now_ms);
 void bw_control_disconnect(bw_control_t *ctrl, uint32_t now_ms);
 void bw_control_set_notifications(bw_control_t *ctrl, bool enabled);
@@ -58,9 +64,9 @@ void bw_control_tick(bw_control_t *ctrl, uint32_t now_ms);
 
 /*
  * Handle one complete COMMAND frame assembled by the transport. Builds the
- * RESPONSE frame (including frame/argument error responses and deferred
- * sequence/preset ERR_NOT_READY). Refreshes the lease on every frame that
- * passes frame validation (known opcode + exact payload length).
+ * RESPONSE frame (including frame/argument error responses). Refreshes the
+ * lease on every frame that passes frame validation (known opcode + exact
+ * payload length).
  * Returns BW_ERR_OK when a response was written.
  */
 uint8_t bw_control_process_frame(bw_control_t *ctrl, const uint8_t *frame,

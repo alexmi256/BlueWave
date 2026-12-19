@@ -4,6 +4,7 @@ add_executable(test_ble_exec
     ${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../sequencer/sequencer.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../presets/presets.c
 )
 
 target_include_directories(test_ble_exec PRIVATE
@@ -11,6 +12,7 @@ target_include_directories(test_ble_exec PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../sequencer/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../presets/include
     ${CMAKE_SOURCE_DIR}/include
 )
 
@@ -27,7 +29,8 @@ endif()
 set(BLE_EXEC_TESTS
     ble_exec_status_info_fixtures
     ble_exec_live_commands
-    ble_exec_deferred_no_state_change
+    ble_exec_preset_commands
+    ble_exec_autoplay_boot_fail_safe
     ble_exec_sequence_executor_state_machine
     ble_exec_sequence_capacity_and_atomic_commit
     ble_exec_sequence_render_timing_and_natural_end

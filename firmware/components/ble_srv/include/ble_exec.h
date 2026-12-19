@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "presets.h"
 #include "protocol.h"
 #include "sequencer.h"
 #include "synth.h"
@@ -27,25 +28,40 @@ typedef struct {
     uint8_t fw_major;
     uint8_t fw_minor;
     uint8_t fw_patch;
-    uint8_t autoplay_enabled; /* stored flag; presets/autoplay wired in #18 */
+    uint8_t autoplay_enabled; /* optional initial status flag (boot overrides) */
+    const bw_preset_backend_t *preset_backend; /* persistent preset storage */
 } bw_exec_config_t;
 
 typedef struct {
     bw_synth_t synth;
     bw_sequencer_t sequencer;
     bw_exec_config_t config;
-    uint8_t mode;       /* BW_MODE_* */
-    uint8_t error_code; /* latched boot/preset/storage error, 0 until F7 */
+    bw_preset_store_t preset_store;
+    uint8_t autoplay_enabled; /* stored autoplay flag for Status.flags bit2 */
+    uint8_t mode;             /* BW_MODE_* */
+    uint8_t error_code;       /* latched boot/preset/storage error */
 } bw_exec_t;
 
 typedef struct {
     uint8_t result; /* BW_ERR_* */
     uint16_t data_len;
-    uint8_t data[BW_PROTO_STATUS_LEN];
+    uint8_t data[BW_PROTO_PRESET_LIST_MAX_LEN];
     bool state_changed;
 } bw_exec_result_t;
 
 void bw_exec_init(bw_exec_t *exec, const bw_exec_config_t *config);
+
+/*
+ * Boot autoplay (docs/protocol.md sections 6.3, 7.4.5, invariant I6).
+ * Reads the persisted autoplay setting and, only if enabled and the named
+ * preset validates (magic/version/length/CRC/steps), loads the active table
+ * and starts SEQUENCE playback with step-0 ramps. Invalid/missing blob or a
+ * storage failure leaves the synth untouched/silent, mode IDLE, the stored
+ * autoplay flag reflected in Status.flags, and the error latched in
+ * error_code (PRESET_NOT_FOUND / PRESET_INVALID / STORAGE_IO). Returns true
+ * if boot changed the engine state for status purposes.
+ */
+bool bw_exec_boot(bw_exec_t *exec);
 
 /* Render through the sequencer/synth engine. Returns true if the engine mode
  * changed during the block (for example a non-looping sequence reached its
@@ -64,9 +80,9 @@ void bw_exec_build_status(const bw_exec_t *exec, bool lease_active,
 /*
  * Execute one decoded command. Live commands mutate the synth and mode;
  * sequence commands drive the sequencer (staging/commit/start/stop/status)
- * with the preemption rules of docs/protocol.md section 6.3. Unwired preset
- * opcodes return ERR_NOT_READY and leave state intact. Returns false only
- * for NULL arguments.
+ * with the preemption rules of docs/protocol.md section 6.3; preset
+ * commands use the persistent preset store (section 7.4). Returns false
+ * only for NULL arguments.
  */
 bool bw_exec_handle_command(bw_exec_t *exec,
                             const bw_proto_command_t *command,

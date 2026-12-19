@@ -1,0 +1,7 @@
+# BlueWave ESP32-S3 N16R8 (16 MB flash) partition layout.
+# NVS is 256 KiB so 16 presets x 3366 B (~53.9 KB) plus NVS page overhead
+# and autoplay metadata fit with generous headroom (docs/02-architecture.md 3.6).
+# Name, Type, SubType, Offset, Size, Flags
+factory,  app,  factory, 0x10000,  0x300000,
+nvs,      data, nvs,     0x310000, 0x40000,
+phy_init, data, phy,     0x350000, 0x1000,

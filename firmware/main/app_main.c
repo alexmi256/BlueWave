@@ -14,10 +14,14 @@
 #include "control.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
+#include "presets_nvs.h"
 #endif
 
 static const char *TAG = "bw.app";
 static const char *I2S_TAG = "bw.i2s";
+#ifdef BW_APP_MODE_BLE
+static const char *NVS_TAG = "bw.nvs";
+#endif
 
 /* 10 ms render block at 16 kHz; control updates apply between blocks. */
 #define BW_RENDER_BLOCK_SAMPLES (BW_BRINGUP_SAMPLE_RATE_HZ / 100)
@@ -77,13 +81,33 @@ static void render_task(void *arg)
     static int16_t scratch1[BW_RENDER_BLOCK_SAMPLES];
     static int16_t scratch2[BW_RENDER_BLOCK_SAMPLES];
 
+    static bw_presets_nvs_t presets_nvs;
+    esp_err_t perr = bw_presets_nvs_open(&presets_nvs);
+    if (perr != ESP_OK) {
+        ESP_LOGE(NVS_TAG, "preset namespace open failed: %s",
+                 esp_err_to_name(perr));
+    }
     bw_control_config_t cfg = {
         .fw_major = BLUEWAVE_VERSION_MAJOR,
         .fw_minor = BLUEWAVE_VERSION_MINOR,
         .fw_patch = BLUEWAVE_VERSION_PATCH,
         .active_mask = BW_BRINGUP_ACTIVE_MASK,
+        .preset_backend = bw_presets_nvs_iface(&presets_nvs),
     };
     bw_control_init(&control, &cfg);
+    (void)bw_control_boot(&control);
+    if (control.exec.error_code != (uint8_t)BW_ERR_OK) {
+        ESP_LOGE(NVS_TAG,
+                 "boot autoplay failed mode=%u autoplay=%u error=%u; "
+                 "motors silent",
+                 (unsigned)control.exec.mode,
+                 (unsigned)control.exec.autoplay_enabled,
+                 (unsigned)control.exec.error_code);
+    } else {
+        ESP_LOGI(NVS_TAG, "boot ok mode=%u autoplay=%u",
+                 (unsigned)control.exec.mode,
+                 (unsigned)control.exec.autoplay_enabled);
+    }
 
     for (;;) {
         uint32_t now_ms = app_now_ms();
@@ -171,7 +195,7 @@ void app_main(void)
     ESP_ERROR_CHECK(ret);
 
     i2s_chan_handle_t tx_handle = init_std_bringup_i2s();
-    BaseType_t ok = xTaskCreate(render_task, "bw_render", 4096, tx_handle,
+    BaseType_t ok = xTaskCreate(render_task, "bw_render", 8192, tx_handle,
                                 configMAX_PRIORITIES - 2, NULL);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "failed to create render task");
@@ -249,7 +273,7 @@ void app_main(void)
     log_bringup_config();
 
     i2s_chan_handle_t tx_handle = init_std_bringup_i2s();
-    BaseType_t ok = xTaskCreate(render_task, "bw_render", 4096, tx_handle,
+    BaseType_t ok = xTaskCreate(render_task, "bw_render", 8192, tx_handle,
                                 configMAX_PRIORITIES - 2, NULL);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "failed to create render task");

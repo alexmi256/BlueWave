@@ -1,4 +1,5 @@
 #include "ble_exec.h"
+#include "bw_fake_presets.h"
 #include "bw_test.h"
 #include "protocol.h"
 #include "safety_limits.h"
@@ -368,6 +369,31 @@ static bw_exec_result_t run_all_stop(bw_exec_t *exec, uint16_t ramp_ms)
     return run_payload(exec, payload, 3u);
 }
 
+static bw_exec_result_t run_preset_name(bw_exec_t *exec, uint8_t opcode,
+                                       const char *name)
+{
+    uint8_t payload[2u + BW_MAX_PRESET_NAME_LEN];
+    uint8_t len = (uint8_t)strlen(name);
+    payload[0] = opcode;
+    payload[1] = len;
+    memcpy(payload + 2, name, len);
+    return run_payload(exec, payload, (uint16_t)(2u + len));
+}
+
+static bw_exec_result_t run_set_autoplay(bw_exec_t *exec, uint8_t enabled,
+                                         const char *name)
+{
+    uint8_t payload[3u + BW_MAX_PRESET_NAME_LEN];
+    uint8_t len = enabled ? (uint8_t)strlen(name) : 0u;
+    payload[0] = (uint8_t)BW_OP_SET_AUTOPLAY;
+    payload[1] = enabled;
+    payload[2] = len;
+    if (len > 0u) {
+        memcpy(payload + 3, name, len);
+    }
+    return run_payload(exec, payload, (uint16_t)(3u + len));
+}
+
 static bool render_exec(bw_exec_t *exec, size_t frames)
 {
     int16_t *out[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
@@ -628,48 +654,310 @@ static void test_live_commands(void)
     BW_TEST_PASS("live SET/STOP/global commands and mode transitions");
 }
 
-static void test_deferred_no_state_change(void)
+static void test_preset_commands(void)
 {
+    bw_fake_presets_t fake;
+    bw_fake_presets_init(&fake);
     bw_exec_t exec;
     bw_exec_config_t cfg = fixture_config();
+    cfg.preset_backend = bw_fake_presets_backend(&fake);
     bw_exec_init(&exec, &cfg);
 
-    bw_proto_status_t before;
-    bw_proto_status_t after;
-    bw_exec_build_status(&exec, true, 3000u, &before);
-    uint8_t before_bytes[BW_PROTO_STATUS_LEN];
-    uint8_t after_bytes[BW_PROTO_STATUS_LEN];
-    BW_TEST_ASSERT(bw_proto_encode_status(&before, before_bytes));
+    bw_proto_command_t cmd;
+    bw_exec_result_t result;
 
-    const char *fixtures[] = {
-        "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
-        "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69",
-        "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65",
-        "01 01 11 00 01 00 33 04 93",
-        "01 01 12 00 07 00 34 01 04 64 65 6d 6f 55 7d",
-    };
-    for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i++) {
-        bw_proto_command_t cmd;
-        BW_TEST_ASSERT(decode_command_hex(fixtures[i], 0u, &cmd));
-        BW_TEST_ASSERT(cmd.deferred);
-        bw_exec_result_t result;
-        BW_TEST_ASSERT(bw_exec_handle_command(&exec, &cmd, 123456u, true,
-                                              3000u, &result));
-        BW_TEST_ASSERT(result.result == BW_ERR_NOT_READY);
-        BW_TEST_ASSERT(result.data_len == 0u);
-        BW_TEST_ASSERT(!result.state_changed);
-        BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_IDLE);
+    /* SAVE_PRESET with no active table -> INVALID_STATE, error latched. */
+    BW_TEST_ASSERT(decode_command_hex(
+        "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43", 14u, &cmd));
+    BW_TEST_ASSERT(bw_exec_handle_command(&exec, &cmd, 123456u, true,
+                                          3000u, &result));
+    BW_TEST_ASSERT(result.result == BW_ERR_INVALID_STATE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_INVALID_STATE);
+    bw_proto_status_t status;
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT(status.error_code == BW_ERR_INVALID_STATE);
 
-        bw_exec_build_status(&exec, true, 3000u, &after);
-        BW_TEST_ASSERT(bw_proto_encode_status(&after, after_bytes));
-        BW_TEST_ASSERT(memcmp(before_bytes, after_bytes,
-                              sizeof(before_bytes)) == 0);
+    /* Empty LIST_PRESETS matches fixture F17 response data. */
+    result = run_simple(&exec, (uint8_t)BW_OP_LIST_PRESETS);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.data_len == 3u);
+    BW_TEST_ASSERT(result.data[0] == 0u && result.data[1] == 0u &&
+                   result.data[2] == 0u);
+    /* LIST does not clear a latched boot/preset error. */
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_INVALID_STATE);
+
+    /* Load the fixture sequence F8-F10 into active, then SAVE "demo". */
+    result = run_simple(&exec, (uint8_t)BW_OP_SEQ_CLEAR);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(decode_command_hex(
+        "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
+        "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd", 9u, &cmd));
+    BW_TEST_ASSERT(bw_exec_handle_command(&exec, &cmd, 123456u, true,
+                                          3000u, &result));
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(decode_command_hex(
+        "01 01 0a 00 04 00 22 02 00 00 c4 46", 10u, &cmd));
+    BW_TEST_ASSERT(bw_exec_handle_command(&exec, &cmd, 123456u, true,
+                                          3000u, &result));
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_INVALID_STATE);
+    result = run_preset_name(&exec, BW_OP_SAVE_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.state_changed);
+
+    /* LIST reports demo sorted and autoplay disabled. */
+    result = run_simple(&exec, (uint8_t)BW_OP_LIST_PRESETS);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.data_len == 8u);
+    BW_TEST_ASSERT(result.data[0] == 1u && result.data[1] == 0u &&
+                   result.data[2] == 0u && result.data[3] == 4u);
+    BW_TEST_ASSERT(memcmp(result.data + 4, "demo", 4u) == 0);
+
+    /* SET_AUTOPLAY fixture F18 enables autoplay and reflects in Status. */
+    BW_TEST_ASSERT(decode_command_hex(
+        "01 01 12 00 07 00 34 01 04 64 65 6d 6f 55 7d", 18u, &cmd));
+    BW_TEST_ASSERT(bw_exec_handle_command(&exec, &cmd, 123456u, true,
+                                          3000u, &result));
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT((status.flags & BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+    result = run_simple(&exec, (uint8_t)BW_OP_LIST_PRESETS);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.data_len == 12u);
+    BW_TEST_ASSERT(result.data[1] == 1u && result.data[2] == 4u);
+    BW_TEST_ASSERT(memcmp(result.data + 3, "demo", 4u) == 0);
+
+    /* SET_AUTOPLAY missing name -> NOT_FOUND, previous setting unchanged. */
+    result = run_set_autoplay(&exec, 1u, "missing");
+    BW_TEST_ASSERT(result.result == BW_ERR_PRESET_NOT_FOUND);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_PRESET_NOT_FOUND);
+
+    /* LOAD_PRESET is rejected while SEQUENCE plays; table/playback intact. */
+    result = run_simple(&exec, (uint8_t)BW_OP_SEQ_START);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_SEQUENCE);
+    result = run_preset_name(&exec, BW_OP_LOAD_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_INVALID_STATE);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_SEQUENCE);
+    result = run_simple(&exec, (uint8_t)BW_OP_SEQ_STOP);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+
+    /* Change active table, then LOAD restores the saved snapshot and clears
+     * staging without starting playback or changing mode. */
+    result = run_set_motor(&exec, 1u,
+                           ble_motor(BW_WAVEFORM_SINE, 250u, 10u, 0u, 30u));
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_LIVE);
+    result = run_simple(&exec, (uint8_t)BW_OP_SEQ_CLEAR);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    bw_sequencer_step_t step = ble_step(
+        250u, ble_motor(BW_WAVEFORM_TRIANGLE, 300u, 8u, 0u, 20u),
+        ble_off(20u), ble_off(20u));
+    BW_TEST_ASSERT(run_append(&exec, 0u, 1u, &step).result == BW_ERR_OK);
+    BW_TEST_ASSERT(run_commit(&exec, BW_SEQ_LOOP_ONCE, 0u).result ==
+                   BW_ERR_OK);
+    bw_sequencer_status_t sq;
+    bw_sequencer_status(&exec.sequencer, &sq);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 1u);
+    BW_TEST_ASSERT(exec.sequencer.active.steps[0].duration_ms == 250u);
+    BW_TEST_ASSERT(exec.sequencer.staging.step_count == 0u);
+    /* Stage another step so LOAD must clear staging. */
+    BW_TEST_ASSERT(run_append(&exec, 0u, 1u, &step).result == BW_ERR_OK);
+    result = run_preset_name(&exec, BW_OP_LOAD_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.state_changed);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_LIVE); /* unchanged by LOAD */
+    bw_sequencer_status(&exec.sequencer, &sq);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 1u);
+    BW_TEST_ASSERT(exec.sequencer.active.steps[0].duration_ms == 1000u);
+    BW_TEST_ASSERT(exec.sequencer.active.steps[0].motor[0].waveform == BW_WAVEFORM_SINE);
+    BW_TEST_ASSERT(exec.sequencer.active.loop_mode == BW_SEQ_LOOP_FOREVER);
+    BW_TEST_ASSERT(exec.sequencer.staging.step_count == 0u);
+    BW_TEST_ASSERT(sq.state != BW_SEQ_STATE_PLAYING);
+
+    /* Successful mutating command cleared error; now corrupt blob -> INVALID. */
+    uint8_t demo_slot = 0u;
+    for (uint8_t s = 0u; s < BW_MAX_PRESETS; s++) {
+        if (fake.used[s]) {
+            demo_slot = s;
+        }
     }
+    uint16_t saved_len = fake.len[demo_slot];
+    fake.data[demo_slot][saved_len - 1u] ^= 0xFFu;
+    result = run_preset_name(&exec, BW_OP_LOAD_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_PRESET_INVALID);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_PRESET_INVALID);
+    /* Failed LOAD leaves the previous active table untouched. */
+    bw_sequencer_status(&exec.sequencer, &sq);
+    BW_TEST_ASSERT(exec.sequencer.active.steps[0].duration_ms == 1000u);
+
+    /* SAVE overwrite heals the blob and clears the error. */
+    result = run_preset_name(&exec, BW_OP_SAVE_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_OK);
+    result = run_preset_name(&exec, BW_OP_LOAD_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+
+    /* NVS failure maps to STORAGE_IO and sets error_code. */
+    fake.fail_write_slot = BW_FAKE_FAIL_ALL;
+    result = run_preset_name(&exec, BW_OP_SAVE_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_STORAGE_IO);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_STORAGE_IO);
+    fake.fail_write_slot = -1;
+
+    /* Missing preset load/delete -> PRESET_NOT_FOUND. */
+    result = run_preset_name(&exec, BW_OP_LOAD_PRESET, "nope");
+    BW_TEST_ASSERT(result.result == BW_ERR_PRESET_NOT_FOUND);
+    result = run_preset_name(&exec, BW_OP_DELETE_PRESET, "nope");
+    BW_TEST_ASSERT(result.result == BW_ERR_PRESET_NOT_FOUND);
+
+    /* DELETE demo clears autoplay automatically. */
+    result = run_preset_name(&exec, BW_OP_DELETE_PRESET, "demo");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 0u);
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT((status.flags & BW_STATUS_FLAG_AUTOPLAY_ENABLED) == 0u);
+    result = run_simple(&exec, (uint8_t)BW_OP_LIST_PRESETS);
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(result.data_len == 3u && result.data[0] == 0u);
+
+    /* Disabling autoplay is OK and clears the latched error. */
+    result = run_set_autoplay(&exec, 0u, "");
+    BW_TEST_ASSERT(result.result == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_OK);
+
+    BW_TEST_PASS("preset SAVE/LOAD/DELETE/LIST/SET_AUTOPLAY and errors");
+}
+
+static void test_autoplay_boot_fail_safe(void)
+{
+    bw_fake_presets_t fake;
+    bw_fake_presets_init(&fake);
+    const bw_preset_backend_t *backend = bw_fake_presets_backend(&fake);
+    bw_preset_store_t seed;
+    bw_preset_store_init(&seed, backend);
+
+    bw_seq_table_t saved;
+    memset(&saved, 0, sizeof(saved));
+    saved.step_count = 1u;
+    saved.loop_mode = (uint8_t)BW_SEQ_LOOP_FOREVER;
+    saved.loop_count = 0u;
+    saved.steps[0] = ble_step(
+        1000u, ble_motor(BW_WAVEFORM_SINE, 200u, 10u, 0u, 50u), ble_off(50u),
+        ble_off(50u));
+    BW_TEST_ASSERT(bw_preset_store_save(&seed, "demo", 4u, &saved) ==
+                   BW_PRESET_OK);
+
+    bw_exec_config_t cfg = fixture_config();
+    cfg.preset_backend = backend;
+
+    /* No autoplay setting: boot OK, silent IDLE, no active table loaded. */
+    bw_exec_t exec;
+    bw_exec_init(&exec, &cfg);
+    (void)bw_exec_boot(&exec);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 0u);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 0u);
     render_into_global(&exec, 1600u);
     BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
 
-    BW_TEST_PASS("preset opcodes return ERR_NOT_READY with no engine state "
-                 "change");
+    /* Enabled valid preset: boot loads+starts SEQUENCE without BLE, with a
+     * soft step-0 ramp and other voices silent. */
+    BW_TEST_ASSERT(bw_preset_store_set_autoplay(&seed, 1u, "demo", 4u) ==
+                   BW_PRESET_OK);
+    bw_exec_init(&exec, &cfg);
+    BW_TEST_ASSERT(bw_exec_boot(&exec));
+    BW_TEST_ASSERT(exec.mode == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_OK);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    bw_proto_status_t status;
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT(status.mode == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT((status.flags & BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+    BW_TEST_ASSERT(status.seq_step_count == 1u);
+    BW_TEST_ASSERT(status.seq_current_step == 0u);
+    BW_TEST_ASSERT(exec.sequencer.active.steps[0].motor[0].amplitude_pct ==
+                   10u);
+    /* First sample is at the start of the 50 ms ramp, not a hard step. */
+    render_exec(&exec, 1u);
+    BW_TEST_ASSERT(g_ch[0][0] >= -100 && g_ch[0][0] <= 100);
+    render_exec(&exec, 1599u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][800], 800u) > 500);
+    BW_TEST_ASSERT(all_zero(g_ch[1], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 1600u));
+
+    /* Missing autoplay preset: silent IDLE, error PRESET_NOT_FOUND, stored
+     * flag still reported in Status.flags. */
+    strcpy(fake.autoplay_name, "gone");
+    fake.autoplay_name_len = 4u;
+    bw_exec_init(&exec, &cfg);
+    BW_TEST_ASSERT(bw_exec_boot(&exec));
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_PRESET_NOT_FOUND);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 0u);
+    bw_exec_build_status(&exec, true, 3000u, &status);
+    BW_TEST_ASSERT((status.flags & BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+    BW_TEST_ASSERT(status.error_code == BW_ERR_PRESET_NOT_FOUND);
+    render_into_global(&exec, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+
+    /* Corrupt blob (CRC) and wrong version: silent, error PRESET_INVALID,
+     * never partially applied. */
+    bw_preset_store_set_autoplay(&seed, 1u, "demo", 4u);
+    uint8_t demo_slot = 0u;
+    for (uint8_t s = 0u; s < BW_MAX_PRESETS; s++) {
+        if (fake.used[s]) {
+            demo_slot = s;
+        }
+    }
+    uint8_t backup[BW_PRESET_BLOB_MAX_LEN];
+    uint16_t backup_len = fake.len[demo_slot];
+    memcpy(backup, fake.data[demo_slot], backup_len);
+    fake.data[demo_slot][backup_len - 1u] ^= 0xFFu;
+    bw_exec_init(&exec, &cfg);
+    (void)bw_exec_boot(&exec);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_PRESET_INVALID);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 0u);
+    render_into_global(&exec, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+
+    memcpy(fake.data[demo_slot], backup, backup_len);
+    fake.data[demo_slot][4] = 2u;
+    {
+        uint16_t crc = bw_preset_crc16(fake.data[demo_slot], backup_len - 2u);
+        fake.data[demo_slot][backup_len - 2u] = (uint8_t)(crc & 0xFFu);
+        fake.data[demo_slot][backup_len - 1u] = (uint8_t)(crc >> 8);
+    }
+    bw_exec_init(&exec, &cfg);
+    (void)bw_exec_boot(&exec);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_PRESET_INVALID);
+    BW_TEST_ASSERT(exec.autoplay_enabled == 1u);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 0u);
+    render_into_global(&exec, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+
+    /* Storage read failure: silent, error STORAGE_IO. */
+    memcpy(fake.data[demo_slot], backup, backup_len);
+    fake.fail_read_slot = BW_FAKE_FAIL_ALL;
+    bw_exec_init(&exec, &cfg);
+    (void)bw_exec_boot(&exec);
+    BW_TEST_ASSERT(exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(exec.error_code == BW_ERR_STORAGE_IO);
+    BW_TEST_ASSERT(exec.sequencer.active.step_count == 0u);
+    render_into_global(&exec, 1600u);
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+    fake.fail_read_slot = -1;
+
+    BW_TEST_PASS("boot autoplay validates before fade-in and fails silent");
 }
 
 static void test_lease_and_disconnect(void)
@@ -1484,7 +1772,8 @@ typedef struct {
 static const test_case_t tests[] = {
     {"ble_exec_status_info_fixtures", test_status_info_fixtures},
     {"ble_exec_live_commands", test_live_commands},
-    {"ble_exec_deferred_no_state_change", test_deferred_no_state_change},
+    {"ble_exec_preset_commands", test_preset_commands},
+    {"ble_exec_autoplay_boot_fail_safe", test_autoplay_boot_fail_safe},
     {"ble_exec_sequence_executor_state_machine",
      test_sequence_executor_state_machine},
     {"ble_exec_sequence_capacity_and_atomic_commit",

@@ -1,3 +1,4 @@
+#include "bw_fake_presets.h"
 #include "bw_test.h"
 #include "control.h"
 #include "protocol.h"
@@ -308,6 +309,48 @@ static void init_connected(bw_control_t *ctrl)
     bw_control_set_notifications(ctrl, true);
 }
 
+static void init_connected_presets(bw_control_t *ctrl,
+                                   const bw_preset_backend_t *backend)
+{
+    bw_control_config_t cfg = {
+        .fw_major = 0,
+        .fw_minor = 1,
+        .fw_patch = 0,
+        .active_mask = 0x07,
+        .preset_backend = backend,
+    };
+    bw_control_init(ctrl, &cfg);
+    bw_control_connect(ctrl, 0u);
+    bw_control_set_notifications(ctrl, true);
+}
+
+static bw_seq_table_t test_preset_table(void)
+{
+    bw_seq_table_t table;
+    memset(&table, 0, sizeof(table));
+    table.step_count = 1u;
+    table.loop_mode = (uint8_t)BW_SEQ_LOOP_FOREVER;
+    table.loop_count = 0u;
+    table.steps[0].duration_ms = 1000u;
+    table.steps[0].motor[0] = (bw_motor_params_t){
+        .waveform = BW_WAVEFORM_SINE,
+        .frequency_hz = 200u,
+        .amplitude_pct = 10u,
+        .phase_deg = 0u,
+        .ramp_ms = 50u,
+    };
+    for (uint8_t v = 1u; v < BW_SYNTH_VOICES; v++) {
+        table.steps[0].motor[v] = (bw_motor_params_t){
+            .waveform = BW_WAVEFORM_OFF,
+            .frequency_hz = 0u,
+            .amplitude_pct = 0u,
+            .phase_deg = 0u,
+            .ramp_ms = 50u,
+        };
+    }
+    return table;
+}
+
 static bool all_zero(const int16_t *samples, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
@@ -369,49 +412,50 @@ static void test_fixture_matrix(void)
     BW_TEST_PASS("control fixture matrix F1-F7 and N1 matches spec bytes");
 }
 
-static void test_deferred_and_errors(void)
+static void test_preset_and_errors(void)
 {
+    bw_fake_presets_t fake;
+    bw_fake_presets_init(&fake);
     bw_control_t ctrl;
-    init_connected(&ctrl);
+    init_connected_presets(&ctrl, bw_fake_presets_backend(&fake));
 
-    bw_proto_status_t before;
-    bw_proto_status_t after;
-    bw_exec_build_status(&ctrl.exec, true, 3000u, &before);
-    uint8_t before_bytes[BW_PROTO_STATUS_LEN];
-    uint8_t after_bytes[BW_PROTO_STATUS_LEN];
-    BW_TEST_ASSERT(bw_proto_encode_status(&before, before_bytes));
+    /* Fixture F17 (empty list) through the control dispatcher. */
+    send_hex(&ctrl, "01 01 11 00 01 00 33 04 93", 100u,
+             "01 02 11 00 05 00 33 00 00 00 00 8a f1");
 
-    const char *deferred[] = {
-        "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
-        "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69",
-        "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65",
-        "01 01 11 00 01 00 33 04 93",
-        "01 01 12 00 07 00 34 01 04 64 65 6d 6f 55 7d",
-    };
-    for (size_t i = 0; i < sizeof(deferred) / sizeof(deferred[0]); i++) {
-        uint8_t req[BW_MAX_FRAME_LEN];
-        size_t req_len = hex_to_bytes(deferred[i], req, sizeof(req));
-        uint8_t resp[BW_MAX_FRAME_LEN];
-        size_t resp_len = 0;
-        BW_TEST_ASSERT(bw_control_process_frame(&ctrl, req, req_len, 100u,
-                                                resp, sizeof(resp),
-                                                &resp_len) ==
-                       (uint8_t)BW_ERR_OK);
-        bw_proto_frame_t rf;
-        bw_proto_frame_error_t ferr;
-        BW_TEST_ASSERT(bw_proto_decode_frame(resp, (uint16_t)resp_len, &rf,
-                                             &ferr));
-        BW_TEST_ASSERT(rf.type == BW_PROTO_FRAME_RESPONSE);
-        BW_TEST_ASSERT(rf.payload[1] == BW_ERR_NOT_READY);
-        bw_exec_build_status(&ctrl.exec, true, 3000u, &after);
-        BW_TEST_ASSERT(bw_proto_encode_status(&after, after_bytes));
-        BW_TEST_ASSERT(memcmp(before_bytes, after_bytes,
-                              sizeof(before_bytes)) == 0);
-    }
-    uint8_t notify[BW_MAX_FRAME_LEN];
-    size_t notify_len = 0;
-    BW_TEST_ASSERT(!bw_control_poll_status(&ctrl, 500u, notify,
-                                           sizeof(notify), &notify_len));
+    /* Fixtures F8-F10 establish the active one-step FOREVER sequence. */
+    send_hex(&ctrl, "01 01 08 00 01 00 20 70 1d", 110u,
+             "01 02 08 00 02 00 20 00 c2 f0");
+    send_hex(&ctrl,
+             "01 01 09 00 1d 00 21 00 01 e8 03 01 c8 00 14 00 00 32 00 00 00 "
+             "00 00 00 00 32 00 00 00 00 00 00 00 32 00 f2 cd",
+             120u, "01 02 09 00 02 00 21 00 53 86");
+    send_hex(&ctrl, "01 01 0a 00 04 00 22 02 00 00 c4 46", 130u,
+             "01 02 0a 00 02 00 22 00 e0 1d");
+
+    /* Fixtures F14/F15/F18/F16 exact responses. */
+    send_hex(&ctrl, "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43", 140u,
+             "01 02 0e 00 02 00 30 00 50 7e");
+    send_hex(&ctrl, "01 01 0f 00 06 00 31 04 64 65 6d 6f 12 69", 150u,
+             "01 02 0f 00 02 00 31 00 c1 08");
+    send_hex(&ctrl, "01 01 12 00 07 00 34 01 04 64 65 6d 6f 55 7d", 160u,
+             "01 02 12 00 02 00 34 00 f3 a3");
+    send_hex(&ctrl, "01 01 10 00 06 00 32 04 64 65 6d 6f d5 65", 170u,
+             "01 02 10 00 02 00 32 00 15 82");
+
+    /* Error path sets Status.error_code; successful mutation clears it. */
+    bw_proto_status_t st;
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+    BW_TEST_ASSERT(st.error_code == BW_ERR_OK);
+    send_hex(&ctrl, "01 01 0f 00 06 00 31 04 6e 6f 70 65 1d 12", 180u,
+             "01 02 0f 00 02 00 31 0b aa b9");
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+    BW_TEST_ASSERT(st.error_code == BW_ERR_PRESET_NOT_FOUND);
+    send_hex(&ctrl,
+             "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43", 190u,
+             "01 02 0e 00 02 00 30 00 50 7e");
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &st);
+    BW_TEST_ASSERT(st.error_code == BW_ERR_OK);
 
     /* F19 bad CRC: ERR_BAD_FRAME, no lease refresh. */
     bw_control_t lease;
@@ -444,7 +488,139 @@ static void test_deferred_and_errors(void)
                        sizeof(resp), &resp_len) == (uint8_t)BW_ERR_OK);
     assert_hex(resp, resp_len, "01 02 00 00 02 00 00 10 57 e9");
 
-    BW_TEST_PASS("preset deferred/error responses and lease-refresh classification");
+    BW_TEST_PASS("preset fixtures F14-F18, error responses and lease rules");
+}
+
+static void test_boot_autoplay_no_ble(void)
+{
+    bw_fake_presets_t fake;
+    bw_fake_presets_init(&fake);
+    const bw_preset_backend_t *backend = bw_fake_presets_backend(&fake);
+    bw_preset_store_t seed;
+    bw_preset_store_init(&seed, backend);
+    bw_seq_table_t table = test_preset_table();
+    BW_TEST_ASSERT(bw_preset_store_save(&seed, "demo", 4u, &table) ==
+                   BW_PRESET_OK);
+    BW_TEST_ASSERT(bw_preset_store_set_autoplay(&seed, 1u, "demo", 4u) ==
+                   BW_PRESET_OK);
+
+    bw_control_t ctrl;
+    bw_control_config_t cfg = {
+        .fw_major = 0,
+        .fw_minor = 1,
+        .fw_patch = 0,
+        .active_mask = 0x07,
+        .preset_backend = backend,
+    };
+    bw_control_init(&ctrl, &cfg);
+    BW_TEST_ASSERT(!ctrl.connected);
+    BW_TEST_ASSERT(bw_control_boot(&ctrl));
+    BW_TEST_ASSERT(ctrl.exec.mode == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT(ctrl.exec.error_code == BW_ERR_OK);
+    int16_t *ch[BW_SYNTH_VOICES] = {g_ch[0], g_ch[1], g_ch[2]};
+    bw_control_render(&ctrl, ch, 1600u);
+    BW_TEST_ASSERT(peak_abs(&g_ch[0][800], 800u) > 100u);
+    BW_TEST_ASSERT(all_zero(g_ch[1], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 1600u));
+    /* Playback continues without BLE and status reports autoplay flag. */
+    bw_control_connect(&ctrl, 2000u);
+    bw_control_set_notifications(&ctrl, true);
+    uint8_t notify[BW_MAX_FRAME_LEN];
+    size_t notify_len = 0u;
+    BW_TEST_ASSERT(bw_control_poll_status(&ctrl, 2000u, notify,
+                                          sizeof(notify), &notify_len));
+    bw_proto_frame_t nf;
+    bw_proto_frame_error_t nferr;
+    BW_TEST_ASSERT(bw_proto_decode_frame(notify, (uint16_t)notify_len, &nf,
+                                         &nferr));
+    BW_TEST_ASSERT(nf.payload[0] == BW_PROTO_STATUS_NOTIFY_OPCODE);
+    const uint8_t *st = nf.payload + 1u;
+    BW_TEST_ASSERT(st[0] == BW_MODE_SEQUENCE);
+    BW_TEST_ASSERT((st[1] & BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+    BW_TEST_ASSERT((st[1] & BW_STATUS_FLAG_LEASE_ACTIVE) != 0u);
+    BW_TEST_ASSERT(st[4] == BW_ERR_OK);
+
+    /* Corrupt blob at boot: silent, IDLE, error reported on reconnect. */
+    uint8_t slot = 0u;
+    for (uint8_t s = 0u; s < BW_MAX_PRESETS; s++) {
+        if (fake.used[s]) {
+            slot = s;
+        }
+    }
+    fake.data[slot][fake.len[slot] - 1u] ^= 0xFFu;
+    bw_control_t bad;
+    bw_control_init(&bad, &cfg);
+    BW_TEST_ASSERT(bw_control_boot(&bad));
+    BW_TEST_ASSERT(bad.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(bad.exec.error_code == BW_ERR_PRESET_INVALID);
+    memset(g_ch, 0, sizeof(g_ch));
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&bad, ch, 160u);
+    }
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[1], 1600u));
+    BW_TEST_ASSERT(all_zero(g_ch[2], 1600u));
+
+    bw_control_connect(&bad, 3000u);
+    bw_control_set_notifications(&bad, true);
+    BW_TEST_ASSERT(bw_control_poll_status(&bad, 3000u, notify,
+                                          sizeof(notify), &notify_len));
+    BW_TEST_ASSERT(bw_proto_decode_frame(notify, (uint16_t)notify_len, &nf,
+                                         &nferr));
+    st = nf.payload + 1u;
+    BW_TEST_ASSERT(st[0] == BW_MODE_IDLE);
+    BW_TEST_ASSERT((st[1] & BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+    BW_TEST_ASSERT(st[4] == BW_ERR_PRESET_INVALID);
+
+    /* Reconnect GET_STATUS also carries the latched error. */
+    uint8_t rb[BW_MAX_FRAME_LEN];
+    bw_proto_frame_t rf;
+    uint16_t rl = 0u;
+    BW_TEST_ASSERT(send_simple(&bad, 20u, BW_OP_GET_STATUS, 3100u, rb, &rf,
+                              &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload[0] == BW_OP_GET_STATUS &&
+                   rf.payload[1] == BW_ERR_OK);
+    BW_TEST_ASSERT(rf.payload[2u + 0u] == BW_MODE_IDLE);
+    BW_TEST_ASSERT(rf.payload[2u + 4u] == BW_ERR_PRESET_INVALID);
+    BW_TEST_ASSERT((rf.payload[2u + 1u] &
+                    BW_STATUS_FLAG_AUTOPLAY_ENABLED) != 0u);
+
+    /* Missing autoplay preset: silent and ERR_PRESET_NOT_FOUND. */
+    bw_fake_presets_init(&fake);
+    bw_preset_store_init(&seed, bw_fake_presets_backend(&fake));
+    BW_TEST_ASSERT(bw_preset_store_save(&seed, "demo", 4u, &table) ==
+                   BW_PRESET_OK);
+    BW_TEST_ASSERT(bw_preset_store_set_autoplay(&seed, 1u, "demo", 4u) ==
+                   BW_PRESET_OK);
+    strcpy(fake.autoplay_name, "gone");
+    fake.autoplay_name_len = 4u;
+    bw_control_t missing;
+    bw_control_init(&missing, &cfg);
+    (void)bw_control_boot(&missing);
+    BW_TEST_ASSERT(missing.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(missing.exec.error_code == BW_ERR_PRESET_NOT_FOUND);
+    memset(g_ch, 0, sizeof(g_ch));
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&missing, ch, 160u);
+    }
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+
+    /* No autoplay: silent IDLE, no error. */
+    bw_fake_presets_init(&fake);
+    bw_preset_store_init(&seed, bw_fake_presets_backend(&fake));
+    bw_control_t plain;
+    bw_control_init(&plain, &cfg);
+    (void)bw_control_boot(&plain);
+    BW_TEST_ASSERT(plain.exec.mode == BW_MODE_IDLE);
+    BW_TEST_ASSERT(plain.exec.error_code == BW_ERR_OK);
+    memset(g_ch, 0, sizeof(g_ch));
+    for (unsigned i = 0u; i < 10u; i++) {
+        bw_control_render(&plain, ch, 160u);
+    }
+    BW_TEST_ASSERT(all_zero(g_ch[0], 1600u));
+
+    BW_TEST_PASS("boot autoplay runs without BLE and corrupt data fails "
+                 "silent with error status");
 }
 
 static void test_lease_and_status_throttle(void)
@@ -1233,7 +1409,8 @@ typedef struct {
 
 static const test_case_t tests[] = {
     {"control_fixture_matrix", test_fixture_matrix},
-    {"control_deferred_and_errors", test_deferred_and_errors},
+    {"control_preset_and_errors", test_preset_and_errors},
+    {"control_boot_autoplay_no_ble", test_boot_autoplay_no_ble},
     {"control_sequence_command_fixtures", test_sequence_command_fixtures},
     {"control_sequence_upload_errors_and_atomic_commit",
      test_sequence_upload_errors_and_atomic_commit},
