@@ -42,6 +42,8 @@ extern "C" {
 #define BW_PROTO_DEVICE_INFO_LEN 42u
 #define BW_PROTO_STATUS_LEN 44u
 #define BW_PROTO_SEQUENCE_STATUS_LEN 16u
+#define BW_PROTO_PATTERN_PARAMS_LEN 26u
+#define BW_PROTO_PATTERN_STATUS_LEN 28u
 #define BW_PROTO_STATUS_NOTIFY_OPCODE 0x70u
 #define BW_PROTO_STATUS_NOTIFY_BODY_LEN (1u + BW_PROTO_STATUS_LEN)
 #define BW_PROTO_PRESET_LIST_MAX_LEN 427u
@@ -62,6 +64,9 @@ enum {
     BW_OP_SET_RUN = 0x11,
     BW_OP_SET_GLOBAL = 0x12,
     BW_OP_ALL_STOP = 0x13,
+    BW_OP_SET_PATTERN = 0x14,
+    BW_OP_PATTERN_OFF = 0x15,
+    BW_OP_GET_PATTERN = 0x16,
     BW_OP_SEQ_CLEAR = 0x20,
     BW_OP_SEQ_APPEND = 0x21,
     BW_OP_SEQ_COMMIT = 0x22,
@@ -111,6 +116,23 @@ enum {
     BW_MODE_LIVE = 1,
     BW_MODE_SEQUENCE = 2,
     BW_MODE_STOPPED = 3
+};
+
+enum {
+    BW_PROTO_PATTERN_KIND_GATE = 1,
+    BW_PROTO_PATTERN_KIND_PING = 2,
+    BW_PROTO_PATTERN_KIND_SWELL = 3,
+    BW_PROTO_PATTERN_KIND_BEAT = 4
+};
+
+enum {
+    BW_PROTO_PATTERN_ENV_SINE = 0,
+    BW_PROTO_PATTERN_ENV_TRIANGLE = 1,
+    BW_PROTO_PATTERN_ENV_RAMP = 2
+};
+
+enum {
+    BW_PROTO_PATTERN_FLAG_DOUBLE_TAP = 0x01
 };
 
 enum {
@@ -182,6 +204,33 @@ typedef struct {
     uint32_t loops_completed;
 } bw_proto_sequence_status_t;
 
+/* Firmware pattern parameters/status (docs/protocol.md section 7.6). */
+typedef struct {
+    uint8_t kind;
+    uint8_t motor_mask;
+    uint8_t waveform;
+    uint8_t flags;
+    uint16_t phase_deg;
+    uint16_t phase_spread_deg;
+    uint16_t frequency_a_hz;
+    uint16_t frequency_b_hz;
+    uint16_t rate_mhz;
+    uint8_t envelope_shape;
+    uint8_t duty_pct;
+    uint8_t depth_pct;
+    uint8_t amplitude_pct;
+    uint16_t attack_ms;
+    uint16_t sustain_ms;
+    uint16_t decay_ms;
+    uint16_t ramp_ms;
+} bw_proto_pattern_params_t;
+
+typedef struct {
+    uint8_t active; /* 0/1 */
+    uint8_t mode;   /* BW_MODE_*; must be LIVE when active */
+    bw_proto_pattern_params_t params;
+} bw_proto_pattern_status_t;
+
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0. */
 uint16_t bw_proto_crc16(const uint8_t *data, size_t len);
 
@@ -192,6 +241,18 @@ void bw_proto_encode_motor_params(const bw_proto_motor_params_t *params,
                                   uint8_t out[BW_PROTO_MOTOR_PARAMS_LEN]);
 bool bw_proto_decode_motor_params(const uint8_t in[BW_PROTO_MOTOR_PARAMS_LEN],
                                   bw_proto_motor_params_t *out);
+
+/* PatternParams normalization/encoding (docs/protocol.md section 7.6). */
+bool bw_proto_normalize_pattern_params(bw_proto_pattern_params_t *params);
+void bw_proto_encode_pattern_params(
+    const bw_proto_pattern_params_t *params,
+    uint8_t out[BW_PROTO_PATTERN_PARAMS_LEN]);
+bool bw_proto_decode_pattern_params(
+    const uint8_t in[BW_PROTO_PATTERN_PARAMS_LEN],
+    bw_proto_pattern_params_t *out);
+bool bw_proto_encode_pattern_status(
+    const bw_proto_pattern_status_t *status,
+    uint8_t out[BW_PROTO_PATTERN_STATUS_LEN]);
 
 /* Frame encode/decode (docs/protocol.md section 4.2, 4.3). */
 typedef struct {
@@ -308,6 +369,12 @@ typedef struct {
         struct {
             uint16_t ramp_ms;
         } all_stop;
+        struct {
+            bw_proto_pattern_params_t params;
+        } set_pattern;
+        struct {
+            uint16_t ramp_ms;
+        } pattern_off;
         struct {
             uint8_t name_len;
             char name[BW_MAX_PRESET_NAME_LEN + 1u];

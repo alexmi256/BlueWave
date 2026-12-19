@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "synth.c"
+    SRCS "synth.c" "pattern.c" "waveform.c"
     INCLUDE_DIRS "include"
 )
 

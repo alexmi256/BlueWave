@@ -55,6 +55,7 @@ flowchart LR
 |---|---|---|---|
 | `protocol` | Frame encode/decode, chunk reassembly helper, CRC, command/response structs matching `docs/protocol.md` | No | Yes |
 | `synth` (engine) | 3 voice oscillators, phase accumulators, waveform tables, glide/ramp of frequency/amplitude/phase, master gain, safety clamps, 3 channel buffers | No | Yes |
+| `pattern` (in synth component) | Pure firmware pattern primitives: gate/throb, ping/burst + heartbeat, swell/LFO, normalized two-tone beat; per-motor phase/envelope math rendered in the synth loop (§7.6) | No | Yes |
 | `sequencer` | 128-step table store, validation, own playback clock (sample-accurate step timing), loop logic, status snapshot | No | Yes |
 | `presets` | Versioned + CRC serialized preset blob, NVS namespace adapter split from pure serialization | Adapter only | Yes (serialization) |
 | `i2s_out` | Backend selection (`std_bringup` / `tdm8_16`), I2S channel init, DMA write loop from engine buffers | Yes (ESP-IDF I2S) | No |
@@ -73,6 +74,11 @@ flowchart LR
   mid-block, and the synth's glide state makes the transition continuous.
 - Sequence uploads are assembled in a staging buffer, checked, and committed to the active table
   atomically; playback sees either the old or the new table, never a partial one.
+- Firmware pattern primitives (`pattern` module, `docs/protocol.md` §7.6) are configured by one
+  `SET_PATTERN` command and render sample-accurately inside the synth loop with a phase-continuous
+  crossfade over `ramp_ms`; stored live targets and the sequencer stay intact underneath so
+  preemption (`SET_MOTOR`/`SET_GLOBAL`/`SET_RUN`/`ALL_STOP`/`SEQ_START`) and lease/link loss are
+  click-free. Patterns are live-leased and are not stored in NVS presets.
 - No dynamic allocation in the render path; buffers sized at compile time. Sequencer memory
   budget (F3, asserted with C11 `sizeof` in `sequencer.c`): each stored normalised step
   (`bw_sequencer_step_t`: `duration_ms` + 3 × 10-byte `bw_motor_params_t`) is 32 bytes; the active

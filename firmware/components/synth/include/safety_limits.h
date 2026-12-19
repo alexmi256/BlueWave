@@ -51,6 +51,20 @@
 #define BW_STATUS_MIN_INTERVAL_MS 100u
 #define BW_SEQ_PROGRESS_INTERVAL_MS 500u
 
+/* Firmware pattern primitives (docs/protocol.md section 7.6, issue #73).
+ * Rate is millihertz (1/1000 Hz) so slow swells and heartbeats fit in u16.
+ * Pattern amplitude always passes through BW_AMPLITUDE_CEILING_DEFAULT_PCT. */
+#define BW_PATTERN_RATE_GATE_MIN_MHZ 1000u
+#define BW_PATTERN_RATE_GATE_MAX_MHZ 50000u
+#define BW_PATTERN_RATE_PING_MIN_MHZ 100u
+#define BW_PATTERN_RATE_PING_MAX_MHZ 20000u
+#define BW_PATTERN_RATE_SWELL_MIN_MHZ 50u
+#define BW_PATTERN_RATE_SWELL_MAX_MHZ 20000u
+#define BW_PATTERN_DUTY_MIN_PCT 5u
+#define BW_PATTERN_DUTY_MAX_PCT 95u
+#define BW_PATTERN_EDGE_MIN_MS 1u
+#define BW_PATTERN_ENV_MAX_MS 5000u
+
 /* Frame/transport constants (docs/protocol.md sections 3-4). */
 #define BW_PROTOCOL_VERSION 1u
 #define BW_MAX_FRAME_LEN 512u

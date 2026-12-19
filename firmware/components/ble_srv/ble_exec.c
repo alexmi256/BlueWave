@@ -29,6 +29,56 @@ static bw_proto_motor_params_t from_synth_motor(
     return out;
 }
 
+static bw_pattern_params_t to_synth_pattern(
+    const bw_proto_pattern_params_t *in)
+{
+    bw_pattern_params_t out;
+    memset(&out, 0, sizeof(out));
+    out.kind = in->kind;
+    out.motor_mask = in->motor_mask;
+    out.waveform = in->waveform;
+    out.flags = in->flags;
+    out.phase_deg = in->phase_deg;
+    out.phase_spread_deg = in->phase_spread_deg;
+    out.frequency_a_hz = in->frequency_a_hz;
+    out.frequency_b_hz = in->frequency_b_hz;
+    out.rate_mhz = in->rate_mhz;
+    out.envelope_shape = in->envelope_shape;
+    out.duty_pct = in->duty_pct;
+    out.depth_pct = in->depth_pct;
+    out.amplitude_pct = in->amplitude_pct;
+    out.attack_ms = in->attack_ms;
+    out.sustain_ms = in->sustain_ms;
+    out.decay_ms = in->decay_ms;
+    out.ramp_ms = in->ramp_ms;
+    return out;
+}
+
+static bw_proto_pattern_params_t from_synth_pattern(
+    const bw_pattern_params_t *in)
+{
+    bw_proto_pattern_params_t out;
+    memset(&out, 0, sizeof(out));
+    out.kind = in->kind;
+    out.motor_mask = in->motor_mask;
+    out.waveform = in->waveform;
+    out.flags = in->flags;
+    out.phase_deg = in->phase_deg;
+    out.phase_spread_deg = in->phase_spread_deg;
+    out.frequency_a_hz = in->frequency_a_hz;
+    out.frequency_b_hz = in->frequency_b_hz;
+    out.rate_mhz = in->rate_mhz;
+    out.envelope_shape = in->envelope_shape;
+    out.duty_pct = in->duty_pct;
+    out.depth_pct = in->depth_pct;
+    out.amplitude_pct = in->amplitude_pct;
+    out.attack_ms = in->attack_ms;
+    out.sustain_ms = in->sustain_ms;
+    out.decay_ms = in->decay_ms;
+    out.ramp_ms = in->ramp_ms;
+    return out;
+}
+
 static void write_le32(uint8_t *p, uint32_t value)
 {
     p[0] = (uint8_t)(value & 0xFFu);
@@ -276,6 +326,13 @@ static bool apply_set_motor(bw_exec_t *exec,
         exec->mode = BW_MODE_LIVE;
         return true;
     }
+    if (bw_synth_pattern_active(&exec->synth)) {
+        (void)bw_synth_clear_pattern(&exec->synth, params.ramp_ms);
+        (void)bw_synth_set_motor(&exec->synth, voice, &params);
+        retarget_live_voices(&exec->synth, false, 0u);
+        exec->mode = BW_MODE_LIVE;
+        return true;
+    }
 
     bool was_idle = (exec->mode == BW_MODE_IDLE);
     (void)bw_synth_set_motor(&exec->synth, voice, &params);
@@ -315,6 +372,9 @@ static bool apply_set_run(bw_exec_t *exec,
     }
 
     preempt_sequence_if_playing(exec);
+    if (bw_synth_pattern_active(&exec->synth)) {
+        (void)bw_synth_clear_pattern(&exec->synth, ramp_ms);
+    }
     (void)bw_synth_set_run(&exec->synth, 1u, ramp_ms);
     retarget_live_voices(&exec->synth, true, ramp_ms);
     exec->mode = BW_MODE_LIVE;
@@ -326,6 +386,17 @@ static bool apply_set_global(bw_exec_t *exec,
 {
     if (exec->mode == BW_MODE_SEQUENCE) {
         preempt_sequence_if_playing(exec);
+        (void)bw_synth_set_global(
+            &exec->synth, command->args.set_global.master_amplitude_pct,
+            command->args.set_global.mute,
+            command->args.set_global.ramp_ms);
+        retarget_live_voices(&exec->synth, false, 0u);
+        exec->mode = BW_MODE_LIVE;
+        return true;
+    }
+    if (bw_synth_pattern_active(&exec->synth)) {
+        (void)bw_synth_clear_pattern(&exec->synth,
+                                     command->args.set_global.ramp_ms);
         (void)bw_synth_set_global(
             &exec->synth, command->args.set_global.master_amplitude_pct,
             command->args.set_global.mute,
@@ -353,6 +424,37 @@ static void fill_proto_sequence_status(
     out->current_step = in->current_step;
     out->step_elapsed_ms = in->step_elapsed_ms;
     out->loops_completed = in->loops_completed;
+}
+
+static bool apply_set_pattern(bw_exec_t *exec,
+                              const bw_proto_command_t *command)
+{
+    bw_pattern_params_t params =
+        to_synth_pattern(&command->args.set_pattern.params);
+    if (exec->mode == BW_MODE_SEQUENCE) {
+        preempt_sequence_if_playing(exec);
+    }
+    if (!bw_synth_set_pattern(&exec->synth, &params)) {
+        return false;
+    }
+    exec->mode = BW_MODE_LIVE;
+    return true;
+}
+
+static bool apply_pattern_off(bw_exec_t *exec,
+                              const bw_proto_command_t *command)
+{
+    if (!bw_synth_pattern_active(&exec->synth)) {
+        return false;
+    }
+    uint16_t ramp_ms = command->args.pattern_off.ramp_ms;
+    (void)bw_synth_clear_pattern(&exec->synth, ramp_ms);
+    /* PATTERN_OFF goes to silence (IDLE), not back to stored live targets. */
+    (void)bw_synth_silence_live(&exec->synth, ramp_ms);
+    if (exec->mode == BW_MODE_LIVE) {
+        exec->mode = BW_MODE_IDLE;
+    }
+    return true;
 }
 
 static void execute_sequence_command(bw_exec_t *exec,
@@ -410,6 +512,18 @@ static void execute_sequence_command(bw_exec_t *exec,
         return;
 
     case BW_OP_SEQ_START:
+        if (bw_synth_pattern_active(&exec->synth) &&
+            exec->sequencer.active.step_count > 0u) {
+            uint16_t ramp = 0u;
+            for (uint8_t voice = 0; voice < BW_SYNTH_VOICES; voice++) {
+                uint16_t r =
+                    exec->sequencer.active.steps[0].motor[voice].ramp_ms;
+                if (r > ramp) {
+                    ramp = r;
+                }
+            }
+            (void)bw_synth_clear_pattern(&exec->synth, ramp);
+        }
         out->result =
             (uint8_t)bw_sequencer_start(&exec->sequencer, &exec->synth);
         if (out->result == (uint8_t)BW_SEQ_OK) {
@@ -765,6 +879,37 @@ bool bw_exec_handle_command(bw_exec_t *exec,
         exec->mode = BW_MODE_STOPPED;
         out->state_changed = true;
         return true;
+
+    case BW_OP_SET_PATTERN:
+        out->state_changed = apply_set_pattern(exec, command);
+        if (!out->state_changed) {
+            out->result = BW_ERR_OUT_OF_RANGE;
+        }
+        return true;
+
+    case BW_OP_PATTERN_OFF:
+        out->state_changed = apply_pattern_off(exec, command);
+        return true;
+
+    case BW_OP_GET_PATTERN: {
+        bw_proto_pattern_status_t ps;
+        memset(&ps, 0, sizeof(ps));
+        const bw_pattern_params_t *active =
+            bw_synth_pattern_params(&exec->synth);
+        ps.active = active != NULL ? 1u : 0u;
+        ps.mode = exec->mode;
+        if (active != NULL) {
+            ps.params = from_synth_pattern(active);
+        }
+        if (!bw_proto_encode_pattern_status(&ps, out->data)) {
+            out->result = BW_ERR_BAD_FRAME;
+            out->data_len = 0u;
+            return true;
+        }
+        out->data_len = BW_PROTO_PATTERN_STATUS_LEN;
+        out->result = BW_ERR_OK;
+        return true;
+    }
 
     case BW_OP_SEQ_CLEAR:
     case BW_OP_SEQ_APPEND:

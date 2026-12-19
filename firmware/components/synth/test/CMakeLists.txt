@@ -1,6 +1,8 @@
 add_executable(test_synth
     test_synth.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../synth.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../waveform.c
 )
 
 target_include_directories(test_synth PRIVATE
@@ -31,8 +33,47 @@ set(SYNTH_TESTS
     synth_I3_inactive_zero_state
     synth_I5_safety_clamps
     synth_no_dynamic_allocation
+    synth_pattern_gate_mask
+    synth_pattern_beat_ceiling
+    synth_pattern_ramps_and_stop
 )
 
 foreach(test_name ${SYNTH_TESTS})
     add_test(NAME ${test_name} COMMAND test_synth ${test_name})
+endforeach()
+
+add_executable(test_pattern
+    test_pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../pattern.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../waveform.c
+)
+
+target_include_directories(test_pattern PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(test_pattern PRIVATE BW_TEST_WRAP_ALLOC=1)
+    target_link_options(test_pattern PRIVATE
+        -Wl,--wrap=malloc
+        -Wl,--wrap=calloc
+        -Wl,--wrap=realloc
+        -Wl,--wrap=free
+    )
+endif()
+
+set(PATTERN_TESTS
+    pattern_normalization
+    pattern_gate_envelope
+    pattern_ping_envelope
+    pattern_swell_shapes
+    pattern_beat_two_tone
+    pattern_phase_mask_continuity
+    pattern_safety_bounds
+    pattern_no_dynamic_allocation
+)
+
+foreach(test_name ${PATTERN_TESTS})
+    add_test(NAME ${test_name} COMMAND test_pattern ${test_name})
 endforeach()
