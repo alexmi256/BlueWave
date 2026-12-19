@@ -6,9 +6,10 @@ ESP-IDF (C11) firmware for BlueWave, targeting the **WeAct Studio ESP32-S3 Core 
 This directory is the ESP-IDF project. `main/` runs the F1 single-motor bring-up firmware
 (`std_bringup`: standard Philips 2-slot I2S, 16 kHz, 16-bit mono in the left slot on
 GPIO4/5/6, faded sine sweep at a conservative <= 10 % amplitude). The pure 3-voice synth
-engine and shared limits header are implemented (F2); protocol, sequencer, presets, I2S
-and BLE logic are compile stubs owned by later issues; pin/wiring and architecture rules
-live in `docs/` (start with `docs/02-architecture.md` and `docs/05-hardware.md`).
+engine and shared limits header (F2) and the pure 128-step sequence engine (F3) are
+implemented; protocol, presets, I2S and BLE logic are compile stubs owned by later issues;
+pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md` and
+`docs/05-hardware.md`).
 
 ## Toolchain pin
 
@@ -95,7 +96,7 @@ exiting non-zero on any failure. It matches the three CI jobs (`firmware-host-te
 | `main/` | `app_main` boot skeleton and `BLUEWAVE_VERSION` (`include/bluewave_version.h`) |
 | `components/protocol/` | Pure protocol codec boundary + host test (stub until W1) |
 | `components/synth/` | Pure 3-voice synth engine, shared `safety_limits.h` header and host tests (F2) |
-| `components/sequencer/` | Pure 128-step sequencer boundary + host test (stub until F3) |
+| `components/sequencer/` | Pure 128-step sequence engine (staging/active tables, looping, sample-accurate stepping) + host tests (F3) |
 | `components/presets/` | Pure versioned/CRC preset serialization boundary + host test (stub until F7) |
 | `components/i2s_out/` | ESP-IDF I2S backend adapter (`std_bringup` / `tdm8_16`, stub until F1/F4) |
 | `components/ble_srv/` | NimBLE GATT server adapter (stub until F5/F6) |

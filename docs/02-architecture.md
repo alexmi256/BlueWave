@@ -73,10 +73,15 @@ flowchart LR
   mid-block, and the synth's glide state makes the transition continuous.
 - Sequence uploads are assembled in a staging buffer, checked, and committed to the active table
   atomically; playback sees either the old or the new table, never a partial one.
-- No dynamic allocation in the render path; buffers sized at compile time. Approximate budget:
-  sequence table 128 steps × ~40 bytes ≈ 5 KB; engine state, staging buffer and status are a few KB
-  — comfortably inside ESP32-S3 DRAM alongside NimBLE. The exact packing is fixed by
-  `docs/protocol.md` (W1) and recorded in `sequencer` (F3).
+- No dynamic allocation in the render path; buffers sized at compile time. Sequencer memory
+  budget (F3, asserted with C11 `sizeof` in `sequencer.c`): each stored normalised step
+  (`bw_sequencer_step_t`: `duration_ms` + 3 × 10-byte `bw_motor_params_t`) is 32 bytes; the active
+  table is 128 × 32 B + 6 B metadata = 4102 B and the staging table is the same 4102 B (the packed
+  wire step record is 26 B, `docs/protocol.md` §7.3.1); sequencer playback/status state (current
+  step, sample position, loop counter, state, error code, padding) is 16 B. Total
+  `bw_sequencer_t` = 8220 B (8192 B steps + 12 B table metadata + 16 B state), fixed and
+  static-allocated — comfortably inside ESP32-S3 DRAM alongside NimBLE. The exact field packing is
+  fixed by `docs/protocol.md` (W1).
 
 ### 3.2 Motor parameter model (schema fixed by W1; intent below)
 
