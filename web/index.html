@@ -300,15 +300,173 @@
         </template>
       </section>
 
-      <section class="card" aria-labelledby="sequence-heading">
-        <h2 id="sequence-heading">Sequence &amp; playback</h2>
-        <p class="placeholder">
-          Sequence editing and playback controls are not implemented in this
-          page yet. The header above reports only the mode the device actually
-          sends; this page does not start or claim a playing sequence. A
-          sequence started elsewhere on the device keeps playing if this page
-          disconnects.
+      <section class="card wide sequence-card" aria-labelledby="sequence-heading">
+        <h2 id="sequence-heading">Sequence editor &amp; playback</h2>
+        <p id="sequence-playing-banner" class="playing-banner" role="status" aria-live="polite" hidden></p>
+        <div class="sequence-status-grid">
+          <p id="sequence-mode-indicator" class="sequence-mode" data-mode="unknown" role="status" aria-live="polite">
+            Device mode unavailable while disconnected.
+          </p>
+          <p id="sequence-device-status" class="hint">No device status loaded.</p>
+        </div>
+        <p id="sequence-preemption-hint" class="hint"></p>
+        <p class="hint intro">
+          Compose up to 128 steps with per-step duration and per-motor waveform,
+          frequency, amplitude, phase and ramp. The editor can be used offline;
+          upload and playback controls need a connected device. Uploads stage
+          with SEQ_CLEAR, sequential acknowledged SEQ_APPEND chunks and an atomic
+          SEQ_COMMIT; cancelling or failing before commit leaves the previous
+          active sequence untouched.
         </p>
+        <div class="actions sequence-transfer-actions" role="group" aria-label="Sequence JSON transfer">
+          <button id="sequence-import-button" type="button">Import JSON…</button>
+          <input id="sequence-import-file" type="file" accept="application/json,.json" hidden>
+          <button id="sequence-export-button" type="button">Export JSON</button>
+        </div>
+        <div class="sequence-controls">
+          <div class="sequence-controls-row">
+            <div class="control-row">
+              <label for="sequence-loop-mode">Loop mode</label>
+              <select id="sequence-loop-mode">
+                <option value="0">ONCE (one pass)</option>
+                <option value="1">REPEAT (set pass count)</option>
+                <option value="2">FOREVER (loop until stopped)</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label for="sequence-loop-count">Loop count (REPEAT passes)</label>
+              <input
+                type="number"
+                id="sequence-loop-count"
+                min="0"
+                max="0"
+                step="1"
+                value="0"
+                inputmode="numeric"
+              >
+              <p class="hint" id="sequence-loop-hint">Loop count must be 0 for ONCE and FOREVER.</p>
+            </div>
+          </div>
+          <div class="sequence-summary-row">
+            <p id="sequence-summary" class="sequence-summary" role="status" aria-live="polite">
+              0/128 steps · total 0 ms
+            </p>
+            <div class="actions" role="group" aria-label="Sequence editing and upload">
+              <button id="sequence-add-step" type="button">Add step</button>
+              <button id="sequence-upload-button" type="button" class="primary">Upload to device</button>
+              <button id="sequence-upload-cancel" type="button" hidden>Cancel upload</button>
+            </div>
+          </div>
+          <div id="sequence-upload-progress-wrap" class="upload-progress" hidden>
+            <progress id="sequence-upload-progress" max="100" value="0"></progress>
+            <p id="sequence-upload-progress-text" class="hint" role="status" aria-live="polite"></p>
+          </div>
+          <p id="sequence-validation" class="hint" role="status" aria-live="polite"></p>
+          <div class="actions" role="group" aria-label="Sequence playback">
+            <button id="sequence-play-button" type="button">Play / start sequence</button>
+            <button id="sequence-stop-button" type="button">Stop sequence</button>
+          </div>
+          <p class="hint">
+            Play sends SEQ_START; Stop sends SEQ_STOP. The indicator, banner and
+            buttons above reflect the device-reported mode and status, not an
+            optimistic guess.
+          </p>
+        </div>
+        <div id="sequence-steps" class="sequence-steps"></div>
+        <template id="sequence-step-template">
+          <article class="sequence-step" data-role="sequence-step">
+            <header class="sequence-step-header">
+              <h3 data-role="step-title">Step 1</h3>
+              <div class="step-duration-row">
+                <label>Duration
+                  <input type="number" data-step-field="duration_ms" min="1" max="65535" step="1" value="1000" inputmode="numeric">
+                </label>
+                <span class="unit">ms</span>
+              </div>
+              <div class="step-actions" role="group" aria-label="Step actions">
+                <button type="button" data-action="move-up">Move up</button>
+                <button type="button" data-action="move-down">Move down</button>
+                <button type="button" data-action="duplicate">Duplicate</button>
+                <button type="button" data-action="remove">Remove</button>
+              </div>
+            </header>
+            <p class="hint" data-role="step-duration"></p>
+            <div class="step-motors">
+              <fieldset class="step-motor" data-motor-index="0">
+                <legend>Motor 1 (TDM slot 0)</legend>
+                <label>Waveform
+                  <select data-motor-field="waveform">
+                    <option value="0">Off</option>
+                    <option value="1">Sine</option>
+                    <option value="2">Triangle</option>
+                    <option value="3">Pulse (50 % square)</option>
+                  </select>
+                </label>
+                <label>Frequency (Hz)
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                </label>
+                <label>Amplitude (%)
+                  <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Phase (°)
+                  <input type="number" data-motor-field="phase_deg" min="0" max="360" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Ramp (ms)
+                  <input type="number" data-motor-field="ramp_ms" min="20" max="5000" step="1" value="50" inputmode="numeric">
+                </label>
+                <p class="hint" data-role="motor-note"></p>
+              </fieldset>
+              <fieldset class="step-motor" data-motor-index="1">
+                <legend>Motor 2 (TDM slot 1)</legend>
+                <label>Waveform
+                  <select data-motor-field="waveform">
+                    <option value="0">Off</option>
+                    <option value="1">Sine</option>
+                    <option value="2">Triangle</option>
+                    <option value="3">Pulse (50 % square)</option>
+                  </select>
+                </label>
+                <label>Frequency (Hz)
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                </label>
+                <label>Amplitude (%)
+                  <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Phase (°)
+                  <input type="number" data-motor-field="phase_deg" min="0" max="360" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Ramp (ms)
+                  <input type="number" data-motor-field="ramp_ms" min="20" max="5000" step="1" value="50" inputmode="numeric">
+                </label>
+                <p class="hint" data-role="motor-note"></p>
+              </fieldset>
+              <fieldset class="step-motor" data-motor-index="2">
+                <legend>Motor 3 (TDM slot 2)</legend>
+                <label>Waveform
+                  <select data-motor-field="waveform">
+                    <option value="0">Off</option>
+                    <option value="1">Sine</option>
+                    <option value="2">Triangle</option>
+                    <option value="3">Pulse (50 % square)</option>
+                  </select>
+                </label>
+                <label>Frequency (Hz)
+                  <input type="number" data-motor-field="frequency_hz" min="20" max="1000" step="1" value="200" inputmode="numeric">
+                </label>
+                <label>Amplitude (%)
+                  <input type="number" data-motor-field="amplitude_pct" min="0" max="100" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Phase (°)
+                  <input type="number" data-motor-field="phase_deg" min="0" max="360" step="1" value="0" inputmode="numeric">
+                </label>
+                <label>Ramp (ms)
+                  <input type="number" data-motor-field="ramp_ms" min="20" max="5000" step="1" value="50" inputmode="numeric">
+                </label>
+                <p class="hint" data-role="motor-note"></p>
+              </fieldset>
+            </div>
+          </article>
+        </template>
       </section>
 
       <section class="card" aria-labelledby="safety-heading">

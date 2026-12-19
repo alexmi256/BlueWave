@@ -2,9 +2,9 @@
  * BlueWave page bootstrap (issues W2 and W4).
  *
  * Wires the environment notice, Connect/Disconnect buttons, the
- * connection/status header, device info/state and the reusable motor panel
- * bound to motor 1 (index 0) to the BLE transport. The state store always
- * holds the 3-motor model; only panel 0 is rendered in this issue.
+ * connection/status header, device info/state, the reusable motor panel bound
+ * to motor 1 (index 0) and the sequence editor/playback card to the BLE
+ * transport. The state store always holds the 3-motor model.
  */
 
 import {
@@ -37,6 +37,19 @@ import {
   normalizePanelMotor,
 } from './motor-controls.js';
 import { mountMotorPanel } from './motor-panel.js';
+import {
+  SequenceValidationError,
+  cloneSequence,
+  createInitialSequence,
+  sequenceLimitsFromInfo,
+} from './sequence-model.js';
+import {
+  LOOP_MODE_LABELS,
+  SequenceUploadCancelledError,
+  createIdleUploadState,
+  uploadSequenceToDevice,
+} from './sequence-device.js';
+import { mountSequenceEditor } from './sequence-editor.js';
 
 export const DISCONNECT_NOTE =
   'Disconnected. Live output stops on the device; a started sequence keeps playing. Click Connect to reconnect.';
@@ -54,13 +67,30 @@ export const INITIAL_APP_STATE = Object.freeze({
   status: null,
   error: null,
   motors: Object.freeze(createInitialMotors()),
+  sequence: Object.freeze(createInitialSequence()),
+  sequenceUpload: Object.freeze(createIdleUploadState()),
 });
 
 export function createAppStore(initial = {}) {
   const motors = Array.isArray(initial.motors)
     ? initial.motors.map((motor) => ({ ...motor }))
     : createInitialMotors();
-  return createStore({ ...INITIAL_APP_STATE, ...initial, motors });
+  const sequence = initial.sequence
+    ? cloneSequence(initial.sequence)
+    : createInitialSequence();
+  const sequenceUpload = {
+    ...createIdleUploadState(),
+    ...(initial.sequenceUpload && typeof initial.sequenceUpload === 'object'
+      ? initial.sequenceUpload
+      : {}),
+  };
+  return createStore({
+    ...INITIAL_APP_STATE,
+    ...initial,
+    motors,
+    sequence,
+    sequenceUpload,
+  });
 }
 
 function modeName(mode) {
@@ -93,7 +123,7 @@ function setText(doc, id, text) {
   if (el) el.textContent = text;
 }
 
-function render(doc, state, panel = null) {
+function render(doc, state, panel = null, sequenceEditor = null) {
   const envOk = state.environment && state.environment.ok === true;
 
   const environmentNotice = doc.getElementById('environment-notice');
@@ -198,6 +228,7 @@ function render(doc, state, panel = null) {
   }
 
   if (panel) panel.render(state);
+  if (sequenceEditor) sequenceEditor.render(state);
 }
 
 function mergeStatusMotors(currentMotors, status, limits, isMotorIdle) {
@@ -226,7 +257,28 @@ export function initApp(doc = document) {
   let session = null;
   let connecting = false;
   let panel = null;
+  let sequenceEditor = null;
   let confirmedMotors = createInitialMotors();
+  let uploadToken = null;
+
+  function applyDeviceStatus(status) {
+    const state = store.getState();
+    const patch = { status };
+    if (state.deviceInfo) {
+      const limits = controlLimitsFromInfo(state.deviceInfo);
+      const synced = motorsFromStatus(status, limits);
+      confirmedMotors = synced.map((motor, index) =>
+        coalescer.isIdle(index) ? motor : confirmedMotors[index] ?? motor,
+      );
+      patch.motors = mergeStatusMotors(
+        state.motors,
+        status,
+        limits,
+        (index) => coalescer.isIdle(index),
+      );
+    }
+    store.setState(patch);
+  }
 
   const coalescer = createLiveUpdateCoalescer({
     send: async (motorIndex, update) => {
@@ -315,8 +367,172 @@ export function initApp(doc = document) {
     }
   }
 
-  store.subscribe((state) => render(doc, state, panel));
-  render(doc, store.getState(), panel);
+  if (typeof doc.getElementById === 'function') {
+    sequenceEditor = mountSequenceEditor({
+      doc,
+      store,
+      onUpload: () => {
+        handleSequenceUpload();
+      },
+      onCancelUpload: () => {
+        handleCancelUpload();
+      },
+      onPlay: () => {
+        handleSequencePlayback(OPCODE.SEQ_START);
+      },
+      onStop: () => {
+        handleSequencePlayback(OPCODE.SEQ_STOP);
+      },
+    });
+  }
+
+  async function refreshDeviceStatus({ silent = false } = {}) {
+    const current = session;
+    if (!current || !current.connected) return null;
+    try {
+      const response = await current.transport.sendCommand(OPCODE.GET_STATUS);
+      if (session !== current) return null;
+      applyDeviceStatus(response.value);
+      return response.value;
+    } catch (error) {
+      if (!silent && session === current) {
+        store.setState({ error: describeError(error) });
+      }
+      return null;
+    }
+  }
+
+  async function handleSequenceUpload() {
+    if (uploadToken) return;
+    const current = session;
+    if (!current || !current.connected) return;
+    const state = store.getState();
+    if (!state.deviceInfo || !state.status) return;
+    if (state.status.mode === MODE.SEQUENCE) return;
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const token = { aborted: false, phase: 'prepare' };
+    uploadToken = token;
+    const totalSteps = Array.isArray(state.sequence.steps)
+      ? state.sequence.steps.length
+      : 0;
+    store.setState({
+      sequenceUpload: createIdleUploadState({
+        active: true,
+        phase: 'prepare',
+        totalSteps,
+      }),
+      error: null,
+    });
+    try {
+      const result = await uploadSequenceToDevice(state.sequence, {
+        limits,
+        signal: token,
+        sendCommand: async (opcode, args) => {
+          const activeSession = session;
+          if (!activeSession || !activeSession.connected) {
+            throw new BleTransportError(
+              'disconnected',
+              'The Bluetooth link is disconnected.',
+              { opcode },
+            );
+          }
+          return activeSession.transport.sendCommand(opcode, args);
+        },
+        onProgress: (progress) => {
+          if (uploadToken !== token) return;
+          token.phase = progress.phase;
+          store.setState({
+            sequenceUpload: {
+              ...createIdleUploadState(),
+              ...progress,
+              cancelRequested: token.aborted,
+              message: '',
+            },
+          });
+        },
+      });
+      if (uploadToken !== token) return;
+      uploadToken = null;
+      const loopLabel =
+        LOOP_MODE_LABELS[result.loop_mode] ?? String(result.loop_mode);
+      store.setState({
+        sequenceUpload: createIdleUploadState({
+          message: `Uploaded and committed ${result.stepCount} step(s) (${loopLabel}) on the device. The previous active sequence is replaced atomically.`,
+        }),
+        error: null,
+      });
+      await refreshDeviceStatus();
+    } catch (error) {
+      if (uploadToken !== token) return;
+      uploadToken = null;
+      if (error instanceof SequenceUploadCancelledError) {
+        store.setState({
+          sequenceUpload: createIdleUploadState({
+            message:
+              'Upload cancelled before commit — the previous active sequence on the device is unchanged.',
+          }),
+          error: null,
+        });
+        await refreshDeviceStatus({ silent: true });
+      } else if (error instanceof SequenceValidationError) {
+        store.setState({
+          sequenceUpload: createIdleUploadState({
+            message:
+              'Upload not started — sequence validation failed; nothing was sent to the device.',
+          }),
+          error: describeError(error),
+        });
+      } else {
+        const commitPhase = token.phase === 'commit';
+        store.setState({
+          sequenceUpload: createIdleUploadState({
+            message: commitPhase
+              ? 'Upload failed during atomic commit — the commit result is unconfirmed; the new sequence may or may not be active. Re-check device status.'
+              : 'Upload failed before commit — the previous active sequence on the device is unchanged.',
+          }),
+          error: describeError(error),
+        });
+        if (session && session.connected && error && error.kind !== 'disconnected') {
+          await refreshDeviceStatus({ silent: true });
+        }
+      }
+    }
+  }
+
+  function handleCancelUpload() {
+    if (!uploadToken) return;
+    const upload = store.getState().sequenceUpload;
+    if (upload && upload.phase === 'commit') return;
+    uploadToken.aborted = true;
+    store.setState({
+      sequenceUpload: {
+        ...createIdleUploadState(),
+        ...upload,
+        cancelRequested: true,
+      },
+    });
+  }
+
+  async function handleSequencePlayback(opcode) {
+    const current = session;
+    if (!current || !current.connected) return;
+    if (uploadToken) return;
+    try {
+      await current.transport.sendCommand(opcode);
+      if (session !== current) return;
+      if (store.getState().error) store.setState({ error: null });
+      await refreshDeviceStatus();
+    } catch (error) {
+      if (session !== current) return;
+      store.setState({ error: describeError(error) });
+      if (session && session.connected && error && error.kind !== 'disconnected') {
+        await refreshDeviceStatus({ silent: true });
+      }
+    }
+  }
+
+  store.subscribe((state) => render(doc, state, panel, sequenceEditor));
+  render(doc, store.getState(), panel, sequenceEditor);
 
   async function connectFromGesture() {
     if (!environment.ok || connecting || session) return;
@@ -333,22 +549,7 @@ export function initApp(doc = document) {
         navigatorObj: view ? view.navigator : undefined,
         isSecureContext: environment.secureContext,
         onStatus: (status) => {
-          const state = store.getState();
-          const patch = { status };
-          if (state.deviceInfo) {
-            const limits = controlLimitsFromInfo(state.deviceInfo);
-            const synced = motorsFromStatus(status, limits);
-            confirmedMotors = synced.map((motor, index) =>
-              coalescer.isIdle(index) ? motor : confirmedMotors[index] ?? motor,
-            );
-            patch.motors = mergeStatusMotors(
-              state.motors,
-              status,
-              limits,
-              (index) => coalescer.isIdle(index),
-            );
-          }
-          store.setState(patch);
+          applyDeviceStatus(status);
         },
         onError: (error) => {
           store.setState({ error: describeError(error) });
@@ -356,7 +557,7 @@ export function initApp(doc = document) {
         onDisconnected: () => {
           session = null;
           coalescer.cancelAll();
-          store.setState({
+          const patch = {
             connection: 'disconnected',
             connectionText: 'Disconnected',
             deviceName: '',
@@ -364,7 +565,9 @@ export function initApp(doc = document) {
             status: null,
             notice: DISCONNECT_NOTE,
             error: null,
-          });
+          };
+          if (!uploadToken) patch.sequenceUpload = createIdleUploadState();
+          store.setState(patch);
         },
       });
 
@@ -387,6 +590,7 @@ export function initApp(doc = document) {
           opened.device && opened.device.name ? opened.device.name : 'BlueWave',
         notice: 'Reading device info…',
         error: null,
+        sequenceUpload: createIdleUploadState(),
       });
 
       const infoResponse = await opened.transport.sendCommand(OPCODE.INFO);
@@ -435,7 +639,7 @@ export function initApp(doc = document) {
       }
     } finally {
       connecting = false;
-      render(doc, store.getState(), panel);
+      render(doc, store.getState(), panel, sequenceEditor);
     }
   }
 
@@ -464,7 +668,7 @@ export function initApp(doc = document) {
     environment,
     coalescer,
     panel,
-    render: () => render(doc, store.getState(), panel),
+    render: () => render(doc, store.getState(), panel, sequenceEditor),
     getSession: () => session,
   };
 }

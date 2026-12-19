@@ -8,7 +8,7 @@ as committed.
 
 | Path | Purpose |
 |---|---|
-| `index.html` | Semantic page: connection/status header, device info and state, reusable motor panel template, sequence placeholder and notes. |
+| `index.html` | Semantic page: connection/status header, device info and state, reusable motor panel template, sequence editor/playback card and template, and notes. |
 | `css/style.css` | Plain CSS (light/dark scheme, responsive cards, motor controls, visible focus styles). |
 | `js/protocol.js` | Protocol v1 codec (frames, chunks, CRC-16, commands, responses, notifications, limits). Zero-dependency ES module shared with Node tests. |
 | `js/ble.js` | Web Bluetooth connect flow and chunked GATT transport: service-UUID filter, GATT discovery, Status TX notifications, ≤20-byte chunked writes with Write With Response, bounded retries/timeouts, heartbeat/lease cadence, typed errors. |
@@ -16,7 +16,10 @@ as committed.
 | `js/store.js` | Tiny synchronous page-state store with subscribers (3-motor state shape). |
 | `js/motor-controls.js` | Pure control logic: device-derived limits, clamping/normalisation, `SET_MOTOR`/`SET_RUN` arg builders and the per-motor latest-wins coalescer (≤20 Hz, one in-flight + one pending). |
 | `js/motor-panel.js` | Reusable motor panel component bound to a motor index; `buildPanelViewModel` is pure and Node-testable. The page mounts panel 0 (motor 1) only; later issues reuse the same component for indices 1 and 2. |
-| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS` into the 3-motor store, mounts the motor panel, sends coalesced live updates and shows mapped device errors. |
+| `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
+| `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO` and `GET_STATUS` into the 3-motor store, mounts the motor panel and sequence editor, sends coalesced live updates and sequence commands, re-reads status after sequence actions, and shows mapped device errors. |
 
 ## Run locally
 
@@ -63,9 +66,42 @@ all three motors; the same component accepts any index for the later 3-motor lay
   and limits. On disconnect controls lock, device info/status clear, and the last panel values
   stay visible. Device error codes are shown with the protocol name, hex code and plain-language
   meaning; notifications and command failures surface in the header alert.
-- The sequence/playback card is an explicit placeholder: this page does not start or claim a
-  playing sequence, and says that a sequence started elsewhere keeps playing if the page
-  disconnects.
+## Sequence editor, upload and playback
+
+- Steps are edited as a local document (up to `DeviceInfo.max_sequence_steps`, default 128) with
+  add, remove, duplicate, move up/down and per-step `duration_ms` (1..65535) plus all three motors'
+  `waveform`, `frequency_hz`, `amplitude_pct`, `phase_deg` and `ramp_ms` (protocol v1 step schema,
+  clamped to reported device limits). Step index, per-step start time and sequence duration totals
+  are shown. Editing and JSON import/export work while disconnected; device actions lock without a
+  connection.
+- Compact-editor deviation from `docs/03-conventions.md` §5: the live motor panel pairs sliders
+  with number boxes, but each sequence step uses labelled number inputs only for its duration and
+  three motors so a multi-step (up to 128-step) editor stays usable and responsive on mobile; every
+  input still shows units, min/max limits and accessible labels, and values are clamped to the
+  reported device limits.
+- Sequence loop metadata is `loop_mode` 0 ONCE / 1 REPEAT / 2 FOREVER with `loop_count` 1..65535 for
+  REPEAT and 0 otherwise. Validation follows `docs/protocol.md` §5.1/§7.3.1/§7.3.4; invalid
+  sequences are rejected before any command is sent.
+- Upload validates first, then sends `SEQ_CLEAR`, sequential `SEQ_APPEND` batches (≤8 steps each,
+  each awaited to its RESPONSE ACK through the chunked transport) and finally `SEQ_COMMIT` with
+  progress. Cancel stops before `SEQ_COMMIT` (atomic commit cannot be cancelled once sent), and a
+  device error or cancel leaves the previous active sequence untouched; errors are shown with the
+  protocol code/name and plain-language meaning from `errors.js`. Cancellation (and pre-commit
+  failure) leaves any partially appended steps in the device's independent staging buffer until the
+  next upload's opening `SEQ_CLEAR` resets it; the active table and playback are untouched. If
+  `SEQ_COMMIT` itself fails or times out, the page reports that the commit result is unconfirmed and
+  refreshes device status rather than claiming the old sequence is still active. After upload the
+  page re-reads `GET_STATUS` rather than optimistically changing playback state.
+- Play/Stop send `SEQ_START`/`SEQ_STOP` and re-read device status. The mode indicator, device
+  sequence summary and "Sequence playing on the device — safe to close this page" banner are driven
+  only by device-reported `Status` (responses/notifications); the preemption hint explains that live
+  motor/global/run commands preempt a sequence and that a playing sequence must be stopped before
+  uploading a new one.
+- JSON files are downloaded/uploaded in the browser only (no server). The export document is:
+  `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
+  Import requires exactly that schema, validates limits against the connected device `INFO` (or
+  protocol defaults), canonicalises protocol normalisation (e.g. phase 360 → 0, ramp <20 → 20) and
+  rejects extra/missing fields with a plain error without changing the current editor sequence.
 
 ## Deploy to GitHub Pages
 
@@ -142,4 +178,12 @@ encoded live update frames, and template mounting/control event wiring with the 
 helper in `tests/web/fake-dom.mjs`. `tests/web/ble.test.mjs` also exercises the mounted panel
 through `initApp` (waveform enable sends `SET_MOTOR` + `SET_RUN`, failed updates roll back to the
 last device-confirmed motor values with a plain-language error, and disconnect clears errors).
+`tests/web/sequence.test.mjs` covers sequence limits/clamping, step add/remove/duplicate/reorder,
+duration totals, loop validation, strict JSON export/import round-trip and schema rejection,
+upload ordering/ACK sequencing/cancel/error paths with active-table preservation, device-reported
+live/sequence/stopped/idle view states, banner truthfulness, preemption hints, disabled offline
+and upload states, and mounted editor DOM interactions (including JSON import/export and
+upload/play/stop callbacks) using the fake-DOM sequence template. It also drives `initApp` end to
+end over a fake GATT responder for upload/play/stop, disconnect/reconnect resync, cancel during a
+delayed append, commit-stage and append errors, and disconnect during an upload.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.
