@@ -273,12 +273,19 @@ export function duplicateSequenceStep(sequence, index, limits) {
     lim.duration_min_ms,
     lim.duration_max_ms,
   );
-  const motors = Array.from({ length: MOTOR_COUNT }, (_, motorIndex) =>
-    normalizePanelMotor(
-      original.motors?.[motorIndex] ?? DEFAULT_MOTOR_PARAMS,
-      lim,
-    ),
-  );
+  const motors = Array.from({ length: MOTOR_COUNT }, (_, motorIndex) => {
+    const source = original.motors?.[motorIndex];
+    if (!isPlainObject(source)) {
+      return normalizePanelMotor(DEFAULT_MOTOR_PARAMS, lim);
+    }
+    return {
+      waveform: source.waveform,
+      frequency_hz: source.frequency_hz,
+      amplitude_pct: source.amplitude_pct,
+      phase_deg: source.phase_deg,
+      ramp_ms: source.ramp_ms,
+    };
+  });
   steps.splice(index + 1, 0, { duration_ms: duration, motors });
   return copySequenceWithSteps(sequence, steps);
 }
@@ -326,16 +333,28 @@ export function setStepMotorField(
   requireMotorIndex(motorIndex);
   const steps = [...sequence.steps];
   const step = steps[index];
-  const motors = Array.from({ length: MOTOR_COUNT }, (_, i) =>
-    i === motorIndex
-      ? normalizePanelMotor(step.motors?.[i] ?? DEFAULT_MOTOR_PARAMS, lim)
-      : normalizePanelMotor(step.motors?.[i] ?? DEFAULT_MOTOR_PARAMS, lim),
-  );
+  const motors = Array.from({ length: MOTOR_COUNT }, (_, i) => {
+    const source = step.motors?.[i];
+    if (!isPlainObject(source)) {
+      return normalizePanelMotor(DEFAULT_MOTOR_PARAMS, lim);
+    }
+    return {
+      waveform: source.waveform,
+      frequency_hz: source.frequency_hz,
+      amplitude_pct: source.amplitude_pct,
+      phase_deg: source.phase_deg,
+      ramp_ms: source.ramp_ms,
+    };
+  });
   const clamped = clampControlValue(field, value, lim);
   if (clamped === null) {
     throw new RangeError(`${field} must be numeric`);
   }
-  motors[motorIndex] = { ...motors[motorIndex], [field]: clamped };
+  const target = motors[motorIndex];
+  target[field] = clamped;
+  if (field === 'waveform' && clamped !== WAVEFORM.OFF && target.frequency_hz === 0) {
+    target.frequency_hz = lim.frequency_min_hz;
+  }
   steps[index] = { ...step, motors };
   return copySequenceWithSteps(sequence, steps);
 }

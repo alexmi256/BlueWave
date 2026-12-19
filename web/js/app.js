@@ -410,7 +410,7 @@ export function initApp(doc = document) {
     if (!state.deviceInfo || !state.status) return;
     if (state.status.mode === MODE.SEQUENCE) return;
     const limits = sequenceLimitsFromInfo(state.deviceInfo);
-    const token = { aborted: false };
+    const token = { aborted: false, phase: 'prepare' };
     uploadToken = token;
     const totalSteps = Array.isArray(state.sequence.steps)
       ? state.sequence.steps.length
@@ -440,6 +440,7 @@ export function initApp(doc = document) {
         },
         onProgress: (progress) => {
           if (uploadToken !== token) return;
+          token.phase = progress.phase;
           store.setState({
             sequenceUpload: {
               ...createIdleUploadState(),
@@ -482,10 +483,12 @@ export function initApp(doc = document) {
           error: describeError(error),
         });
       } else {
+        const commitPhase = token.phase === 'commit';
         store.setState({
           sequenceUpload: createIdleUploadState({
-            message:
-              'Upload failed before commit — the previous active sequence on the device is unchanged.',
+            message: commitPhase
+              ? 'Upload failed during atomic commit — the commit result is unconfirmed; the new sequence may or may not be active. Re-check device status.'
+              : 'Upload failed before commit — the previous active sequence on the device is unchanged.',
           }),
           error: describeError(error),
         });

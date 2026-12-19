@@ -74,6 +74,11 @@ all three motors; the same component accepts any index for the later 3-motor lay
   clamped to reported device limits). Step index, per-step start time and sequence duration totals
   are shown. Editing and JSON import/export work while disconnected; device actions lock without a
   connection.
+- Compact-editor deviation from `docs/03-conventions.md` §5: the live motor panel pairs sliders
+  with number boxes, but each sequence step uses labelled number inputs only for its duration and
+  three motors so a multi-step (up to 128-step) editor stays usable and responsive on mobile; every
+  input still shows units, min/max limits and accessible labels, and values are clamped to the
+  reported device limits.
 - Sequence loop metadata is `loop_mode` 0 ONCE / 1 REPEAT / 2 FOREVER with `loop_count` 1..65535 for
   REPEAT and 0 otherwise. Validation follows `docs/protocol.md` §5.1/§7.3.1/§7.3.4; invalid
   sequences are rejected before any command is sent.
@@ -81,8 +86,12 @@ all three motors; the same component accepts any index for the later 3-motor lay
   each awaited to its RESPONSE ACK through the chunked transport) and finally `SEQ_COMMIT` with
   progress. Cancel stops before `SEQ_COMMIT` (atomic commit cannot be cancelled once sent), and a
   device error or cancel leaves the previous active sequence untouched; errors are shown with the
-  protocol code/name and plain-language meaning from `errors.js`. After upload the page re-reads
-  `GET_STATUS` rather than optimistically changing playback state.
+  protocol code/name and plain-language meaning from `errors.js`. Cancellation (and pre-commit
+  failure) leaves any partially appended steps in the device's independent staging buffer until the
+  next upload's opening `SEQ_CLEAR` resets it; the active table and playback are untouched. If
+  `SEQ_COMMIT` itself fails or times out, the page reports that the commit result is unconfirmed and
+  refreshes device status rather than claiming the old sequence is still active. After upload the
+  page re-reads `GET_STATUS` rather than optimistically changing playback state.
 - Play/Stop send `SEQ_START`/`SEQ_STOP` and re-read device status. The mode indicator, device
   sequence summary and "Sequence playing on the device — safe to close this page" banner are driven
   only by device-reported `Status` (responses/notifications); the preemption hint explains that live
@@ -174,5 +183,7 @@ duration totals, loop validation, strict JSON export/import round-trip and schem
 upload ordering/ACK sequencing/cancel/error paths with active-table preservation, device-reported
 live/sequence/stopped/idle view states, banner truthfulness, preemption hints, disabled offline
 and upload states, and mounted editor DOM interactions (including JSON import/export and
-upload/play/stop callbacks) using the fake-DOM sequence template.
+upload/play/stop callbacks) using the fake-DOM sequence template. It also drives `initApp` end to
+end over a fake GATT responder for upload/play/stop, disconnect/reconnect resync, cancel during a
+delayed append, commit-stage and append errors, and disconnect during an upload.
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

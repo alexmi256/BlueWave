@@ -38,6 +38,7 @@ import {
   uploadProgressText,
 } from '../../web/js/sequence-device.js';
 import { mountSequenceEditor } from '../../web/js/sequence-editor.js';
+import { initApp } from '../../web/js/app.js';
 import { createStore } from '../../web/js/store.js';
 import { createInitialMotors } from '../../web/js/motor-controls.js';
 import {
@@ -369,6 +370,46 @@ test('sequence JSON import rejects malformed schema, invalid values and empty fi
     () => serializeSequenceJson(sequenceWith([]), limits),
     (err) => err instanceof SequenceValidationError && /at least one step/i.test(err.message),
   );
+});
+
+
+test('editing or duplicating a step preserves valid zero-frequency/off motor fields', () => {
+  const limits = sequenceLimitsFromInfo(INFO);
+  const offZero = motor({
+    waveform: WAVEFORM.OFF,
+    frequency_hz: 0,
+    amplitude_pct: 0,
+    phase_deg: 0,
+    ramp_ms: 50,
+  });
+  const base = sequenceWith([step(1000, [offZero, motor(), motor()])]);
+
+  const editedOtherMotor = setStepMotorField(base, 0, 1, 'amplitude_pct', 35, limits);
+  assert.deepEqual(
+    editedOtherMotor.steps[0].motors[0],
+    offZero,
+    'untouched motor keeps frequency 0 and waveform off',
+  );
+
+  const editedOffMotor = setStepMotorField(base, 0, 0, 'amplitude_pct', 25, limits);
+  assert.deepEqual(editedOffMotor.steps[0].motors[0], {
+    ...offZero,
+    amplitude_pct: 25,
+  });
+  const normalized = validateSequence(editedOffMotor, limits);
+  assert.equal(normalized.valid, true);
+  assert.deepEqual(
+    parseSequenceJson(serializeSequenceJson(editedOffMotor, limits), limits),
+    normalized.normalized,
+  );
+
+  const woken = setStepMotorField(editedOffMotor, 0, 0, 'waveform', WAVEFORM.SINE, limits);
+  assert.equal(woken.steps[0].motors[0].waveform, WAVEFORM.SINE);
+  assert.equal(woken.steps[0].motors[0].frequency_hz, limits.frequency_min_hz);
+  assert.equal(woken.steps[0].motors[0].amplitude_pct, 25);
+
+  const duplicated = duplicateSequenceStep(base, 0, limits);
+  assert.deepEqual(duplicated.steps[1].motors[0], offZero);
 });
 
 // ---------------------------------------------------------------------------
@@ -1073,5 +1114,516 @@ test('mounted editor wires upload/play/stop, truthfully shows playing banner, an
     assert.equal(h.elements.get('sequence-add-step').disabled, false);
   } finally {
     h.unsubscribe();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// App-level integration through the real transport with a fake GATT responder
+// ---------------------------------------------------------------------------
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitUntil(predicate, message = 'condition', timeoutMs = 2000) {
+  const start = Date.now();
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`timed out waiting for ${message}`);
+    }
+    await sleepMs(5);
+  }
+}
+
+function makeFakeSequenceGatt() {
+  const commands = [];
+  const requestCalls = [];
+  const state = {
+    active: { steps: [], loop_mode: LOOP_MODE.ONCE, loop_count: 0 },
+    staging: [],
+    status: status({ mode: MODE.IDLE }),
+    failNextAppend: false,
+    failNextCommit: false,
+    delayNextAppendMs: 0,
+  };
+  const assembler = new p.ChunkAssembler();
+  const txListeners = new Set();
+  const tx = {
+    value: null,
+    addEventListener(type, fn) {
+      if (type === 'characteristicvaluechanged') txListeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === 'characteristicvaluechanged') txListeners.delete(fn);
+    },
+    async startNotifications() {
+      return this;
+    },
+    emit(chunk) {
+      this.value = chunk;
+      for (const fn of [...txListeners]) fn({ target: this });
+    },
+  };
+  const rx = {
+    async writeValueWithResponse(data) {
+      const frameBytes = assembler.feed(data);
+      if (!frameBytes) return;
+      const command = p.decodeCommandFrame(frameBytes);
+      commands.push(command);
+      const respond = (result, value = null) => {
+        const frame = p.encodeResponseFrame(
+          command.seq,
+          command.opcode,
+          result,
+          value,
+          { maxFrequencyHz: INFO.max_frequency_hz },
+        );
+        for (const chunk of p.splitChunks(frame)) tx.emit(chunk);
+      };
+      switch (command.opcode) {
+        case OPCODE.PING:
+          respond(p.ERR_OK, { uptime_ms: 123456 });
+          return;
+        case OPCODE.INFO:
+          respond(p.ERR_OK, INFO);
+          return;
+        case OPCODE.GET_STATUS:
+          respond(p.ERR_OK, state.status);
+          return;
+        case OPCODE.SEQ_CLEAR:
+          state.staging = [];
+          respond(p.ERR_OK);
+          return;
+        case OPCODE.SEQ_APPEND: {
+          if (state.failNextAppend) {
+            state.failNextAppend = false;
+            respond(p.ERR_OUT_OF_RANGE);
+            return;
+          }
+          if (state.delayNextAppendMs > 0) {
+            const delay = state.delayNextAppendMs;
+            state.delayNextAppendMs = 0;
+            await sleepMs(delay);
+          }
+          if (command.args.start_index !== state.staging.length) {
+            respond(p.ERR_SEQUENCE_CHUNK);
+            return;
+          }
+          state.staging.push(...command.args.steps);
+          respond(p.ERR_OK);
+          return;
+        }
+        case OPCODE.SEQ_COMMIT:
+          if (state.failNextCommit) {
+            state.failNextCommit = false;
+            respond(p.ERR_INVALID_STATE);
+            return;
+          }
+          state.active = {
+            steps: state.staging.slice(),
+            loop_mode: command.args.loop_mode,
+            loop_count: command.args.loop_count,
+          };
+          state.staging = [];
+          state.status = {
+            ...state.status,
+            seq_step_count: state.active.steps.length,
+            seq_loop_mode: state.active.loop_mode,
+            seq_loop_count: state.active.loop_count,
+          };
+          respond(p.ERR_OK);
+          return;
+        case OPCODE.SEQ_START:
+          if (state.active.steps.length < 1) {
+            respond(p.ERR_INVALID_STATE);
+            return;
+          }
+          state.status = {
+            ...state.status,
+            mode: MODE.SEQUENCE,
+            seq_current_step: 0,
+            seq_loops_completed: 0,
+            seq_step_count: state.active.steps.length,
+            seq_loop_mode: state.active.loop_mode,
+            seq_loop_count: state.active.loop_count,
+          };
+          respond(p.ERR_OK);
+          return;
+        case OPCODE.SEQ_STOP:
+          if (state.status.mode === MODE.SEQUENCE) {
+            state.status = {
+              ...state.status,
+              mode: MODE.IDLE,
+              seq_current_step: 0xffff,
+            };
+          }
+          respond(p.ERR_OK);
+          return;
+        default:
+          respond(p.ERR_UNKNOWN_OPCODE);
+      }
+    },
+  };
+  const statusChar = tx;
+  const device = {
+    name: 'BlueWave',
+    gatt: null,
+    listeners: new Map(),
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    },
+    emit(type) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn();
+    },
+  };
+  let connected = false;
+  const service = {
+    async getCharacteristic(uuid) {
+      if (uuid === p.COMMAND_RX_UUID) return rx;
+      if (uuid === p.STATUS_TX_UUID) return statusChar;
+      throw new Error('unknown characteristic');
+    },
+  };
+  device.gatt = {
+    get connected() {
+      return connected;
+    },
+    async connect() {
+      connected = true;
+      return {
+        async getPrimaryService() {
+          return service;
+        },
+      };
+    },
+    disconnect() {
+      if (!connected) return;
+      connected = false;
+      device.emit('gattserverdisconnected');
+    },
+  };
+  const navigatorObj = {
+    bluetooth: {
+      async requestDevice(options) {
+        requestCalls.push(options);
+        return device;
+      },
+    },
+  };
+  return { commands, requestCalls, state, navigatorObj };
+}
+
+function makeFakeSequenceAppDocument(navigatorObj) {
+  const elements = new Map();
+  const add = (id, tag = 'p', attrs = {}) => {
+    const el = new FakeElement(tag, { id, ...attrs });
+    elements.set(id, el);
+    return el;
+  };
+  for (const id of [
+    'environment-notice',
+    'connection-status',
+    'connection-notice',
+    'error-message',
+    'device-name',
+    'firmware-version',
+    'protocol-version',
+    'fitted-motors',
+    'amplitude-ceiling',
+    'frequency-range',
+    'ramp-range',
+    'lease-timeout',
+    'sequence-limit',
+    'device-mode',
+    'run-latch',
+    'lease-remaining',
+    'device-error-code',
+  ]) {
+    add(id);
+  }
+  add('connect-button', 'button');
+  add('disconnect-button', 'button');
+  add('sequence-playing-banner', 'p');
+  add('sequence-mode-indicator', 'p');
+  add('sequence-device-status', 'p');
+  add('sequence-preemption-hint', 'p');
+  add('sequence-summary', 'p');
+  add('sequence-validation', 'p');
+  const loopMode = add('sequence-loop-mode', 'select');
+  for (const [value, text] of [
+    [0, 'ONCE'],
+    [1, 'REPEAT'],
+    [2, 'FOREVER'],
+  ]) {
+    const option = new FakeElement('option', { value: String(value) });
+    option.textContent = text;
+    loopMode.appendChild(option);
+  }
+  add('sequence-loop-count', 'input', { type: 'number', value: '0' });
+  add('sequence-loop-hint', 'p');
+  add('sequence-add-step', 'button');
+  add('sequence-upload-button', 'button');
+  add('sequence-upload-cancel', 'button', { hidden: '' });
+  add('sequence-upload-progress-wrap', 'div', { hidden: '' });
+  add('sequence-upload-progress', 'progress');
+  add('sequence-upload-progress-text', 'p');
+  add('sequence-play-button', 'button');
+  add('sequence-stop-button', 'button');
+  add('sequence-import-button', 'button');
+  add('sequence-import-file', 'input', { type: 'file' });
+  add('sequence-export-button', 'button');
+  const steps = add('sequence-steps', 'div');
+  const template = createFakeSequenceTemplate();
+  elements.set('sequence-step-template', template);
+  const doc = {
+    defaultView: { isSecureContext: true, navigator: navigatorObj },
+    getElementById(id) {
+      return elements.get(id) ?? null;
+    },
+    createElement(tag) {
+      const node = new FakeElement(tag);
+      node.style = {};
+      return node;
+    },
+    body: new FakeElement('body'),
+  };
+  return { doc, elements, steps };
+}
+
+test('initApp uploads, plays, stops, cancels, resyncs and reports commit/append errors truthfully', async () => {
+  const fake = makeFakeSequenceGatt();
+  const { doc, elements } = makeFakeSequenceAppDocument(fake.navigatorObj);
+  const app = initApp(doc);
+  const opcodes = () =>
+    fake.commands
+      .map((command) => command.opcode)
+      .filter((opcode) =>
+        [
+          OPCODE.INFO,
+          OPCODE.GET_STATUS,
+          OPCODE.SEQ_CLEAR,
+          OPCODE.SEQ_APPEND,
+          OPCODE.SEQ_COMMIT,
+          OPCODE.SEQ_START,
+          OPCODE.SEQ_STOP,
+        ].includes(opcode),
+      );
+  try {
+    elements.get('connect-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().connection === 'connected' &&
+        app.store.getState().status !== null,
+      'connected with status',
+    );
+    assert.equal(app.store.getState().deviceInfo.name, 'BlueWave');
+
+    elements.get('sequence-add-step').dispatch('click');
+    elements.get('sequence-add-step').dispatch('click');
+    const duration = elements
+      .get('sequence-steps')
+      .querySelector('[data-step-field="duration_ms"]');
+    duration.value = '600';
+    duration.dispatch('change');
+    assert.equal(app.store.getState().sequence.steps[0].duration_ms, 600);
+
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().sequenceUpload.message.includes('Uploaded and committed') &&
+        app.store.getState().status.seq_step_count === 2,
+      'upload committed and status refreshed',
+    );
+    assert.equal(fake.state.active.steps.length, 2);
+    assert.equal(fake.state.active.steps[0].duration_ms, 600);
+    assert.equal(fake.state.active.loop_mode, LOOP_MODE.ONCE);
+    assert.deepEqual(opcodes(), [
+      OPCODE.INFO,
+      OPCODE.GET_STATUS,
+      OPCODE.SEQ_CLEAR,
+      OPCODE.SEQ_APPEND,
+      OPCODE.SEQ_COMMIT,
+      OPCODE.GET_STATUS,
+    ]);
+    assert.equal(app.store.getState().error, null);
+    assert.equal(elements.get('error-message').hidden, true);
+    assert.match(
+      elements.get('sequence-device-status').textContent,
+      /Device active sequence: 2 step\(s\)/,
+    );
+
+    // Commit-stage failure is reported as unconfirmed, not as "previous sequence unchanged".
+    fake.state.failNextCommit = true;
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().error &&
+        app.store.getState().error.code === p.ERR_INVALID_STATE,
+      'commit error surfaced',
+    );
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /atomic commit.*unconfirmed/i,
+    );
+    assert.doesNotMatch(
+      app.store.getState().sequenceUpload.message,
+      /previous active sequence on the device is unchanged/i,
+    );
+    assert.equal(app.store.getState().status.seq_step_count, 2);
+    assert.equal(fake.state.active.steps.length, 2);
+    assert.match(
+      elements.get('error-message').textContent,
+      /ERR_INVALID_STATE/,
+    );
+
+    // Play uses SEQ_START, re-reads status and shows the autonomous banner.
+    elements.get('sequence-play-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.SEQUENCE &&
+        elements.get('sequence-playing-banner').hidden === false,
+      'playing status from device',
+    );
+    assert.match(
+      elements.get('sequence-playing-banner').textContent,
+      /playing on the device — safe to close this page/,
+    );
+    assert.equal(elements.get('sequence-upload-button').disabled, true);
+    assert.equal(elements.get('sequence-stop-button').disabled, false);
+    assert.equal(app.store.getState().error, null);
+    assert.deepEqual(opcodes().slice(-2), [OPCODE.SEQ_START, OPCODE.GET_STATUS]);
+
+    // Disconnect while playing: device continues; reconnect resyncs truthfully.
+    elements.get('disconnect-button').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().connection === 'disconnected',
+      'disconnected',
+    );
+    assert.equal(app.store.getState().status, null);
+    assert.equal(elements.get('sequence-playing-banner').hidden, true);
+    assert.equal(elements.get('sequence-upload-button').disabled, true);
+    assert.equal(elements.get('sequence-stop-button').disabled, true);
+    assert.equal(fake.state.status.mode, MODE.SEQUENCE);
+
+    elements.get('connect-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().connection === 'connected' &&
+        app.store.getState().status?.mode === MODE.SEQUENCE &&
+        elements.get('sequence-playing-banner').hidden === false,
+      'reconnect resynced playing status',
+    );
+    assert.match(
+      elements.get('sequence-playing-banner').textContent,
+      /safe to close this page/,
+    );
+    assert.equal(elements.get('sequence-stop-button').disabled, false);
+    assert.equal(elements.get('sequence-upload-button').disabled, true);
+
+    elements.get('sequence-stop-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().status.mode === MODE.IDLE &&
+        elements.get('sequence-playing-banner').hidden === true,
+      'stopped via device status',
+    );
+    assert.equal(app.store.getState().status.seq_step_count, 2);
+    assert.equal(elements.get('sequence-stop-button').disabled, true);
+    assert.equal(elements.get('sequence-play-button').disabled, false);
+
+    // Cancel mid-upload while an append is delayed: no commit, previous active table kept.
+    const commitsBeforeCancel = fake.commands.filter(
+      (command) => command.opcode === OPCODE.SEQ_COMMIT,
+    ).length;
+    fake.state.delayNextAppendMs = 40;
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().sequenceUpload.phase === 'append' &&
+        elements.get('sequence-upload-cancel').hidden === false &&
+        elements.get('sequence-upload-cancel').disabled === false,
+      'cancel available during delayed append',
+    );
+    assert.equal(elements.get('sequence-add-step').disabled, true);
+    elements.get('sequence-upload-cancel').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().sequenceUpload.message.includes('cancelled'),
+      'cancelled upload message',
+    );
+    await waitUntil(
+      () => elements.get('sequence-add-step').disabled === false,
+      'editing unlocked after cancel',
+    );
+    assert.equal(
+      fake.commands.filter((command) => command.opcode === OPCODE.SEQ_COMMIT).length,
+      commitsBeforeCancel,
+    );
+    assert.equal(fake.state.active.steps.length, 2);
+    assert.equal(app.store.getState().status.seq_step_count, 2);
+    assert.equal(app.store.getState().error, null);
+    assert.equal(elements.get('sequence-upload-cancel').hidden, true);
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /previous active sequence on the device is unchanged/,
+    );
+
+    // Pre-commit append error: plain protocol error, no commit, previous active table kept.
+    fake.state.failNextAppend = true;
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().error &&
+        app.store.getState().error.code === p.ERR_OUT_OF_RANGE,
+      'append error surfaced',
+    );
+    assert.equal(
+      fake.commands.filter((command) => command.opcode === OPCODE.SEQ_COMMIT).length,
+      commitsBeforeCancel,
+    );
+    assert.equal(fake.state.active.steps.length, 2);
+    assert.equal(app.store.getState().status.seq_step_count, 2);
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /previous active sequence on the device is unchanged/,
+    );
+    assert.match(elements.get('error-message').textContent, /ERR_OUT_OF_RANGE/);
+    assert.equal(elements.get('sequence-upload-button').disabled, false);
+
+    // Disconnect during an in-flight append: upload fails cleanly, no commit sent.
+    fake.state.delayNextAppendMs = 50;
+    elements.get('sequence-upload-button').dispatch('click');
+    await waitUntil(
+      () => app.store.getState().sequenceUpload.phase === 'append',
+      'append in flight before disconnect',
+    );
+    elements.get('disconnect-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().connection === 'disconnected' &&
+        app.store.getState().error &&
+        app.store.getState().error.kind === 'disconnected',
+      'disconnect interrupted upload',
+    );
+    assert.equal(
+      fake.commands.filter((command) => command.opcode === OPCODE.SEQ_COMMIT).length,
+      commitsBeforeCancel,
+    );
+    assert.equal(fake.state.active.steps.length, 2);
+    assert.match(
+      app.store.getState().sequenceUpload.message,
+      /previous active sequence on the device is unchanged/,
+    );
+    assert.equal(elements.get('sequence-upload-button').disabled, true);
+    assert.equal(elements.get('sequence-play-button').disabled, true);
+    assert.equal(elements.get('sequence-add-step').disabled, false);
+  } finally {
+    const current = app.getSession();
+    if (current) await current.disconnect();
   }
 });
