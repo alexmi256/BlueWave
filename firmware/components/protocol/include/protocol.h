@@ -181,12 +181,6 @@ typedef struct {
     uint32_t loops_completed;
 } bw_proto_sequence_status_t;
 
-/* Decoded step record (docs/protocol.md section 7.3.1). */
-typedef struct {
-    uint16_t duration_ms;
-    bw_proto_motor_params_t motor[BW_PROTO_MOTOR_COUNT];
-} bw_proto_step_t;
-
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0. */
 uint16_t bw_proto_crc16(const uint8_t *data, size_t len);
 
@@ -289,7 +283,10 @@ typedef struct {
         struct {
             uint8_t start_index;
             uint8_t step_count;
-            bw_proto_step_t steps[BW_MAX_STEPS_PER_APPEND];
+            /* Raw 26-byte step records (docs/protocol.md section 7.3.1);
+             * validation happens in the executor after the staging-index
+             * and capacity checks so error precedence matches section 7.3.3. */
+            uint8_t steps[BW_MAX_STEPS_PER_APPEND][BW_PROTO_STEP_LEN];
         } seq_append;
         struct {
             uint8_t loop_mode;

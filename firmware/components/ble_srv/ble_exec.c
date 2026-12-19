@@ -312,23 +312,36 @@ static void execute_sequence_command(bw_exec_t *exec,
 
     case BW_OP_SEQ_APPEND: {
         bw_sequencer_step_t steps[BW_MAX_STEPS_PER_APPEND];
+        uint8_t start_index = command->args.seq_append.start_index;
         uint8_t count = command->args.seq_append.step_count;
-        if (count > BW_MAX_STEPS_PER_APPEND) {
+        if (count < 1u || count > BW_MAX_STEPS_PER_APPEND) {
             out->result = (uint8_t)BW_SEQ_ERR_BAD_ARGUMENT;
             out->state_changed = false;
             return;
         }
-        for (uint8_t i = 0; i < count; i++) {
-            steps[i].duration_ms =
-                command->args.seq_append.steps[i].duration_ms;
-            for (uint8_t motor = 0; motor < BW_SYNTH_VOICES; motor++) {
-                steps[i].motor[motor] = to_synth_motor(
-                    &command->args.seq_append.steps[i].motor[motor]);
+        /* Validation order matches docs/protocol.md section 7.3.3: the
+         * staging index is checked before capacity and step fields. */
+        if (start_index != exec->sequencer.staging.step_count) {
+            out->result = (uint8_t)BW_SEQ_ERR_SEQUENCE_CHUNK;
+            out->state_changed = false;
+            return;
+        }
+        if ((uint32_t)start_index + (uint32_t)count >
+            (uint32_t)BW_MAX_SEQUENCE_STEPS) {
+            out->result = (uint8_t)BW_SEQ_ERR_SEQUENCE_TOO_LARGE;
+            out->state_changed = false;
+            return;
+        }
+        for (uint8_t i = 0u; i < count; i++) {
+            if (!bw_sequencer_step_from_wire(
+                    command->args.seq_append.steps[i], &steps[i])) {
+                out->result = (uint8_t)BW_SEQ_ERR_OUT_OF_RANGE;
+                out->state_changed = false;
+                return;
             }
         }
         out->result = (uint8_t)bw_sequencer_append(
-            &exec->sequencer, command->args.seq_append.start_index, count,
-            steps);
+            &exec->sequencer, start_index, count, steps);
         out->state_changed = (out->result == (uint8_t)BW_SEQ_OK);
         return;
     }

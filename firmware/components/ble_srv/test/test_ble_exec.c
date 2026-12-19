@@ -1043,7 +1043,7 @@ static void test_sequence_capacity_and_atomic_commit(void)
     result = run_append(&exec, 0u, 1u, &extra);
     BW_TEST_ASSERT(result.result == BW_ERR_SEQUENCE_CHUNK);
     result = run_append(&exec, 127u, 2u, batch);
-    BW_TEST_ASSERT(result.result == BW_ERR_SEQUENCE_TOO_LARGE);
+    BW_TEST_ASSERT(result.result == BW_ERR_SEQUENCE_CHUNK);
     bw_sequencer_status(&exec.sequencer, &sq);
     BW_TEST_ASSERT(sq.staging_step_count == BW_SEQUENCER_MAX_STEPS);
     BW_TEST_ASSERT(sq.active_step_count == 0u);

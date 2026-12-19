@@ -764,31 +764,6 @@ static bool validate_name_bytes(const uint8_t *name, uint8_t name_len,
     return true;
 }
 
-static bool decode_sequence_step(const uint8_t *step, bw_proto_step_t *out,
-                                 uint8_t *error)
-{
-    uint16_t duration_ms = read_le16(step);
-    if (duration_ms < BW_STEP_MIN_MS) {
-        *error = BW_ERR_OUT_OF_RANGE;
-        return false;
-    }
-    bw_proto_step_t decoded;
-    memset(&decoded, 0, sizeof(decoded));
-    decoded.duration_ms = duration_ms;
-    for (uint8_t motor = 0; motor < BW_PROTO_MOTOR_COUNT; motor++) {
-        if (!bw_proto_decode_motor_params(
-                step + 2u + (size_t)motor * BW_PROTO_MOTOR_PARAMS_LEN,
-                &decoded.motor[motor])) {
-            *error = BW_ERR_OUT_OF_RANGE;
-            return false;
-        }
-    }
-    if (out != NULL) {
-        *out = decoded;
-    }
-    return true;
-}
-
 static bool command_is_deferred(uint8_t opcode)
 {
     return opcode == BW_OP_SAVE_PRESET || opcode == BW_OP_LOAD_PRESET ||
@@ -901,22 +876,10 @@ bool bw_proto_decode_command(const uint8_t *payload, uint16_t payload_len,
     case BW_OP_SEQ_APPEND: {
         uint8_t start_index = body[0];
         uint8_t step_count = body[1];
-        if ((uint16_t)start_index + (uint16_t)step_count >
-            BW_MAX_SEQUENCE_STEPS) {
-            *error = BW_ERR_SEQUENCE_TOO_LARGE;
-            return false;
-        }
-        bw_proto_step_t steps[BW_MAX_STEPS_PER_APPEND];
-        for (uint8_t i = 0; i < step_count; i++) {
-            const uint8_t *step = payload + 3u + (size_t)i * BW_PROTO_STEP_LEN;
-            if (!decode_sequence_step(step, &steps[i], error)) {
-                return false;
-            }
-        }
         cmd.args.seq_append.start_index = start_index;
         cmd.args.seq_append.step_count = step_count;
-        memcpy(cmd.args.seq_append.steps, steps,
-               (size_t)step_count * sizeof(steps[0]));
+        memcpy(cmd.args.seq_append.steps, payload + 3u,
+               (size_t)step_count * BW_PROTO_STEP_LEN);
         break;
     }
 

@@ -728,7 +728,9 @@ static void test_sequence_upload_errors_and_atomic_commit(void)
     BW_TEST_ASSERT(send_append(&ctrl, 8u, 2u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
     BW_TEST_ASSERT(send_append(&ctrl, 9u, 1u, 1u, bad_step, 110u, rb, &rf, &rl) == BW_ERR_OUT_OF_RANGE);
     BW_TEST_ASSERT(send_append(&ctrl, 10u, 1u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_OK);
-    BW_TEST_ASSERT(send_append(&ctrl, 11u, 128u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_TOO_LARGE);
+    /* Wrong index wins over invalid step fields and over capacity. */
+    BW_TEST_ASSERT(send_append(&ctrl, 11u, 0u, 1u, bad_step, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
+    BW_TEST_ASSERT(send_append(&ctrl, 12u, 128u, 1u, step_b, 110u, rb, &rf, &rl) == BW_ERR_SEQUENCE_CHUNK);
 
     /* Unsupported count / payload length errors leave staging at 2. */
     uint8_t short_append[3] = {BW_OP_SEQ_APPEND, 2u, 0u};
@@ -784,6 +786,27 @@ static void test_sequence_upload_errors_and_atomic_commit(void)
     BW_TEST_ASSERT(after.seq_current_step == 0xFFFFu);
     BW_TEST_ASSERT(send_simple(&ctrl, 25u, BW_OP_SEQ_STATUS, 140u, rb, &rf, &rl) == BW_ERR_OK);
     BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 4u) == 0u); /* staging cleared */
+    BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 6u) == 1u);
+
+    /* Fill staging to 128; a matching start_index that overflows capacity is
+     * rejected with ERR_SEQUENCE_TOO_LARGE and leaves active/staging intact. */
+    uint8_t batch[BW_MAX_STEPS_PER_APPEND][BW_PROTO_STEP_LEN];
+    for (uint8_t i = 0u; i < BW_MAX_STEPS_PER_APPEND; i++) {
+        memcpy(batch[i], step_b[0], BW_PROTO_STEP_LEN);
+    }
+    for (uint16_t base = 0u; base < BW_MAX_SEQUENCE_STEPS;
+         base = (uint16_t)(base + BW_MAX_STEPS_PER_APPEND)) {
+        BW_TEST_ASSERT(send_append(&ctrl, (uint16_t)(40u + base), (uint8_t)base,
+                                   BW_MAX_STEPS_PER_APPEND, batch, 150u, rb,
+                                   &rf, &rl) == BW_ERR_OK);
+    }
+    BW_TEST_ASSERT(send_append(&ctrl, 200u, 128u, 1u, step_b, 150u, rb, &rf,
+                               &rl) == BW_ERR_SEQUENCE_TOO_LARGE);
+    bw_exec_build_status(&ctrl.exec, true, 3000u, &after);
+    BW_TEST_ASSERT(after.seq_step_count == 1u);
+    BW_TEST_ASSERT(send_simple(&ctrl, 201u, BW_OP_SEQ_STATUS, 150u, rb, &rf,
+                               &rl) == BW_ERR_OK);
+    BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 4u) == 128u);
     BW_TEST_ASSERT(rd_le16(rf.payload + 2u + 6u) == 1u);
 
     BW_TEST_PASS("append chunk errors and atomic commit semantics");

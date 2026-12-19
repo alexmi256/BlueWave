@@ -961,12 +961,16 @@ static void test_lengths_and_deferred(void)
     append[0] = BW_OP_SEQ_APPEND;
     append[1] = 0;
     append[2] = 1;
-    /* duration 0 is out of range, not a length error. */
+    /* The codec checks only the structure/derived length of the step
+     * records; the executor validates the index, capacity and fields in
+     * docs/protocol.md section 7.3.3 order. */
     BW_TEST_ASSERT(bw_proto_command_length_ok(append, 3u + BW_PROTO_STEP_LEN,
                                               &err));
-    BW_TEST_ASSERT(!bw_proto_decode_command(append, 3u + BW_PROTO_STEP_LEN,
-                                            &cmd, &err));
-    BW_TEST_ASSERT(err == BW_ERR_OUT_OF_RANGE);
+    BW_TEST_ASSERT(bw_proto_decode_command(append, 3u + BW_PROTO_STEP_LEN,
+                                           &cmd, &err));
+    BW_TEST_ASSERT(err == BW_ERR_OK);
+    BW_TEST_ASSERT(cmd.args.seq_append.start_index == 0u);
+    BW_TEST_ASSERT(cmd.args.seq_append.step_count == 1u);
     append[2] = 0;
     BW_TEST_ASSERT(!bw_proto_command_length_ok(append, 3u, &err));
     BW_TEST_ASSERT(err == BW_ERR_BAD_ARGUMENT);
@@ -983,9 +987,13 @@ static void test_lengths_and_deferred(void)
     append[2] = 1;
     BW_TEST_ASSERT(bw_proto_command_length_ok(append, 3u + BW_PROTO_STEP_LEN,
                                               &err));
-    BW_TEST_ASSERT(!bw_proto_decode_command(append, 3u + BW_PROTO_STEP_LEN,
-                                            &cmd, &err));
-    BW_TEST_ASSERT(err == BW_ERR_SEQUENCE_TOO_LARGE);
+    BW_TEST_ASSERT(bw_proto_decode_command(append, 3u + BW_PROTO_STEP_LEN,
+                                           &cmd, &err));
+    BW_TEST_ASSERT(err == BW_ERR_OK);
+    BW_TEST_ASSERT(cmd.args.seq_append.start_index == 128u);
+    BW_TEST_ASSERT(cmd.args.seq_append.step_count == 1u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0][0] == 1u);
+    BW_TEST_ASSERT(cmd.args.seq_append.steps[0][1] == 0u);
 
     /* Preset name length rules: derived length passes, name range fails. */
     uint8_t preset[32];
@@ -1079,15 +1087,15 @@ static void test_lengths_and_deferred(void)
                                           &cmd, &err));
     BW_TEST_ASSERT(cmd.args.seq_append.start_index == 0u);
     BW_TEST_ASSERT(cmd.args.seq_append.step_count == 1u);
-    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].duration_ms == 1000u);
-    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].waveform ==
-                   BW_WAVE_SINE);
-    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].frequency_hz ==
-                   200u);
-    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[0].amplitude_pct ==
-                   20u);
-    BW_TEST_ASSERT(cmd.args.seq_append.steps[0].motor[2].waveform ==
-                   BW_WAVE_OFF);
+    {
+        const uint8_t *step = cmd.args.seq_append.steps[0];
+        BW_TEST_ASSERT(step[0] == 0xe8u && step[1] == 0x03u); /* 1000 ms */
+        BW_TEST_ASSERT(step[2] == BW_WAVE_SINE);
+        BW_TEST_ASSERT(step[3] == 0xc8u && step[4] == 0u); /* 200 Hz */
+        BW_TEST_ASSERT(step[5] == 20u);                    /* amplitude */
+        BW_TEST_ASSERT(step[8] == 0x32u && step[9] == 0u); /* 50 ms ramp */
+        BW_TEST_ASSERT(step[18] == BW_WAVE_OFF);           /* motor 3 */
+    }
 
     const char *deferred_fixtures[] = {
         "01 01 0e 00 06 00 30 04 64 65 6d 6f f7 43",
