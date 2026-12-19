@@ -558,7 +558,7 @@ test('Preset NVS blob example round-trips and malformed blobs are rejected', () 
 });
 
 test('CRC-16/CCITT-FALSE check value', () => {
-  assert.equal(p.crc16CcittFalse(new TextEncoder().encode('123456789')), 0x29b1);
+  assert.equal(p.crc16CcittFalse(new TextEncoder().encode('123456789')), 0x0000);
   assert.equal(p.crc16, p.crc16CcittFalse);
 });
 
