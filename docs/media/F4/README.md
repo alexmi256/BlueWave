@@ -92,8 +92,23 @@ below the documented threshold, with no pop/click when switching the active voic
    switch to the documented two-bus standard-I2S fallback (I2S0 stereo L/R for motors 1–2, I2S1
    left for motor 3) rather than hacking around it.
 
-## Serial boot-log sanity (boot only; not the isolation test)
+## Serial boot-log sanity (boot only; not the isolation test — run 2026-12-19)
 
-Pending when this file was first written; if a `tdm8_16` build is flashed on the current
-single-motor bench for a boot-log check, paste the actual redacted log and build/date here without
-claiming any motor-isolation result.
+A `tdm8_16` BLE build of commit `4d6f8e7` (ESP-IDF v6.1.1, `esp32s3`) was built with
+`idf.py -DBW_I2S_PROFILE=tdm8_16 build`, flashed to the currently wired A1/M1 single-motor bench
+through its USB serial port, and observed with `idf.py -p <PORT> monitor`. Actual redacted boot
+log excerpt (serial port, timestamps' color codes and the BLE MAC line removed):
+
+```text
+I (...) app_init: Project name:     bluewave
+I (...) app_init: App version:      4d6f8e7
+I (...) app_init: ESP-IDF:          v6.1.1
+I (...) bw.app: BlueWave 0.1.0-dev BLE GATT server on tdm8_16 (active_mask=0x07)
+I (...) bw.nvs: boot ok mode=0 autoplay=0
+I (...) bw.i2s: I2S0 tdm8_16 started: format=tdm8x16-pcm-short-slots0-2 mclk=none bclk=GPIO4 ws=GPIO5 dout=GPIO6 sample_rate_hz=16000 data_bits=16 slot_bits=16 total_slots=8 active_mask=0x07 slot_mask=0x07 frame_bits=128 bclk_hz=2048000 ws_pulse_bclk=1 skip_mask=0
+I (...) bw.ble: GATT service ready; advertising as BlueWave
+```
+
+This is a boot/advertising sanity check only: no three-motor harness was wired, no channel
+isolation was attempted, and no BCLK/WS/DIN capture or motor-response claim is made here. The
+3 × 3 isolation table and any analyzer captures above remain pending the post-merge bench.
