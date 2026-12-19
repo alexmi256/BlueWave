@@ -462,7 +462,9 @@
           upload and playback controls need a connected device. Uploads stage
           with SEQ_CLEAR, sequential acknowledged SEQ_APPEND chunks and an atomic
           SEQ_COMMIT; cancelling or failing before commit leaves the previous
-          active sequence untouched.
+          active sequence untouched. After upload and Play/Start, the device runs
+          the sequence autonomously — safe to close this page; use FOREVER loop
+          mode for continuous beating, throb, ping or swell patterns.
         </p>
         <div class="actions sequence-transfer-actions" role="group" aria-label="Sequence JSON transfer">
           <button id="sequence-import-button" type="button">Import JSON…</button>
@@ -500,6 +502,7 @@
             <div class="actions" role="group" aria-label="Sequence editing and upload">
               <button id="sequence-add-step" type="button">Add step</button>
               <button id="sequence-generate-sweep-button" type="button">Generate sweep…</button>
+              <button id="sequence-generate-pattern-button" type="button">Generate pattern…</button>
               <button id="sequence-upload-button" type="button" class="primary">Upload to device</button>
               <button id="sequence-upload-cancel" type="button" hidden>Cancel upload</button>
             </div>
@@ -524,6 +527,13 @@
           <div id="sequence-sweep-result-actions" class="actions" role="group" aria-label="Sweep edit actions">
             <button id="sequence-sweep-remove-button" type="button">Remove inserted sweep steps</button>
             <button id="sequence-sweep-undo-button" type="button">Undo</button>
+          </div>
+        </div>
+        <div id="sequence-pattern-result" class="sweep-result" hidden>
+          <p id="sequence-pattern-result-text" class="sweep-result-text" role="status" aria-live="polite"></p>
+          <div id="sequence-pattern-result-actions" class="actions" role="group" aria-label="Pattern edit actions">
+            <button id="sequence-pattern-remove-button" type="button">Remove inserted pattern steps</button>
+            <button id="sequence-pattern-undo-button" type="button">Undo</button>
           </div>
         </div>
 
@@ -724,6 +734,164 @@
             <div class="actions">
               <button id="sequence-sweep-insert-button" type="button" class="primary">Insert sweep</button>
               <button id="sequence-sweep-cancel-button" type="button">Cancel</button>
+            </div>
+          </div>
+        </dialog>
+        <dialog
+          id="sequence-pattern-dialog"
+          class="sweep-dialog pattern-dialog"
+          aria-labelledby="sequence-pattern-heading"
+          hidden
+        >
+          <div class="sweep-dialog-body">
+            <header class="sweep-dialog-header">
+              <h3 id="sequence-pattern-heading">Generate pattern template</h3>
+              <button id="sequence-pattern-close-button" type="button" aria-label="Close pattern dialog">Close</button>
+            </header>
+            <p class="hint">
+              Builds ordinary sequence steps with the existing step schema — no firmware or
+              protocol change. After you upload and start the sequence, the ESP32 plays it
+              autonomously (safe to close this page); use FOREVER loop mode for continuous
+              beat, throb, ping or swell. Inserting is all-or-nothing and never exceeds the
+              128-step device limit.
+            </p>
+            <label>Pattern template
+              <select id="sequence-pattern-template">
+                <option value="two_tone">Two-tone beat (alternating A/B frequencies)</option>
+                <option value="ping">Ping / tap (short tone + longer gap)</option>
+                <option value="pulse_train">Pulse train / throb (tone + short gap)</option>
+                <option value="swell">Swell (amplitude ramp up/down)</option>
+              </select>
+            </label>
+            <p id="sequence-pattern-description" class="hint"></p>
+            <fieldset class="sweep-fieldset">
+              <legend>Motors to drive</legend>
+              <div class="sweep-motor-choices">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-pattern-motor-1" checked>
+                  <span>Motor 1 (TDM slot 0)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-pattern-motor-2" checked>
+                  <span>Motor 2 (TDM slot 1)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="sequence-pattern-motor-3" checked>
+                  <span>Motor 3 (TDM slot 2)</span>
+                </label>
+              </div>
+              <p class="hint">
+                Selected motors follow the pattern together; unselected motors are written Off
+                (silent, 0 Hz) in every generated step. Per-motor ramp is applied to every motor.
+              </p>
+            </fieldset>
+
+            <div id="sequence-pattern-fields-two-tone" class="sweep-grid pattern-fields">
+              <label>Tone A frequency (Hz)
+                <input type="number" id="sequence-pattern-tone-a-hz" min="20" max="250" step="1" value="60" inputmode="numeric">
+              </label>
+              <label>Tone B frequency (Hz)
+                <input type="number" id="sequence-pattern-tone-b-hz" min="20" max="250" step="1" value="70" inputmode="numeric">
+              </label>
+              <label>Switch interval per step (ms)
+                <input type="number" id="sequence-pattern-switch-ms" min="1" max="65535" step="1" value="100" inputmode="numeric">
+              </label>
+              <label>Total steps (A/B alternating)
+                <input type="number" id="sequence-pattern-two-tone-steps" min="1" max="128" step="1" value="20" inputmode="numeric">
+              </label>
+            </div>
+
+            <div id="sequence-pattern-fields-ping" class="sweep-grid pattern-fields" hidden>
+              <label>Tone frequency (Hz)
+                <input type="number" id="sequence-pattern-ping-frequency-hz" min="20" max="250" step="1" value="65" inputmode="numeric">
+              </label>
+              <label>On time (ms)
+                <input type="number" id="sequence-pattern-ping-on-ms" min="1" max="65535" step="1" value="80" inputmode="numeric">
+              </label>
+              <label>Off time (ms, 0 = none)
+                <input type="number" id="sequence-pattern-ping-off-ms" min="0" max="65535" step="1" value="220" inputmode="numeric">
+              </label>
+              <label>Cycles / pulses
+                <input type="number" id="sequence-pattern-ping-cycles" min="1" max="128" step="1" value="8" inputmode="numeric">
+              </label>
+            </div>
+
+            <div id="sequence-pattern-fields-pulse-train" class="sweep-grid pattern-fields" hidden>
+              <label>Tone frequency (Hz)
+                <input type="number" id="sequence-pattern-pulse-frequency-hz" min="20" max="250" step="1" value="65" inputmode="numeric">
+              </label>
+              <label>On time (ms)
+                <input type="number" id="sequence-pattern-pulse-on-ms" min="1" max="65535" step="1" value="80" inputmode="numeric">
+              </label>
+              <label>Off time (ms, 0 = none)
+                <input type="number" id="sequence-pattern-pulse-off-ms" min="0" max="65535" step="1" value="40" inputmode="numeric">
+              </label>
+              <label>Cycles / pulses
+                <input type="number" id="sequence-pattern-pulse-cycles" min="1" max="128" step="1" value="20" inputmode="numeric">
+              </label>
+            </div>
+
+            <div id="sequence-pattern-fields-swell" class="sweep-grid pattern-fields" hidden>
+              <label>Low frequency (Hz)
+                <input type="number" id="sequence-pattern-swell-freq-low-hz" min="20" max="250" step="1" value="65" inputmode="numeric">
+              </label>
+              <label>High frequency (Hz; equal = fixed)
+                <input type="number" id="sequence-pattern-swell-freq-high-hz" min="20" max="250" step="1" value="65" inputmode="numeric">
+              </label>
+              <label>Up ramp time (ms)
+                <input type="number" id="sequence-pattern-swell-up-ms" min="1" max="65535" step="1" value="800" inputmode="numeric">
+              </label>
+              <label>Down ramp time (ms)
+                <input type="number" id="sequence-pattern-swell-down-ms" min="1" max="65535" step="1" value="800" inputmode="numeric">
+              </label>
+              <label>Up ramp steps
+                <input type="number" id="sequence-pattern-swell-steps-up" min="1" max="128" step="1" value="8" inputmode="numeric">
+              </label>
+              <label>Down ramp steps
+                <input type="number" id="sequence-pattern-swell-steps-down" min="1" max="128" step="1" value="8" inputmode="numeric">
+              </label>
+              <label>Minimum amplitude (%)
+                <input type="number" id="sequence-pattern-swell-amp-min" min="0" max="100" step="1" value="20" inputmode="numeric">
+              </label>
+              <label>Maximum amplitude (%)
+                <input type="number" id="sequence-pattern-swell-amp-max" min="0" max="100" step="1" value="80" inputmode="numeric">
+              </label>
+            </div>
+
+            <div class="sweep-grid">
+              <label>Waveform
+                <select id="sequence-pattern-waveform">
+                  <option value="1">Sine</option>
+                  <option value="2">Triangle</option>
+                  <option value="3" selected>Pulse (50 % square)</option>
+                </select>
+              </label>
+              <label id="sequence-pattern-amplitude-field">Amplitude (%)
+                <input type="number" id="sequence-pattern-amplitude" min="0" max="100" step="1" value="10" inputmode="numeric">
+              </label>
+              <label>Phase (°)
+                <input type="number" id="sequence-pattern-phase" min="0" max="360" step="1" value="0" inputmode="numeric">
+              </label>
+              <label>Ramp (ms)
+                <input type="number" id="sequence-pattern-ramp" min="20" max="5000" step="1" value="50" inputmode="numeric">
+              </label>
+              <label>Insert position
+                <select id="sequence-pattern-position"></select>
+              </label>
+            </div>
+            <p id="sequence-pattern-amplitude-hint" class="hint">
+              Requested amplitude is 0–100%; firmware caps effective output at its reported ceiling.
+            </p>
+            <details class="sweep-preview" open>
+              <summary>Pattern preview</summary>
+              <p id="sequence-pattern-summary" class="sweep-preview-summary" role="status" aria-live="polite"></p>
+              <p id="sequence-pattern-warnings" class="hint" role="status" aria-live="polite"></p>
+              <ol id="sequence-pattern-preview-list" class="sweep-preview-list"></ol>
+            </details>
+            <p id="sequence-pattern-message" class="sweep-message" role="alert"></p>
+            <div class="actions">
+              <button id="sequence-pattern-insert-button" type="button" class="primary">Insert pattern</button>
+              <button id="sequence-pattern-cancel-button" type="button">Cancel</button>
             </div>
           </div>
         </dialog>

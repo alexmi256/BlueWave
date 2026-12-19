@@ -41,6 +41,15 @@ import {
   insertSweepSteps,
   removeSweepSteps,
 } from './sweep-generator.js';
+import {
+  PATTERN_DEFAULTS,
+  PATTERN_KIND,
+  PATTERN_TEMPLATE_INFO,
+  PatternValidationError,
+  generatePattern,
+  insertPatternSteps,
+  removePatternSteps,
+} from './pattern-generator.js';
 
 const MOTOR_NUMBER_FIELDS = [
   'frequency_hz',
@@ -210,6 +219,56 @@ export function mountSequenceEditor({
     sweepPreviewList: byId(doc, 'sequence-sweep-preview-list'),
     sweepMessage: byId(doc, 'sequence-sweep-message'),
     sweepAmplitudeHint: byId(doc, 'sequence-sweep-amplitude-hint'),
+    patternOpen: byId(doc, 'sequence-generate-pattern-button'),
+    patternResult: byId(doc, 'sequence-pattern-result'),
+    patternResultText: byId(doc, 'sequence-pattern-result-text'),
+    patternResultActions: byId(doc, 'sequence-pattern-result-actions'),
+    patternRemove: byId(doc, 'sequence-pattern-remove-button'),
+    patternUndo: byId(doc, 'sequence-pattern-undo-button'),
+    patternDialog: byId(doc, 'sequence-pattern-dialog'),
+    patternClose: byId(doc, 'sequence-pattern-close-button'),
+    patternCancel: byId(doc, 'sequence-pattern-cancel-button'),
+    patternInsert: byId(doc, 'sequence-pattern-insert-button'),
+    patternTemplate: byId(doc, 'sequence-pattern-template'),
+    patternDescription: byId(doc, 'sequence-pattern-description'),
+    patternMotor1: byId(doc, 'sequence-pattern-motor-1'),
+    patternMotor2: byId(doc, 'sequence-pattern-motor-2'),
+    patternMotor3: byId(doc, 'sequence-pattern-motor-3'),
+    patternFieldsTwoTone: byId(doc, 'sequence-pattern-fields-two-tone'),
+    patternFieldsPing: byId(doc, 'sequence-pattern-fields-ping'),
+    patternFieldsPulseTrain: byId(doc, 'sequence-pattern-fields-pulse-train'),
+    patternFieldsSwell: byId(doc, 'sequence-pattern-fields-swell'),
+    patternToneAHz: byId(doc, 'sequence-pattern-tone-a-hz'),
+    patternToneBHz: byId(doc, 'sequence-pattern-tone-b-hz'),
+    patternSwitchMs: byId(doc, 'sequence-pattern-switch-ms'),
+    patternTwoToneSteps: byId(doc, 'sequence-pattern-two-tone-steps'),
+    patternPingFrequencyHz: byId(doc, 'sequence-pattern-ping-frequency-hz'),
+    patternPingOnMs: byId(doc, 'sequence-pattern-ping-on-ms'),
+    patternPingOffMs: byId(doc, 'sequence-pattern-ping-off-ms'),
+    patternPingCycles: byId(doc, 'sequence-pattern-ping-cycles'),
+    patternPulseFrequencyHz: byId(doc, 'sequence-pattern-pulse-frequency-hz'),
+    patternPulseOnMs: byId(doc, 'sequence-pattern-pulse-on-ms'),
+    patternPulseOffMs: byId(doc, 'sequence-pattern-pulse-off-ms'),
+    patternPulseCycles: byId(doc, 'sequence-pattern-pulse-cycles'),
+    patternSwellFreqLowHz: byId(doc, 'sequence-pattern-swell-freq-low-hz'),
+    patternSwellFreqHighHz: byId(doc, 'sequence-pattern-swell-freq-high-hz'),
+    patternSwellUpMs: byId(doc, 'sequence-pattern-swell-up-ms'),
+    patternSwellDownMs: byId(doc, 'sequence-pattern-swell-down-ms'),
+    patternSwellStepsUp: byId(doc, 'sequence-pattern-swell-steps-up'),
+    patternSwellStepsDown: byId(doc, 'sequence-pattern-swell-steps-down'),
+    patternSwellAmpMin: byId(doc, 'sequence-pattern-swell-amp-min'),
+    patternSwellAmpMax: byId(doc, 'sequence-pattern-swell-amp-max'),
+    patternWaveform: byId(doc, 'sequence-pattern-waveform'),
+    patternAmplitudeField: byId(doc, 'sequence-pattern-amplitude-field'),
+    patternAmplitude: byId(doc, 'sequence-pattern-amplitude'),
+    patternPhase: byId(doc, 'sequence-pattern-phase'),
+    patternRamp: byId(doc, 'sequence-pattern-ramp'),
+    patternPosition: byId(doc, 'sequence-pattern-position'),
+    patternSummary: byId(doc, 'sequence-pattern-summary'),
+    patternWarnings: byId(doc, 'sequence-pattern-warnings'),
+    patternPreviewList: byId(doc, 'sequence-pattern-preview-list'),
+    patternMessage: byId(doc, 'sequence-pattern-message'),
+    patternAmplitudeHint: byId(doc, 'sequence-pattern-amplitude-hint'),
   };
 
   let stepNodes = [];
@@ -223,6 +282,12 @@ export function mountSequenceEditor({
   let lastSweepPreviewSequence = null;
   let lastSweepPreviewLimitsKey = null;
   let lastSweepUploadActive = null;
+  let patternDialogOpen = false;
+  let currentPatternPreview = null;
+  let lastPatternAction = null;
+  let lastPatternPreviewSequence = null;
+  let lastPatternPreviewLimitsKey = null;
+  let lastPatternUploadActive = null;
 
   function currentLimits() {
     return sequenceLimitsFromInfo(store.getState().deviceInfo);
@@ -231,6 +296,7 @@ export function mountSequenceEditor({
   function applyValueSequence(nextSequence) {
     skipRebuildFor = nextSequence;
     clearSweepResult();
+    clearPatternResult();
     try {
       store.setState({ sequence: nextSequence });
     } finally {
@@ -246,6 +312,7 @@ export function mountSequenceEditor({
   function applyStructuralSequence(nextSequence, extraPatch = {}, options = {}) {
     skipRebuildFor = null;
     if (!options.preserveSweepResult) clearSweepResult();
+    if (!options.preservePatternResult) clearPatternResult();
     store.setState({ sequence: nextSequence, ...extraPatch });
     render(store.getState());
   }
@@ -274,6 +341,32 @@ export function mountSequenceEditor({
       els.sweepUndo.disabled = !showUndo;
     }
     els.sweepResult.hidden = false;
+  }
+
+  function clearPatternResult() {
+    lastPatternAction = null;
+    if (els.patternResult) els.patternResult.hidden = true;
+    if (els.patternResultActions) els.patternResultActions.hidden = true;
+    if (els.patternResultText) els.patternResultText.textContent = '';
+    if (els.patternRemove) els.patternRemove.hidden = true;
+    if (els.patternUndo) els.patternUndo.hidden = true;
+  }
+
+  function showPatternResult(text, { showRemove = false, showUndo = false } = {}) {
+    if (!els.patternResult) return;
+    setText(els.patternResultText, text);
+    if (els.patternResultActions) {
+      els.patternResultActions.hidden = !(showRemove || showUndo);
+    }
+    if (els.patternRemove) {
+      els.patternRemove.hidden = !showRemove;
+      els.patternRemove.disabled = !showRemove;
+    }
+    if (els.patternUndo) {
+      els.patternUndo.hidden = !showUndo;
+      els.patternUndo.disabled = !showUndo;
+    }
+    els.patternResult.hidden = false;
   }
 
   function sweepStepRange(startIndex, count) {
@@ -607,6 +700,438 @@ export function mountSequenceEditor({
     lastSweepAction = null;
     applyStructuralSequence(restored, {}, { preserveSweepResult: true });
     showSweepResult('Undid the last sweep edit — the previous sequence is restored.', {
+      showRemove: false,
+      showUndo: false,
+    });
+    return restored;
+  }
+
+  function patternStepRange(startIndex, count) {
+    if (count <= 1) return `step ${startIndex + 1}`;
+    return `steps ${startIndex + 1}–${startIndex + count}`;
+  }
+
+  function readPatternKind() {
+    const value = sweepSelectValue(els.patternTemplate, PATTERN_KIND.TWO_TONE);
+    return Object.values(PATTERN_KIND).includes(value) ? value : PATTERN_KIND.TWO_TONE;
+  }
+
+  function readPatternConfig() {
+    const kind = readPatternKind();
+    const defaults = PATTERN_DEFAULTS[kind];
+    const config = {
+      motors: [
+        sweepCheckboxValue(els.patternMotor1, defaults.motors[0]),
+        sweepCheckboxValue(els.patternMotor2, defaults.motors[1]),
+        sweepCheckboxValue(els.patternMotor3, defaults.motors[2]),
+      ],
+      waveform: sweepSelectValue(els.patternWaveform, String(defaults.waveform)),
+      amplitude_pct: sweepNumberInputValue(els.patternAmplitude, defaults.amplitude_pct),
+      phase_deg: sweepNumberInputValue(els.patternPhase, defaults.phase_deg),
+      ramp_ms: sweepNumberInputValue(els.patternRamp, defaults.ramp_ms),
+    };
+    if (kind === PATTERN_KIND.TWO_TONE) {
+      config.tone_a_hz = sweepNumberInputValue(els.patternToneAHz, defaults.tone_a_hz);
+      config.tone_b_hz = sweepNumberInputValue(els.patternToneBHz, defaults.tone_b_hz);
+      config.switch_ms = sweepNumberInputValue(els.patternSwitchMs, defaults.switch_ms);
+      config.steps = sweepNumberInputValue(
+        els.patternTwoToneSteps,
+        defaults.steps,
+      );
+    } else if (kind === PATTERN_KIND.PING) {
+      config.frequency_hz = sweepNumberInputValue(
+        els.patternPingFrequencyHz,
+        defaults.frequency_hz,
+      );
+      config.on_ms = sweepNumberInputValue(els.patternPingOnMs, defaults.on_ms);
+      config.off_ms = sweepNumberInputValue(els.patternPingOffMs, defaults.off_ms);
+      config.cycles = sweepNumberInputValue(els.patternPingCycles, defaults.cycles);
+    } else if (kind === PATTERN_KIND.PULSE_TRAIN) {
+      config.frequency_hz = sweepNumberInputValue(
+        els.patternPulseFrequencyHz,
+        defaults.frequency_hz,
+      );
+      config.on_ms = sweepNumberInputValue(els.patternPulseOnMs, defaults.on_ms);
+      config.off_ms = sweepNumberInputValue(els.patternPulseOffMs, defaults.off_ms);
+      config.cycles = sweepNumberInputValue(els.patternPulseCycles, defaults.cycles);
+    } else if (kind === PATTERN_KIND.SWELL) {
+      config.frequency_low_hz = sweepNumberInputValue(
+        els.patternSwellFreqLowHz,
+        defaults.frequency_low_hz,
+      );
+      config.frequency_high_hz = sweepNumberInputValue(
+        els.patternSwellFreqHighHz,
+        defaults.frequency_high_hz,
+      );
+      config.up_ms = sweepNumberInputValue(els.patternSwellUpMs, defaults.up_ms);
+      config.down_ms = sweepNumberInputValue(els.patternSwellDownMs, defaults.down_ms);
+      config.steps_up = sweepNumberInputValue(
+        els.patternSwellStepsUp,
+        defaults.steps_up,
+      );
+      config.steps_down = sweepNumberInputValue(
+        els.patternSwellStepsDown,
+        defaults.steps_down,
+      );
+      config.amp_min_pct = sweepNumberInputValue(
+        els.patternSwellAmpMin,
+        defaults.amp_min_pct,
+      );
+      config.amp_max_pct = sweepNumberInputValue(
+        els.patternSwellAmpMax,
+        defaults.amp_max_pct,
+      );
+    }
+    return { kind, config };
+  }
+
+  function updatePatternFieldVisibility() {
+    const kind = readPatternKind();
+    setHidden(els.patternFieldsTwoTone, kind !== PATTERN_KIND.TWO_TONE);
+    setHidden(els.patternFieldsPing, kind !== PATTERN_KIND.PING);
+    setHidden(els.patternFieldsPulseTrain, kind !== PATTERN_KIND.PULSE_TRAIN);
+    setHidden(els.patternFieldsSwell, kind !== PATTERN_KIND.SWELL);
+    if (els.patternAmplitudeField) {
+      els.patternAmplitudeField.hidden = kind === PATTERN_KIND.SWELL;
+    }
+    const info = PATTERN_TEMPLATE_INFO.find((entry) => entry.kind === kind);
+    setText(
+      els.patternDescription,
+      `${info ? `${info.label}: ${info.description}` : ''} The device plays an uploaded, started sequence autonomously — safe to close this page.`,
+    );
+  }
+
+  function applyPatternLimitsToInputs(limits) {
+    const setRange = (input, min, max) => {
+      if (!input) return;
+      input.min = String(min);
+      input.max = String(max);
+    };
+    for (const input of [
+      els.patternToneAHz,
+      els.patternToneBHz,
+      els.patternPingFrequencyHz,
+      els.patternPulseFrequencyHz,
+      els.patternSwellFreqLowHz,
+      els.patternSwellFreqHighHz,
+    ]) {
+      setRange(input, limits.frequency_min_hz, limits.frequency_max_hz);
+    }
+    setRange(els.patternSwitchMs, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(els.patternPingOnMs, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(els.patternPingOffMs, 0, limits.duration_max_ms);
+    setRange(els.patternPulseOnMs, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(els.patternPulseOffMs, 0, limits.duration_max_ms);
+    setRange(els.patternSwellUpMs, limits.duration_min_ms, limits.duration_max_ms);
+    setRange(els.patternSwellDownMs, limits.duration_min_ms, limits.duration_max_ms);
+    for (const input of [
+      els.patternTwoToneSteps,
+      els.patternPingCycles,
+      els.patternPulseCycles,
+      els.patternSwellStepsUp,
+      els.patternSwellStepsDown,
+    ]) {
+      setRange(input, 1, limits.max_steps);
+    }
+    for (const input of [
+      els.patternAmplitude,
+      els.patternSwellAmpMin,
+      els.patternSwellAmpMax,
+    ]) {
+      setRange(input, limits.amplitude_min_pct, limits.amplitude_max_pct);
+    }
+    setRange(els.patternPhase, limits.phase_min_deg, limits.phase_max_deg);
+    setRange(els.patternRamp, limits.ramp_min_ms, limits.ramp_max_ms);
+    if (els.patternAmplitudeHint) {
+      els.patternAmplitudeHint.textContent =
+        `Requested amplitude is ${limits.amplitude_min_pct}–${limits.amplitude_max_pct}%; ` +
+        `firmware caps effective output at the reported ${limits.amplitude_ceiling_pct}% ceiling.`;
+    }
+  }
+
+  function populatePatternPositions(sequenceLength, { reset = false } = {}) {
+    const select = els.patternPosition;
+    if (!select) return;
+    const previous = select.value;
+    const options = [];
+    for (let index = 0; index <= sequenceLength; index += 1) {
+      const option = doc.createElement('option');
+      option.value = String(index);
+      if (index === sequenceLength) {
+        option.textContent =
+          sequenceLength === 0
+            ? 'At end (empty sequence)'
+            : `At end (after step ${sequenceLength})`;
+      } else {
+        option.textContent = `Before step ${index + 1}`;
+      }
+      options.push(option);
+    }
+    select.textContent = '';
+    for (const option of options) select.appendChild(option);
+    let nextValue = String(sequenceLength);
+    if (!reset) {
+      const parsed = Number(previous);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= sequenceLength) {
+        nextValue = String(parsed);
+      }
+    }
+    select.value = nextValue;
+  }
+
+  function clearPatternPreviewList() {
+    if (!els.patternPreviewList) return;
+    if (typeof els.patternPreviewList.replaceChildren === 'function') {
+      els.patternPreviewList.replaceChildren();
+    } else {
+      els.patternPreviewList.children = [];
+    }
+  }
+
+  function appendPatternPreviewItem(text) {
+    if (!els.patternPreviewList) return;
+    const item = doc.createElement('li');
+    item.textContent = text;
+    els.patternPreviewList.appendChild(item);
+  }
+
+  function formatRateHz(hz) {
+    if (!Number.isFinite(hz)) return '—';
+    if (Number.isInteger(hz)) return String(hz);
+    return hz.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function patternSummaryText(result) {
+    if (result.kind === PATTERN_KIND.TWO_TONE) {
+      return (
+        `${result.stepCount} step(s) (${result.pairCount} A/B pair(s)) · ` +
+        `${result.toneAHz}/${result.toneBHz} Hz alternating every ${result.switchMs} ms · ` +
+        `Δf = ${result.beatDifferenceHz} Hz · switch rate ${formatRateHz(result.switchRateHz)} Hz · ` +
+        `total ${result.totalDurationMs} ms`
+      );
+    }
+    if (result.kind === PATTERN_KIND.SWELL) {
+      const freqText =
+        result.frequencyLowHz === result.frequencyHighHz
+          ? `${result.frequencyLowHz} Hz fixed`
+          : `${result.frequencyLowHz}→${result.frequencyHighHz}→${result.frequencyLowHz} Hz`;
+      return (
+        `Swell: ${result.stepCount} step(s) (${result.upSteps} up + ${result.downSteps} down) · ` +
+        `${freqText} · amplitude ${result.amplitudeMinPct}→${result.amplitudeMaxPct}→${result.amplitudeMinPct}% · ` +
+        `total ${result.totalDurationMs} ms`
+      );
+    }
+    const label = result.kind === PATTERN_KIND.PING ? 'Ping' : 'Pulse train';
+    const offText =
+      result.offMs > 0 ? `off ${result.offMs} ms` : 'no off step';
+    return (
+      `${label}: ${result.cycles} pulse(s) · ${result.frequencyHz} Hz on ${result.onMs} ms / ` +
+      `${offText} · ${result.stepCount} step(s) · cycle ${result.periodMs} ms ` +
+      `(${formatRateHz(result.repetitionRateHz)} cycles/s) · total ${result.totalDurationMs} ms`
+    );
+  }
+
+  function patternPreviewItem(result, index) {
+    const step = result.steps[index];
+    if (result.kind === PATTERN_KIND.TWO_TONE) {
+      return `Step ${index + 1} (${result.toneSequence[index]}) — ${result.frequencies[index]} Hz — ${step.duration_ms} ms`;
+    }
+    if (result.kind === PATTERN_KIND.SWELL) {
+      return (
+        `Step ${index + 1} (${result.directions[index]}) — ${result.frequencies[index]} Hz — ` +
+        `${result.amplitudes[index]}% — ${step.duration_ms} ms`
+      );
+    }
+    const isOff = result.offMs > 0 && index % 2 === 1;
+    return isOff
+      ? `Step ${index + 1} (off) — off — ${step.duration_ms} ms`
+      : `Step ${index + 1} (on) — ${result.frequencyHz} Hz — ${step.duration_ms} ms`;
+  }
+
+  function refreshPatternPreview() {
+    if (!els.patternPreviewList || !els.patternDialog) {
+      return { result: null, insertable: false, message: '' };
+    }
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const sequence = state.sequence;
+    const stepCount = Array.isArray(sequence?.steps) ? sequence.steps.length : 0;
+    lastPatternPreviewSequence = state.sequence;
+    lastPatternPreviewLimitsKey = limitsKey(state);
+    lastPatternUploadActive = Boolean(view.uploading);
+    applyPatternLimitsToInputs(limits);
+    updatePatternFieldVisibility();
+    populatePatternPositions(stepCount, { reset: false });
+
+    let result = null;
+    try {
+      const { kind, config } = readPatternConfig();
+      result = generatePattern(kind, config, limits);
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      currentPatternPreview = null;
+      setText(els.patternSummary, '');
+      setText(els.patternWarnings, '');
+      clearPatternPreviewList();
+      const message = err.message || String(err);
+      setText(els.patternMessage, message);
+      setDisabled(els.patternInsert, true);
+      if (els.patternInsert) els.patternInsert.title = message;
+      return { result: null, insertable: false, message, insertIndex: null };
+    }
+
+    currentPatternPreview = result;
+    setText(els.patternSummary, patternSummaryText(result));
+    setText(els.patternWarnings, result.warnings.join(' '));
+    clearPatternPreviewList();
+    for (let index = 0; index < result.stepCount; index += 1) {
+      appendPatternPreviewItem(patternPreviewItem(result, index));
+    }
+
+    const rawPosition = els.patternPosition ? Number(els.patternPosition.value) : stepCount;
+    const insertIndex =
+      Number.isInteger(rawPosition) && rawPosition >= 0 && rawPosition <= stepCount
+        ? rawPosition
+        : stepCount;
+    let message = '';
+    let insertable = false;
+    if (stepCount + result.stepCount > limits.max_steps) {
+      const free = Math.max(0, limits.max_steps - stepCount);
+      message =
+        `Cannot insert ${result.stepCount} pattern step(s): the sequence has ` +
+        `${stepCount} of ${limits.max_steps} steps (${free} free). Remove steps or ` +
+        `reduce the pattern; nothing will be inserted.`;
+    } else if (!view.canEditSteps) {
+      message = 'Wait for the current upload to finish before inserting pattern steps.';
+    } else {
+      insertable = true;
+    }
+    setText(els.patternMessage, message);
+    setDisabled(els.patternInsert, !insertable);
+    if (els.patternInsert) els.patternInsert.title = insertable ? '' : message;
+    return { result, insertable, message, insertIndex };
+  }
+
+  function openPatternDialog() {
+    if (!els.patternDialog) return null;
+    const state = store.getState();
+    const view = buildSequenceViewModel(state);
+    if (!view.canEditSteps) return null;
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const stepCount = Array.isArray(state.sequence?.steps)
+      ? state.sequence.steps.length
+      : 0;
+    applyPatternLimitsToInputs(limits);
+    updatePatternFieldVisibility();
+    populatePatternPositions(stepCount, { reset: true });
+    patternDialogOpen = true;
+    els.patternDialog.hidden = false;
+    if (typeof els.patternDialog.showModal === 'function') {
+      try {
+        if (!els.patternDialog.open) els.patternDialog.showModal();
+      } catch {
+        els.patternDialog.open = true;
+      }
+    } else {
+      els.patternDialog.open = true;
+    }
+    const preview = refreshPatternPreview();
+    if (els.patternTemplate && typeof els.patternTemplate.focus === 'function') {
+      els.patternTemplate.focus();
+    }
+    return preview;
+  }
+
+  function closePatternDialog() {
+    patternDialogOpen = false;
+    if (!els.patternDialog) return;
+    if (typeof els.patternDialog.close === 'function' && els.patternDialog.open) {
+      els.patternDialog.close();
+    }
+    els.patternDialog.open = false;
+    els.patternDialog.hidden = true;
+  }
+
+  function insertCurrentPattern() {
+    const preview = refreshPatternPreview();
+    if (!preview.result) return null;
+    const state = store.getState();
+    if (!preview.insertable) {
+      return null;
+    }
+    const limits = sequenceLimitsFromInfo(state.deviceInfo);
+    const sequence = state.sequence;
+    const stepCount = Array.isArray(sequence?.steps) ? sequence.steps.length : 0;
+    const rawPosition = els.patternPosition ? Number(els.patternPosition.value) : stepCount;
+    const insertIndex =
+      Number.isInteger(rawPosition) && rawPosition >= 0 && rawPosition <= stepCount
+        ? rawPosition
+        : stepCount;
+    try {
+      const next = insertPatternSteps(sequence, preview.result.steps, insertIndex, limits);
+      const insertedCount = preview.result.steps.length;
+      lastPatternAction = {
+        kind: 'insert',
+        snapshot: sequence,
+        startIndex: insertIndex,
+        count: insertedCount,
+      };
+      applyStructuralSequence(next, {}, { preservePatternResult: true });
+      showPatternResult(
+        `Inserted ${insertedCount} pattern step(s) at ${patternStepRange(insertIndex, insertedCount)}.`,
+        { showRemove: true, showUndo: true },
+      );
+      closePatternDialog();
+      return { sequence: next, startIndex: insertIndex, count: insertedCount };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      setText(els.patternMessage, message);
+      setDisabled(els.patternInsert, true);
+      if (els.patternInsert) els.patternInsert.title = message;
+      if (!(err instanceof PatternValidationError)) {
+        store.setState({ error: describeError(err) });
+      }
+      return null;
+    }
+  }
+
+  function removeInsertedPattern() {
+    if (!lastPatternAction || lastPatternAction.kind !== 'insert') return null;
+    const state = store.getState();
+    if (!buildSequenceViewModel(state).canEditSteps) return null;
+    const { startIndex, count } = lastPatternAction;
+    try {
+      const next = removePatternSteps(state.sequence, startIndex, count);
+      lastPatternAction = {
+        kind: 'remove',
+        snapshot: state.sequence,
+        startIndex,
+        count,
+      };
+      applyStructuralSequence(next, {}, { preservePatternResult: true });
+      showPatternResult(
+        `Removed ${count} inserted pattern step(s) from ${patternStepRange(startIndex, count)}.`,
+        { showRemove: false, showUndo: true },
+      );
+      return next;
+    } catch (err) {
+      showPatternResult(
+        `Could not remove inserted pattern steps: ${err && err.message ? err.message : String(err)}`,
+        { showRemove: false, showUndo: true },
+      );
+      return null;
+    }
+  }
+
+  function undoPatternEdit() {
+    if (!lastPatternAction || !lastPatternAction.snapshot) return null;
+    const state = store.getState();
+    if (!buildSequenceViewModel(state).canEditSteps) return null;
+    const restored = lastPatternAction.snapshot;
+    lastPatternAction = null;
+    applyStructuralSequence(restored, {}, { preservePatternResult: true });
+    showPatternResult('Undid the last pattern edit — the previous sequence is restored.', {
       showRemove: false,
       showUndo: false,
     });
@@ -1011,6 +1536,14 @@ export function mountSequenceEditor({
     if (els.sweepUndo) {
       setDisabled(els.sweepUndo, !view.canEditSteps || !lastSweepAction);
     }
+    setDisabled(els.patternOpen, !view.canEditSteps);
+    if (els.patternOpen) {
+      els.patternOpen.title = view.canEditSteps ? '' : 'Wait for the upload to finish.';
+    }
+    if (els.patternRemove) setDisabled(els.patternRemove, !view.canEditSteps);
+    if (els.patternUndo) {
+      setDisabled(els.patternUndo, !view.canEditSteps || !lastPatternAction);
+    }
     setDisabled(els.importButton, !view.canImport);
     setDisabled(els.exportButton, !view.canExport);
     setDisabled(els.upload, !view.canUpload);
@@ -1069,6 +1602,14 @@ export function mountSequenceEditor({
         Boolean(view.uploading) !== lastSweepUploadActive)
     ) {
       refreshSweepPreview();
+    }
+    if (
+      patternDialogOpen &&
+      (state.sequence !== lastPatternPreviewSequence ||
+        lk !== lastPatternPreviewLimitsKey ||
+        Boolean(view.uploading) !== lastPatternUploadActive)
+    ) {
+      refreshPatternPreview();
     }
     return view;
   }
@@ -1263,7 +1804,86 @@ export function mountSequenceEditor({
     });
   }
 
+  if (els.patternOpen) {
+    els.patternOpen.addEventListener('click', () => {
+      if (els.patternOpen.disabled) return;
+      openPatternDialog();
+    });
+  }
+  for (const control of [
+    els.patternTemplate,
+    els.patternMotor1,
+    els.patternMotor2,
+    els.patternMotor3,
+    els.patternToneAHz,
+    els.patternToneBHz,
+    els.patternSwitchMs,
+    els.patternTwoToneSteps,
+    els.patternPingFrequencyHz,
+    els.patternPingOnMs,
+    els.patternPingOffMs,
+    els.patternPingCycles,
+    els.patternPulseFrequencyHz,
+    els.patternPulseOnMs,
+    els.patternPulseOffMs,
+    els.patternPulseCycles,
+    els.patternSwellFreqLowHz,
+    els.patternSwellFreqHighHz,
+    els.patternSwellUpMs,
+    els.patternSwellDownMs,
+    els.patternSwellStepsUp,
+    els.patternSwellStepsDown,
+    els.patternSwellAmpMin,
+    els.patternSwellAmpMax,
+    els.patternWaveform,
+    els.patternAmplitude,
+    els.patternPhase,
+    els.patternRamp,
+  ]) {
+    if (!control) continue;
+    control.addEventListener('input', () => refreshPatternPreview());
+    control.addEventListener('change', () => refreshPatternPreview());
+  }
+  if (els.patternPosition) {
+    els.patternPosition.addEventListener('change', () => refreshPatternPreview());
+  }
+  if (els.patternClose) {
+    els.patternClose.addEventListener('click', () => closePatternDialog());
+  }
+  if (els.patternCancel) {
+    els.patternCancel.addEventListener('click', () => closePatternDialog());
+  }
+  if (els.patternInsert) {
+    els.patternInsert.addEventListener('click', () => {
+      if (els.patternInsert.disabled) return;
+      insertCurrentPattern();
+    });
+  }
+  if (els.patternRemove) {
+    els.patternRemove.addEventListener('click', () => {
+      if (els.patternRemove.disabled) return;
+      removeInsertedPattern();
+    });
+  }
+  if (els.patternUndo) {
+    els.patternUndo.addEventListener('click', () => {
+      if (els.patternUndo.disabled) return;
+      undoPatternEdit();
+    });
+  }
+  if (els.patternDialog) {
+    els.patternDialog.addEventListener('close', () => {
+      patternDialogOpen = false;
+      els.patternDialog.hidden = true;
+    });
+    els.patternDialog.addEventListener('cancel', () => {
+      patternDialogOpen = false;
+      els.patternDialog.hidden = true;
+    });
+  }
+
   clearSweepResult();
+  clearPatternResult();
   render(store.getState());
 
   return {
@@ -1278,6 +1898,13 @@ export function mountSequenceEditor({
     removeInsertedSweep,
     undoSweepEdit,
     getSweepPreview: () => currentSweepPreview,
+    openPatternDialog,
+    closePatternDialog,
+    refreshPatternPreview,
+    insertCurrentPattern,
+    removeInsertedPattern,
+    undoPatternEdit,
+    getPatternPreview: () => currentPatternPreview,
     getStepNodes: () => stepNodes,
     dispose() {
       disposed = true;

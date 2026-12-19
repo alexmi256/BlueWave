@@ -20,8 +20,9 @@ as committed.
 | `js/global-panel.js` | Global controls bar DOM component: master amplitude slider/number, master mute, global ramp, all-stop and explicit restart, per-motor effective-amplitude readout, relative-phase lock/unlock, offset display and rotate-all dial. |
 | `js/sequence-model.js` | Pure sequence-editor model: up to 128 steps across all 3 motors, duration/loop operations, device-derived limits/clamping, protocol validation, duration totals, and the strict JSON import/export document schema. |
 | `js/sweep-generator.js` | Pure chirp/sweep generator: linear/log frequency progression with nearest-Hz rounding and endpoint clamping, exact step-count/total-duration distribution (remainder to earliest steps), per-motor selection (selected motors sweep together, unselected written Off), optional end hold, 128-step cap insertion with clear all-or-nothing rejection, and removal helpers. No DOM or protocol-byte duplication. |
+| `js/pattern-generator.js` | Pure pattern-template generators (no DOM): two-tone beat (alternating A/B frequencies, Δf beat difference and switch rate), ping/tap and pulse-train/throb (shared on/off gate with explicit Off steps), and swell (amplitude ramp-up/down envelope with optional frequency glide). Clamps frequencies to the 20–250 Hz UI band and device limits, validates every generated step through `protocol.js`, envelopes/cadence are previewed, and insertion/removal is all-or-nothing within the 128-step cap. |
 | `js/sequence-device.js` | Pure staged upload planner/executor (`SEQ_CLEAR` → sequential acknowledged `SEQ_APPEND` batches of ≤8 steps → atomic `SEQ_COMMIT`, cancel/error handling) and device-reported sequence/playback view model (banner, live-vs-sequence state, preemption hint, disabled states). |
-| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" dialog with live step-frequency/duration preview and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
+| `js/sequence-editor.js` | Sequence editor DOM component: step list (add/remove/duplicate/move), per-step duration and 3-motor controls, loop mode/count, validation summary, "Generate sweep" and "Generate pattern" dialogs with live previews and insert-position choice (insert/remove/undo), JSON import/export, upload progress/cancel, Play/Stop buttons and truthful playing banner. |
 | `js/preset-library.js` | Pure preset operations (`LIST_PRESETS`, `SAVE_PRESET`, `LOAD_PRESET`, `DELETE_PRESET`, `SET_AUTOPLAY`), protocol name validation, device-limit/autoplay/save view model, plain-language latched/operation error mapping and ACK/result distinction. Never touches browser storage. |
 | `js/preset-panel.js` | Preset library & autoplay DOM component: device-derived list/refresh/empty/loading/error states, validated save form, accessible load/delete/autoplay confirmation dialog (warnings name the preset and unsaved editor edits) and global autoplay disable for a missing stored name. |
 | `js/app.js` | Page bootstrap: capability/secure-context gate, user-gesture Connect/Disconnect, reads `INFO`, `GET_STATUS` and `LIST_PRESETS` into the 3-motor store, mounts the motor panels, global controls bar, sequence editor and preset panel, sends coalesced live/global updates, sequence and preset commands with confirmation/readback, clears cached presets on disconnect/reconnect, and shows mapped device errors. |
@@ -191,6 +192,36 @@ columns on medium widths and a single stacked column on mobile.
   changes. After insertion, a result bar offers **Remove inserted sweep steps** and **Undo**
   (restores the previous sequence); any later sequence edit (structural, value change or loop mode)
   clears the stale result bar and undo snapshot.
+- **"Generate pattern…"** opens a second accessible dialog for pattern templates that build
+  ordinary protocol steps (no firmware or protocol change). The selected template controls which
+  inputs are shown; all templates share per-motor checkboxes (unselected motors are written
+  explicit Off/silent fields with the configured ramp), waveform (default pulse), amplitude
+  (0–100 % requested, ceiling noted), phase (0–360°, 360° → 0°), ramp (20–5000 ms or reported
+  device limits), and insert position (before any step or at the end; defaults to append).
+  Frequency inputs clamp visibly to 20–`min(250, max_frequency_hz)` Hz, and every generated step
+  is validated through `protocol.js`. Templates:
+  - **Two-tone beat:** tone A (60 Hz), tone B (70 Hz), switch interval per step (100 ms) and
+    total steps (20). Generates strictly alternating A/B steps (not a simultaneous mixer); the
+    preview lists the timeline and shows Δf = |B−A|, switch rate and total duration.
+  - **Ping / tap:** tone frequency (65 Hz), on_ms (80), off_ms (220), cycles (8). Generates one
+    tone on-step plus an explicit waveform-off step per cycle; preview lists cadence and pulses.
+  - **Pulse train / throb:** the same on/off gate with a shorter default off time (80 ms on,
+    40 ms off, 20 cycles) for a denser throb.
+  - **Swell:** low/high frequency (65/65 Hz; equal = fixed), up/down segment times (800/800 ms),
+    up/down step counts (8/8), and minimum/maximum amplitude (20/80 %). Ramp-up reaches the peak
+    once and ramp-down returns to the minimum; the preview lists every step's direction,
+    frequency, amplitude and duration and the summary shows the 20→80→20 % envelope.
+  Step counts clamp to `min(128, DeviceInfo.max_sequence_steps)` and each template clamps
+  cycles/segments to stay within that cap (including 0-off cycles and one-slot device limits).
+  Inserting into a sequence without enough free slots (including a full sequence) is atomic:
+  disabled with a clear message, nothing changes, and direct calls are rejected. After insertion,
+  a pattern result bar offers **Remove inserted pattern steps** and **Undo**; any value, loop-mode
+  or structural edit clears the stale result/undo, and inserting a sweep or pattern clears the
+  other generator's result. The page notes that an uploaded, started sequence plays autonomously
+  on the ESP32 and is safe after closing the page; use FOREVER loop mode for continuous patterns.
+  No new protocol opcodes or firmware commands are needed. Headless Chromium render checks of the
+  two-tone and swell dialogs are saved under `docs/media/68/` (`pattern-templates.png` and
+  `pattern-templates-swell.png`); no hardware run is claimed.
 - JSON files are downloaded/uploaded in the browser only (no server). The export document is:
   `{ "format": "bluewave-sequence", "version": 1, "loop_mode": <0|1|2>, "loop_count": <int>, "steps": [ { "duration_ms": <int>, "motors": [ { "waveform": <0..3>, "frequency_hz": <int>, "amplitude_pct": <int>, "phase_deg": <int>, "ramp_ms": <int> }, ×3 ] } ] }`.
   Import requires exactly that schema, validates limits against the connected device `INFO` (or
@@ -347,4 +378,12 @@ rendering/events, linked motor-panel phase edits, and `initApp` end-to-end over 
 for `SET_GLOBAL`/`GET_STATUS`/`ALL_STOP`/`SET_RUN`/`SET_MOTOR` ordering, mute, all-stop latch and
 explicit restart, linked/unlocked/rotate-all phase commands, error rollback, reconnect single-motor
 profile and no documented-protocol violations.
+`tests/web/pattern.test.mjs` covers every pattern template's pure math (two-tone exact A/B
+alternation, Δf/switch rate, odd lengths and cycles alias; ping/pulse-train on/off cadence,
+explicit off motor fields, zero-off and 128/one-slot caps; swell amplitude envelope, optional
+frequency glide, segment duration distribution, amplitude swap/clamps), frequency/parameter/clamp
+warnings, protocol codec/JSON round-trips, atomic 128-step/max_steps insertion and removal
+bounds, and mounted dialog DOM interactions (defaults, template switching, preview summaries and
+lists, custom per-motor insertion, visible >250 Hz clamping, full/near-full overflow prevention,
+cancel/close, remove/undo and stale-undo clearing, invalid input and upload locking).
 `tests/web/index.js` is the directory entry point Node resolves for the test command.

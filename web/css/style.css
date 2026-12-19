@@ -705,6 +705,15 @@ input:disabled {
   min-width: 0;
 }
 
+.pattern-fields {
+  margin-top: 0.25rem;
+}
+
+.pattern-fields[hidden],
+#sequence-pattern-amplitude-field[hidden] {
+  display: none;
+}
+
 .sweep-grid input[type="number"] {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -757,6 +766,10 @@ input:disabled {
 
 .sweep-message:empty {
   display: none;
+}
+
+.pattern-dialog {
+  width: min(820px, calc(100vw - 1.5rem));
 }
 
 @media (max-width: 520px) {
