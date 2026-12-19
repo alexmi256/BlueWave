@@ -185,7 +185,7 @@ test('quick pattern presets cover nine looping presets plus a separate max-ampli
               : WAVEFORM.PULSE;
           assert.equal(m.waveform, expectedWave, info.id);
           assert.ok(m.frequency_hz >= 20 && m.frequency_hz <= 250);
-          assert.ok(m.amplitude_pct >= 1 && m.amplitude_pct <= 10);
+          assert.ok(m.amplitude_pct >= 1 && m.amplitude_pct <= 50);
         }
       }
       const encoded = p.encodeSequenceStep(step, {
@@ -241,7 +241,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   for (const m of pulseBuzz.steps[0].motors) {
     assert.equal(m.waveform, WAVEFORM.PULSE);
     assert.equal(m.frequency_hz, 65);
-    assert.equal(m.amplitude_pct, 10);
+    assert.equal(m.amplitude_pct, 50);
     assert.equal(m.ramp_ms, 50);
   }
 
@@ -257,7 +257,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     assert.equal(step.duration_ms, 150);
     for (const m of step.motors) {
       assert.equal(m.waveform, WAVEFORM.PULSE);
-      assert.equal(m.amplitude_pct, 10);
+      assert.equal(m.amplitude_pct, 50);
       assert.equal(m.ramp_ms, 50);
     }
   }
@@ -275,7 +275,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
       for (const m of step.motors) {
         assert.equal(m.waveform, WAVEFORM.PULSE);
         assert.equal(m.frequency_hz, 70);
-        assert.equal(m.amplitude_pct, 10);
+        assert.equal(m.amplitude_pct, 50);
       }
     } else {
       assert.equal(step.duration_ms, 375);
@@ -300,7 +300,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
       assert.equal(m.frequency_hz, on ? 40 : 0);
-      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.amplitude_pct, on ? 50 : 0);
     }
   }
   assert.match(chug.description, /40 Hz Pulse 125 ms on \/ 125 ms off/);
@@ -316,7 +316,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.TRIANGLE : WAVEFORM.OFF);
       assert.equal(m.frequency_hz, on ? 55 : 0);
-      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.amplitude_pct, on ? 50 : 0);
       assert.equal(m.ramp_ms, 50);
     }
   }
@@ -336,7 +336,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
       assert.equal(m.frequency_hz, on ? 45 : 0);
-      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.amplitude_pct, on ? 50 : 0);
       assert.equal(m.ramp_ms, 50);
       assert.equal(m.phase_deg, 0);
     }
@@ -348,11 +348,11 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   assert.equal(swell.stepCount, 16);
   assert.equal(swell.totalDurationMs, 833);
   const amplitudes = swell.steps.map((step) => step.motors[0].amplitude_pct);
-  assert.equal(amplitudes[0], 1);
-  assert.equal(amplitudes[amplitudes.length - 1], 1);
-  assert.equal(Math.max(...amplitudes), 10);
-  assert.equal(Math.min(...amplitudes), 1);
-  assert.ok(amplitudes.every((amp) => amp >= 1 && amp <= 10));
+  assert.equal(amplitudes[0], 5);
+  assert.equal(amplitudes[amplitudes.length - 1], 5);
+  assert.equal(Math.max(...amplitudes), 50);
+  assert.equal(Math.min(...amplitudes), 5);
+  assert.ok(amplitudes.every((amp) => amp >= 5 && amp <= 50));
   assert.deepEqual(
     swell.pattern.directions,
     Array.from({ length: 16 }, (_, i) => (i < 8 ? 'up' : 'down')),
@@ -375,7 +375,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
   for (const m of rumble.steps[0].motors) {
     assert.equal(m.waveform, WAVEFORM.TRIANGLE);
     assert.equal(m.frequency_hz, 28);
-    assert.equal(m.amplitude_pct, 10);
+    assert.equal(m.amplitude_pct, 50);
     assert.equal(m.ramp_ms, 50);
   }
   assert.match(rumble.description, /28 Hz Triangle continuous/);
@@ -390,7 +390,7 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
     for (const m of step.motors) {
       assert.equal(m.waveform, on ? WAVEFORM.PULSE : WAVEFORM.OFF);
       assert.equal(m.frequency_hz, on ? 90 : 0);
-      assert.equal(m.amplitude_pct, on ? 10 : 0);
+      assert.equal(m.amplitude_pct, on ? 50 : 0);
       assert.equal(m.ramp_ms, 50);
     }
   }
@@ -400,19 +400,25 @@ test('quick pattern configs produce the exact expected steps, durations, frequen
 
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.PULSE_BUZZ].off_ms, 0);
   assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.MAX_AMP_TEST].amplitude_pct, null);
+  for (const id of Object.values(QUICK_PATTERN_IDS)) {
+    if (id === QUICK_PATTERN_IDS.MAX_AMP_TEST) continue;
+    assert.equal(QUICK_PATTERN_CONFIGS[id].amplitude_pct, 50, id);
+  }
+  assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.SWELL].amp_min_pct, 5);
+  assert.equal(QUICK_PATTERN_CONFIGS[QUICK_PATTERN_IDS.SWELL].amp_max_pct, 50);
 });
 
 test('quick pattern card descriptions include retuned firmware parameters and saved overrides drive the sequence fallback', () => {
   const descriptionChecks = {
-    [QUICK_PATTERN_IDS.PULSE_BUZZ]: [/65 Hz/, /SWELL depth 0/, /2000 mHz/],
-    [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: [/48\/54 Hz/, /Δ6 Hz/],
-    [QUICK_PATTERN_IDS.PING_TAP]: [/70 Hz/, /2500 mHz/, /attack 2 \/ sustain 20 \/ decay 3 ms/],
-    [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: [/40 Hz/, /4000 mHz/, /50 % duty/, /edge 4 ms/],
-    [QUICK_PATTERN_IDS.SLOW_THROB]: [/55 Hz Triangle/, /1500 mHz/, /35 % duty/, /edge 8 ms/],
-    [QUICK_PATTERN_IDS.SWELL]: [/65 Hz/, /1200 mHz/, /triangle/, /depth 90 %/],
-    [QUICK_PATTERN_IDS.HEARTBEAT]: [/45 Hz/, /1333 mHz/, /attack 5 \/ sustain 70 \/ decay 10 ms/, /375 ms half-period/],
-    [QUICK_PATTERN_IDS.RUMBLE]: [/28 Hz Triangle/, /SWELL depth 0/, /1000 mHz/],
-    [QUICK_PATTERN_IDS.STUTTER]: [/90 Hz/, /10000 mHz/, /20 % duty/, /edge 2 ms/],
+    [QUICK_PATTERN_IDS.PULSE_BUZZ]: [/65 Hz/, /SWELL depth 0/, /2000 mHz/, /at 50 %/],
+    [QUICK_PATTERN_IDS.TWO_TONE_BEAT]: [/48\/54 Hz/, /Δ6 Hz/, /at 50 %/],
+    [QUICK_PATTERN_IDS.PING_TAP]: [/70 Hz/, /2500 mHz/, /at 50 %/, /attack 2 \/ sustain 20 \/ decay 3 ms/],
+    [QUICK_PATTERN_IDS.PULSE_TRAIN_THROB]: [/40 Hz/, /4000 mHz/, /50 % duty/, /at 50 %/, /edge 4 ms/],
+    [QUICK_PATTERN_IDS.SLOW_THROB]: [/55 Hz Triangle/, /1500 mHz/, /35 % duty/, /at 50 %/, /edge 8 ms/],
+    [QUICK_PATTERN_IDS.SWELL]: [/65 Hz/, /1200 mHz/, /triangle/, /depth 90 %/, /5 %→50 %→5 %/],
+    [QUICK_PATTERN_IDS.HEARTBEAT]: [/45 Hz/, /1333 mHz/, /at 50 %/, /attack 5 \/ sustain 70 \/ decay 10 ms/, /375 ms half-period/],
+    [QUICK_PATTERN_IDS.RUMBLE]: [/28 Hz Triangle/, /SWELL depth 0/, /1000 mHz/, /at 50 %/],
+    [QUICK_PATTERN_IDS.STUTTER]: [/90 Hz/, /10000 mHz/, /20 % duty/, /at 50 %/, /edge 2 ms/],
   };
   for (const [id, patterns] of Object.entries(descriptionChecks)) {
     const info = QUICK_PATTERN_INFO.find((entry) => entry.id === id);
@@ -636,6 +642,12 @@ test('customize prefill round-trips each quick preset through the pure pattern g
     const quick = generateQuickPattern(info.id, limits, { deviceInfo });
     assert.deepEqual(generatedFromDialog.steps, quick.steps, info.id);
     assert.equal(generatedFromDialog.stepCount, quick.stepCount);
+    if (info.id === QUICK_PATTERN_IDS.SWELL) {
+      assert.equal(prefill.config.amp_min_pct, 5);
+      assert.equal(prefill.config.amp_max_pct, 50);
+    } else if (!info.oneShot) {
+      assert.equal(prefill.config.amplitude_pct, 50, info.id);
+    }
   }
 
   const twoTone = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.TWO_TONE_BEAT, {
@@ -646,6 +658,7 @@ test('customize prefill round-trips each quick preset through the pure pattern g
   assert.equal(twoTone.config.tone_b_hz, 54);
   assert.equal(twoTone.config.switch_ms, 150);
   assert.equal(twoTone.config.steps, 16);
+  assert.equal(twoTone.config.amplitude_pct, 50);
 
   const heartbeat = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.HEARTBEAT, {
     deviceInfo: INFO,
@@ -655,6 +668,7 @@ test('customize prefill round-trips each quick preset through the pure pattern g
   assert.equal(heartbeat.config.gap_ms, 290);
   assert.equal(heartbeat.config.rest_ms, 290);
   assert.equal(heartbeat.config.cycles, 6);
+  assert.equal(heartbeat.config.amplitude_pct, 50);
 
   const bench = getQuickPatternCustomizePrefill(QUICK_PATTERN_IDS.MAX_AMP_TEST, {
     deviceInfo: BENCH_INFO,
@@ -1221,7 +1235,7 @@ test('quick pattern replace uploads and starts, then Restore recovers the previo
     assert.equal(buzz.steps.length, 1);
     assert.equal(buzz.steps[0].duration_ms, 500);
     assert.equal(buzz.steps[0].motors[0].frequency_hz, 65);
-    assert.equal(buzz.steps[0].motors[0].amplitude_pct, 10);
+    assert.equal(buzz.steps[0].motors[0].amplitude_pct, 50);
     assert.equal(buzz.steps[0].motors[0].waveform, WAVEFORM.PULSE);
     assert.equal(h.editor.getQuickPatternUndo().snapshot.steps.length, 0);
   } finally {
@@ -1440,7 +1454,7 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     assert.equal(h.elements.get('sequence-pattern-tone-b-hz').value, '54');
     assert.equal(h.elements.get('sequence-pattern-switch-ms').value, '150');
     assert.equal(h.elements.get('sequence-pattern-two-tone-steps').value, '16');
-    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '10');
+    assert.equal(h.elements.get('sequence-pattern-amplitude').value, '50');
     assert.equal(h.elements.get('sequence-pattern-waveform').value, String(WAVEFORM.PULSE));
     assert.equal(h.elements.get('sequence-pattern-fields-two-tone').hidden, false);
     let preview = h.editor.getPatternPreview();
@@ -1488,17 +1502,17 @@ test('Customize… prefills the Generate pattern dialog with exact preset values
     assert.equal(previewList.children[2].textContent, 'Step 3 (on) — 45 Hz — 85 ms');
     assert.equal(previewList.children[3].textContent, 'Step 4 (off) — off — 290 ms');
 
-    // Swell prefill keeps the 1→10 % deep quick envelope inside the pattern dialog.
+    // Swell prefill keeps the 5→50 % deep quick envelope inside the pattern dialog.
     h.editor.quickCustomizeButtons.get(QUICK_PATTERN_IDS.SWELL).dispatch('click');
     assert.equal(h.elements.get('sequence-pattern-template').value, PATTERN_KIND.SWELL);
-    assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '1');
-    assert.equal(h.elements.get('sequence-pattern-swell-amp-max').value, '10');
+    assert.equal(h.elements.get('sequence-pattern-swell-amp-min').value, '5');
+    assert.equal(h.elements.get('sequence-pattern-swell-amp-max').value, '50');
     assert.equal(h.elements.get('sequence-pattern-swell-up-ms').value, '416');
     assert.equal(h.elements.get('sequence-pattern-swell-down-ms').value, '417');
     preview = h.editor.getPatternPreview();
-    assert.equal(preview.amplitudeMinPct, 1);
-    assert.equal(preview.amplitudeMaxPct, 10);
-    assert.match(h.elements.get('sequence-pattern-summary').textContent, /amplitude 1→10→1%/);
+    assert.equal(preview.amplitudeMinPct, 5);
+    assert.equal(preview.amplitudeMaxPct, 50);
+    assert.match(h.elements.get('sequence-pattern-summary').textContent, /amplitude 5→50→5%/);
 
     // Max amplitude prefill uses the reported 100 % ceiling, not a hardcoded value.
     h.editor.quickCustomizeButtons
@@ -1917,7 +1931,7 @@ test('initApp quick loop runs upload -> commit -> SEQ_START -> status and suppor
     for (const m of activeStep.motors) {
       assert.equal(m.waveform, WAVEFORM.PULSE);
       assert.equal(m.frequency_hz, 65);
-      assert.equal(m.amplitude_pct, 10);
+      assert.equal(m.amplitude_pct, 50);
       assert.equal(m.ramp_ms, 50);
     }
     const state = app.store.getState();
