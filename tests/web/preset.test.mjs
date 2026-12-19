@@ -1365,6 +1365,204 @@ test('delete and autoplay toggles wait for ACK and device readback; warnings nam
   }
 });
 
+test('disconnect during post-ACK preset list readback reports an acknowledged-but-interrupted error', async () => {
+  const cases = [
+    {
+      label: 'save',
+      triggerOpcode: OPCODE.SAVE_PRESET,
+      start: (elements) => {
+        const input = elements.get('preset-name-input');
+        input.value = 'readback';
+        input.dispatch('input');
+        elements.get('preset-save-button').dispatch('click');
+      },
+      context: /Save preset “readback” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect/,
+      messagePattern: /list readback interrupted/i,
+    },
+    {
+      label: 'delete',
+      triggerOpcode: OPCODE.DELETE_PRESET,
+      start: (elements) => {
+        presetButton(elements, 'delete', 'demo').dispatch('click');
+        elements.get('preset-confirm-ok').dispatch('click');
+      },
+      context: /Delete preset “demo” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect/,
+      messagePattern: /list readback interrupted/i,
+    },
+    {
+      label: 'autoplay',
+      triggerOpcode: OPCODE.SET_AUTOPLAY,
+      start: (elements) => {
+        presetButton(elements, 'autoplay', 'demo').dispatch('click');
+        elements.get('preset-confirm-ok').dispatch('click');
+      },
+      context: /autoplay change for preset “demo” was acknowledged by the device, but the preset list readback was interrupted by the Bluetooth disconnect/i,
+      messagePattern: /list readback interrupted/i,
+    },
+  ];
+
+  for (const scenario of cases) {
+    const fake = makeFakePresetGatt({ presets: { demo: { steps: 2 } } });
+    const { elements, app } = await openApp(fake);
+    try {
+      const listBefore = fake.commands.filter(
+        (command) => command.opcode === OPCODE.LIST_PRESETS,
+      ).length;
+      fake.state.delayOnceMs[OPCODE.LIST_PRESETS] = 60;
+      scenario.start(elements);
+      await waitUntil(
+        () =>
+          fake.commands.some((command) => command.opcode === scenario.triggerOpcode) &&
+          fake.commands.filter((command) => command.opcode === OPCODE.LIST_PRESETS).length >
+            listBefore,
+        `${scenario.label} ACK then list readback issued`,
+      );
+      elements.get('disconnect-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().connection === 'disconnected' &&
+          app.store.getState().presetLibrary.error !== null,
+        `${scenario.label} readback disconnect error shown`,
+      );
+      assert.equal(app.store.getState().presetLibrary.loaded, false);
+      assert.deepEqual(app.store.getState().presetLibrary.names, []);
+      assert.equal(elements.get('preset-list').children.length, 0);
+      assert.match(elements.get('preset-library-error').textContent, scenario.context);
+      assert.match(app.store.getState().presetLibrary.message, scenario.messagePattern);
+      await sleepMs(80);
+      await flush();
+      assert.deepEqual(app.store.getState().presetLibrary.names, []);
+      assert.equal(elements.get('preset-list').children.length, 0);
+    } finally {
+      await closeApp(app, elements);
+    }
+  }
+});
+
+test('disconnect during post-ACK load status readback reports an acknowledged-but-interrupted error', async () => {
+  const fake = makeFakePresetGatt({ presets: { demo: { steps: 2 } } });
+  const { elements, app } = await openApp(fake);
+  try {
+    fake.state.delayOnceMs[OPCODE.GET_STATUS] = 60;
+    presetButton(elements, 'load', 'demo').dispatch('click');
+    elements.get('preset-confirm-ok').dispatch('click');
+    await waitUntil(
+      () =>
+        fake.commands.some((command) => command.opcode === OPCODE.LOAD_PRESET) &&
+        fake.commands.filter((command) => command.opcode === OPCODE.GET_STATUS).length >= 2,
+      'load ACK then status readback issued',
+    );
+    elements.get('disconnect-button').dispatch('click');
+    await waitUntil(
+      () =>
+        app.store.getState().connection === 'disconnected' &&
+        app.store.getState().presetLibrary.error !== null,
+      'status readback disconnect error shown',
+    );
+    assert.equal(app.store.getState().presetLibrary.loaded, false);
+    assert.deepEqual(app.store.getState().presetLibrary.names, []);
+    assert.equal(app.store.getState().status, null);
+    assert.equal(elements.get('preset-list').children.length, 0);
+    assert.match(
+      elements.get('preset-library-error').textContent,
+      /Load preset “demo” was acknowledged by the device, but device status readback was interrupted by the Bluetooth disconnect/,
+    );
+    assert.match(app.store.getState().presetLibrary.message, /status readback interrupted/i);
+    await sleepMs(80);
+    await flush();
+    assert.deepEqual(app.store.getState().presetLibrary.names, []);
+  } finally {
+    await closeApp(app, elements);
+  }
+});
+
+test('transport timeouts during save and load show unconfirmed errors and load refreshes status', async () => {
+  // Save timeout: unconfirmed, list unchanged, no phantom preset.
+  {
+    const fake = makeFakePresetGatt({ presets: { demo: { steps: 2 } } });
+    const { elements, app } = await openApp(fake);
+    try {
+      fake.state.delayOnceMs[OPCODE.SAVE_PRESET] = 1120;
+      const input = elements.get('preset-name-input');
+      input.value = 'slow';
+      input.dispatch('input');
+      elements.get('preset-save-button').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().presetLibrary.busy === null &&
+          app.store.getState().presetLibrary.error !== null,
+        'save timeout surfaced',
+        3000,
+      );
+      assert.equal(app.store.getState().presetLibrary.error.kind, 'timeout');
+      assert.deepEqual(app.store.getState().presetLibrary.names, ['demo']);
+      assert.equal(elements.get('preset-list').children.length, 1);
+      assert.match(
+        elements.get('preset-library-error').textContent,
+        /Save preset “slow” was interrupted or not confirmed/,
+      );
+      assert.match(
+        elements.get('preset-library-error').textContent,
+        /did not respond in time/,
+      );
+      assert.match(elements.get('preset-library-message').textContent, /Preset list unchanged/);
+      assert.notEqual(input.value, '', 'name retained after unconfirmed save');
+      await sleepMs(160);
+      await flush();
+      assert.deepEqual(app.store.getState().presetLibrary.names, ['demo']);
+      assert.equal(elements.get('preset-list').children.length, 1);
+    } finally {
+      await closeApp(app, elements);
+    }
+  }
+
+  // Load timeout: unconfirmed error and an explicit GET_STATUS refresh follows.
+  {
+    const fake = makeFakePresetGatt({ presets: { demo: { steps: 2 } } });
+    const { elements, app } = await openApp(fake);
+    try {
+      fake.state.delayOnceMs[OPCODE.LOAD_PRESET] = 1120;
+      presetButton(elements, 'load', 'demo').dispatch('click');
+      elements.get('preset-confirm-ok').dispatch('click');
+      await waitUntil(
+        () =>
+          app.store.getState().presetLibrary.busy === null &&
+          app.store.getState().presetLibrary.error !== null,
+        'load timeout surfaced',
+        3000,
+      );
+      assert.equal(app.store.getState().presetLibrary.error.kind, 'timeout');
+      assert.deepEqual(app.store.getState().presetLibrary.names, ['demo']);
+      assert.equal(elements.get('preset-list').children.length, 1);
+      assert.match(
+        elements.get('preset-library-error').textContent,
+        /Load preset “demo” was interrupted or not confirmed/,
+      );
+      assert.match(
+        elements.get('preset-library-error').textContent,
+        /did not respond in time/,
+      );
+      assert.match(app.store.getState().presetLibrary.message, /Preset load failed/);
+      const loadIndex = fake.commands.findIndex(
+        (command) => command.opcode === OPCODE.LOAD_PRESET,
+      );
+      await waitUntil(
+        () =>
+          fake.commands
+            .slice(loadIndex + 1)
+            .some((command) => command.opcode === OPCODE.GET_STATUS),
+        'status refresh after load timeout',
+      );
+      await sleepMs(160);
+      await flush();
+      assert.deepEqual(app.store.getState().presetLibrary.names, ['demo']);
+      assert.equal(elements.get('preset-list').children.length, 1);
+    } finally {
+      await closeApp(app, elements);
+    }
+  }
+});
+
 test('reconnect never renders a stale cached list; refresh failures clear and explain', async () => {
   const fake = makeFakePresetGatt({ presets: { old: { steps: 1 } } });
   const { elements, app } = await openApp(fake);
