@@ -283,10 +283,11 @@ live command or a valid preset with the explicit autoplay flag starts output (in
   **5 s per motor**, after which that motor's effective output is capped to **≤ 50 %**. Requested/
   effective amplitude **above 75 %** may be driven continuously for at most **2.5 s per motor**,
   after which effective output is capped to **≤ 75 %** and at 5 s total above 50 % is capped to
-  **≤ 50 %**. Limits are independent per motor and track the pre-limiter amplitude after master
-  amplitude scaling, mute/off, pattern envelope/mix scaling and the ceiling (before the limiter's
-  own cap, so the limiter cannot reset its own timer); they track the amplitude setting/envelope,
-  not the instantaneous waveform sign or sample magnitude. Continuous timers reset when requested
+  **≤ 50 %**. Limits are independent per motor and track the instantaneous glided pre-limiter
+  amplitude after master amplitude scaling, mute/off, pattern envelope/mix scaling and the ceiling
+  (before the limiter's own cap, so the limiter cannot reset its own timer); they track the
+  amplitude setting/envelope, not the instantaneous waveform sign or sample magnitude. Continuous
+  timers reset when requested
   amplitude drops to/below 50 % (both timers) or to/below 75 % (> 75 % timer only, while the > 50 %
   continuous run continues); off, silent, muted/stopped or unfitted motors reset their timers.
   Transitions use a click-free bounded/ramped gain change (`LIMIT_RAMP_MS = 20 ms`) so the cap is

@@ -302,10 +302,10 @@ limiter in `firmware/components/synth/include/safety_limits.h`:
 | `BW_PEAK_AMP_LIMIT_PCT` / `BW_PEAK_AMP_MAX_MS` | **75 % / 2500 ms** | Requested/effective pre-limiter amplitude **above 75 %** may run continuously for at most 2.5 s per motor; at 2.5 s the effective output is capped to **≤ 75 %**, then the > 50 % rule caps it to **≤ 50 %** at 5 s total above 50 % |
 | `BW_LIMIT_RAMP_MS` | **20 ms** | De-click gain ramp; the cap pre-ramps so it is at/below the allowed cap by the deadline with bounded sample-to-sample changes |
 
-- **Per-motor and pre-limiter.** Limits are independent per motor 1/2/3 and track the requested/
-  effective pre-limiter amplitude **after** master amplitude scaling, mute/off, pattern envelope/mix
-  scaling and the ceiling, before the limiter's own clamp, so the limiter can never reset its own
-  timer. Live control, firmware patterns, sequences and boot autoplay all pass through the same
+- **Per-motor and pre-limiter.** Limits are independent per motor 1/2/3 and track the instantaneous
+  glided requested/effective pre-limiter amplitude **after** master amplitude scaling, mute/off,
+  pattern envelope/mix scaling and the ceiling, before the limiter's own clamp, so the limiter can
+  never reset its own timer and a timer reset cannot open the cap ahead of the amplitude ramp. Live control, firmware patterns, sequences and boot autoplay all pass through the same
   limiter. Stored target values and `Status.motors[]` reported parameters are unchanged; only the
   effective output is limited.
 - **Continuous timer reset rules.** Dropping to **≤ 50 %** resets both timers; dropping to **≤ 75 %**

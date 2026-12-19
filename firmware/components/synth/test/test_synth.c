@@ -1402,6 +1402,7 @@ static void test_limiter_threshold_variants(void)
 
 static void test_limiter_independence_and_reset(void)
 {
+    int16_t expected40 = (int16_t)((BW_SYNTH_PCM_MAX * 40 + 50) / 100);
     int16_t expected50 = (int16_t)((BW_SYNTH_PCM_MAX * 50 + 50) / 100);
     int16_t expected60 = (int16_t)((BW_SYNTH_PCM_MAX * 60 + 50) / 100);
     int16_t expected75 = (int16_t)((BW_SYNTH_PCM_MAX * 75 + 50) / 100);
@@ -1517,10 +1518,46 @@ static void test_limiter_independence_and_reset(void)
     int32_t release_step =
         max_sample_step(g_long[0], 1600u, prev, &has_prev);
     BW_TEST_ASSERT(release_step <= 2700);
+    /* The output never surges above the requested 50% while the cap opens. */
+    int16_t release_peak = peak_abs(g_long[0], 1600u);
+    BW_TEST_ASSERT(release_peak <= expected50 + 40);
     int16_t settled = peak_abs(&g_long[0][800u], 800u);
     BW_TEST_ASSERT(settled >= expected50 - 100 && settled <= expected50 + 100);
     BW_TEST_ASSERT(synth.voices[0].limiter.above_high_samples == 0u);
     BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples == 0u);
+
+    /* A long downward ramp to 40% stays capped at 50% until the glided
+     * amplitude actually falls below 50%, then settles at 40% (no boost). */
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p100_phase));
+    render_long_at(&synth, 0u, 88000u);
+    bw_motor_params_t p40_phase =
+        motor_params(BW_WAVEFORM_SINE, 200u, 40u, 45u, 5000u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p40_phase));
+    render_long_at(&synth, 0u, 88000u); /* 5.5 s after command */
+    int16_t ramp_peak = peak_abs(g_long[0], 88000u);
+    BW_TEST_ASSERT(ramp_peak <= expected50 + 40);
+    int16_t ramp_late = peak_abs(&g_long[0][80000u], 8000u); /* 5-5.5 s */
+    BW_TEST_ASSERT(ramp_late >= expected40 - 100 &&
+                   ramp_late <= expected40 + 100);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_high_samples == 0u);
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples == 0u);
+
+    /* A long downward target change does not reset the >75 timer while the
+     * glided effective output is still above 75%; the clamp still engages. */
+    bw_synth_init(&synth);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p100_phase));
+    render_long_at(&synth, 0u, 32000u); /* 2 s */
+    uint32_t peak_before = synth.voices[0].limiter.above_peak_samples;
+    BW_TEST_ASSERT(peak_before > 0u);
+    bw_motor_params_t p75_slow =
+        motor_params(BW_WAVEFORM_SINE, 200u, 75u, 45u, 5000u);
+    BW_TEST_ASSERT(bw_synth_set_motor(&synth, 0u, &p75_slow));
+    render_long_at(&synth, 0u, 4800u); /* 0.3 s: glided amplitude still >75% */
+    BW_TEST_ASSERT(synth.voices[0].limiter.above_peak_samples > peak_before);
+    render_long_at(&synth, 4800u, 16000u); /* 3.3 s total */
+    BW_TEST_ASSERT(synth.voices[0].limiter.cap_q16.current <=
+                   (int32_t)BW_PEAK_AMP_LIMIT_PCT * 65536);
 
     BW_TEST_PASS("limiter per-motor independence and timer reset rules");
 }

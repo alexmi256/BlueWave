@@ -2035,12 +2035,12 @@ static void assert_limiter_peaks(const int16_t peaks[8])
 {
     int16_t expected50 = (int16_t)((BW_SYNTH_PCM_MAX * 50 + 50) / 100);
     int16_t expected75 = (int16_t)((BW_SYNTH_PCM_MAX * 75 + 50) / 100);
-    /* 1-2 s above 75%, 3-4 s capped to 75%, 5-6 s capped to 50%. */
+    /* 1-2 s above 75%, 3-4 s capped to 75%, 6-7 s capped to 50%. */
     BW_TEST_ASSERT(peaks[1] > expected75 + 100);
     BW_TEST_ASSERT(peaks[3] <= expected75 + 40);
     BW_TEST_ASSERT(peaks[3] >= expected75 - 100);
-    BW_TEST_ASSERT(peaks[5] <= expected50 + 40);
-    BW_TEST_ASSERT(peaks[5] >= expected50 - 100);
+    BW_TEST_ASSERT(peaks[6] <= expected50 + 40);
+    BW_TEST_ASSERT(peaks[6] >= expected50 - 100);
 }
 
 static void test_limiter_live_sequence_pattern_autoplay(void)
@@ -2054,7 +2054,7 @@ static void test_limiter_live_sequence_pattern_autoplay(void)
     BW_TEST_ASSERT(run_set_motor(&exec, 1u,
                                  ble_motor(BW_WAVEFORM_SINE, 200u, 100u, 45u,
                                            20u)).result == BW_ERR_OK);
-    for (unsigned i = 0u; i < 6u; i++) {
+    for (unsigned i = 0u; i < 7u; i++) {
         render_one_second_peak(&exec, &peaks[i]);
     }
     assert_limiter_peaks(peaks);
@@ -2068,7 +2068,7 @@ static void test_limiter_live_sequence_pattern_autoplay(void)
         7000u, ble_motor(BW_WAVEFORM_SINE, 200u, 100u, 45u, 20u),
         ble_off(20u), ble_off(20u));
     load_playing_sequence(&exec, &step, 1u, BW_SEQ_LOOP_FOREVER, 0u);
-    for (unsigned i = 0u; i < 6u; i++) {
+    for (unsigned i = 0u; i < 7u; i++) {
         render_one_second_peak(&exec, &peaks[i]);
     }
     assert_limiter_peaks(peaks);
@@ -2089,7 +2089,7 @@ static void test_limiter_live_sequence_pattern_autoplay(void)
     swell.amplitude_pct = 100u;
     swell.ramp_ms = 20u;
     BW_TEST_ASSERT(run_set_pattern_raw(&exec, &swell).result == BW_ERR_OK);
-    for (unsigned i = 0u; i < 6u; i++) {
+    for (unsigned i = 0u; i < 7u; i++) {
         render_one_second_peak(&exec, &peaks[i]);
     }
     assert_limiter_peaks(peaks);
@@ -2114,7 +2114,7 @@ static void test_limiter_live_sequence_pattern_autoplay(void)
     bw_exec_init(&exec, &cfg);
     BW_TEST_ASSERT(bw_exec_boot(&exec));
     BW_TEST_ASSERT(bw_exec_mode(&exec) == BW_MODE_SEQUENCE);
-    for (unsigned i = 0u; i < 6u; i++) {
+    for (unsigned i = 0u; i < 7u; i++) {
         render_one_second_peak(&exec, &peaks[i]);
     }
     assert_limiter_peaks(peaks);

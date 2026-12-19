@@ -727,129 +727,14 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
                              scale_denominator);
 
             /*
-             * Pre-limiter requested/effective amplitude: motor amplitude
-             * setting, master gain/mute, gate, ceiling, pattern envelope/mix
-             * and waveform/enable presence, never the limiter's own cap. For
-             * live control the requested targets feed the continuous timers so
-             * the timer starts/ends with the command rather than after the
-             * ramp; pattern envelope and pattern-switch mix stay
-             * sample-accurate. The applied gain uses the instantaneous glided
-             * pre-limiter amplitude so a ramp/reset never steps the output.
+             * Pre-limiter effective amplitude: motor amplitude envelope,
+             * master gain/mute, gate, ceiling, pattern envelope/mix and
+             * waveform/enable presence, never the limiter's own cap. Using
+             * the instantaneous glided value for both timers and gain means
+             * timer resets cannot open the cap ahead of the amplitude ramp
+             * (no output boost above the requested level) and the limiter
+             * cannot reset its own timer from its clamped output.
              */
-            int32_t master_req_q16 = synth->master_gain_q16.target;
-            if (master_req_q16 < 0) {
-                master_req_q16 = 0;
-            } else if (master_req_q16 >
-                       (int32_t)(BW_AMPLITUDE_MAX_PCT * Q16_ONE)) {
-                master_req_q16 = (int32_t)(BW_AMPLITUDE_MAX_PCT * Q16_ONE);
-            }
-            int32_t gate_req_q16 = synth->output_gate_q16.target;
-            if (gate_req_q16 < 0) {
-                gate_req_q16 = 0;
-            } else if (gate_req_q16 > Q16_ONE) {
-                gate_req_q16 = Q16_ONE;
-            }
-            int32_t amp_req_q16 = v->amp_q16.target;
-            if (amp_req_q16 < 0) {
-                amp_req_q16 = 0;
-            } else if (amp_req_q16 >
-                       (int32_t)(BW_AMPLITUDE_MAX_PCT * Q16_ONE)) {
-                amp_req_q16 = (int32_t)(BW_AMPLITUDE_MAX_PCT * Q16_ONE);
-            }
-            int32_t live_eff_req_q16 =
-                (int32_t)(((int64_t)amp_req_q16 * (int64_t)master_req_q16) /
-                          ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
-            if (live_eff_req_q16 < 0) {
-                live_eff_req_q16 = 0;
-            } else if (live_eff_req_q16 > ceiling_q16) {
-                live_eff_req_q16 = ceiling_q16;
-            }
-            int64_t wave_activity =
-                (int64_t)v->wave_q16[0].target +
-                (int64_t)v->wave_q16[1].target +
-                (int64_t)v->wave_q16[2].target;
-            if (wave_activity < 0) {
-                wave_activity = 0;
-            } else if (wave_activity > Q16_ONE) {
-                wave_activity = Q16_ONE;
-            }
-            int64_t live_req_q16 =
-                (int64_t)live_eff_req_q16 * (int64_t)gate_req_q16 *
-                wave_activity / ((int64_t)Q16_ONE * Q16_ONE);
-            int64_t pattern_req_q16 = 0;
-            if (pattern_path) {
-                int32_t pattern_amp_cur_req =
-                    (int32_t)synth->pattern_cur.params.amplitude_pct *
-                    Q16_ONE;
-                int32_t cur_eff_req =
-                    (int32_t)(((int64_t)pattern_amp_cur_req *
-                               (int64_t)master_req_q16) /
-                              ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
-                if (cur_eff_req < 0) {
-                    cur_eff_req = 0;
-                } else if (cur_eff_req > ceiling_q16) {
-                    cur_eff_req = ceiling_q16;
-                }
-                int64_t cur_pre_q16 = 0;
-                if ((synth->pattern_cur.params.motor_mask &
-                     (uint8_t)(1u << voice)) != 0u) {
-                    int32_t env = synth->pattern_cur.env_q16;
-                    if (env < 0) {
-                        env = 0;
-                    } else if (env > Q16_ONE) {
-                        env = Q16_ONE;
-                    }
-                    cur_pre_q16 = (int64_t)cur_eff_req * (int64_t)env *
-                                  (int64_t)gate_req_q16 /
-                                  ((int64_t)Q16_ONE * Q16_ONE);
-                }
-                if (synth->pattern_has_prev) {
-                    int32_t pattern_amp_prev_req =
-                        (int32_t)synth->pattern_prev.params.amplitude_pct *
-                        Q16_ONE;
-                    int32_t prev_eff_req =
-                        (int32_t)(((int64_t)pattern_amp_prev_req *
-                                   (int64_t)master_req_q16) /
-                                  ((int64_t)BW_AMPLITUDE_MAX_PCT * Q16_ONE));
-                    if (prev_eff_req < 0) {
-                        prev_eff_req = 0;
-                    } else if (prev_eff_req > ceiling_q16) {
-                        prev_eff_req = ceiling_q16;
-                    }
-                    int64_t prev_pre_q16 = 0;
-                    if ((synth->pattern_prev.params.motor_mask &
-                         (uint8_t)(1u << voice)) != 0u) {
-                        int32_t env = synth->pattern_prev.env_q16;
-                        if (env < 0) {
-                            env = 0;
-                        } else if (env > Q16_ONE) {
-                            env = Q16_ONE;
-                        }
-                        prev_pre_q16 = (int64_t)prev_eff_req * (int64_t)env *
-                                       (int64_t)gate_req_q16 /
-                                       ((int64_t)Q16_ONE * Q16_ONE);
-                    }
-                    pattern_req_q16 =
-                        (prev_pre_q16 * (Q16_ONE - blend_q16) +
-                         cur_pre_q16 * blend_q16) /
-                        Q16_ONE;
-                } else {
-                    pattern_req_q16 = cur_pre_q16;
-                }
-            }
-            int32_t presence_req_q16 =
-                synth->pattern_on ? Q16_ONE : presence_q16;
-            int32_t request_q16;
-            if (pattern_path) {
-                request_q16 = (int32_t)(
-                    (live_req_q16 * (Q16_ONE - presence_req_q16) +
-                     pattern_req_q16 * presence_req_q16) /
-                    Q16_ONE);
-            } else {
-                request_q16 = (int32_t)live_req_q16;
-            }
-
-            /* Instantaneous glided pre-limiter amplitude for applying the cap. */
             int64_t wave_now_q16 =
                 (int64_t)sine_weight + (int64_t)triangle_weight +
                 (int64_t)pulse_weight;
@@ -899,21 +784,15 @@ void bw_synth_render(bw_synth_t *synth, int16_t *const out[BW_SYNTH_VOICES],
             } else {
                 out_pre_q16 = (int32_t)live_now_q16;
             }
-            if (request_q16 < 0) {
-                request_q16 = 0;
-            } else if (request_q16 > ceiling_q16) {
-                request_q16 = ceiling_q16;
-            }
             if (out_pre_q16 < 0) {
                 out_pre_q16 = 0;
             } else if (out_pre_q16 > ceiling_q16) {
                 out_pre_q16 = ceiling_q16;
             }
             if ((synth->active_mask & (uint8_t)(1u << voice)) == 0u) {
-                request_q16 = 0;
                 out_pre_q16 = 0;
             }
-            int32_t cap_q16 = limiter_update(&v->limiter, request_q16);
+            int32_t cap_q16 = limiter_update(&v->limiter, out_pre_q16);
             int32_t limiter_gain_q16 = Q16_ONE;
             if (out_pre_q16 > cap_q16 && out_pre_q16 > 0) {
                 limiter_gain_q16 =
