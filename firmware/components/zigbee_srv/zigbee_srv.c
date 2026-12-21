@@ -9,6 +9,7 @@
 #include "ezbee/zha.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "zigbee_local_guard.h"
 
 #define BW_ZB_ADAPTER_MAX_ATTRS 40u
 #define BW_ZB_NVS_NAMESPACE "bw_zigbee"
@@ -23,6 +24,7 @@ static const char *TAG = "bw.zigbee";
 static bw_zb_bridge_t *s_bridge;
 static atomic_bool s_zcl_ready;
 static atomic_uint s_force_sync_mask[2];
+static bw_zb_local_guard_t s_local_guard;
 static nvs_handle_t s_nvs;
 static bool s_nvs_ready;
 static bool s_persist_have_last;
@@ -171,11 +173,27 @@ static uint32_t attr_value_from_snapshot(const bw_zb_snapshot_t *snap,
     }
 }
 
+/*
+ * ESP-Zigbee-SDK 2.1.1 invokes the custom-cluster check/write callbacks for
+ * local ezb_zcl_set_attr_value() updates too, not only for remote ZCL writes.
+ * Local updates in the sync task are already validated snapshot values, so
+ * they are tagged with that task's token; remote callbacks run on the Zigbee
+ * mainloop task and therefore never match (even concurrently).
+ */
+static bool bw_local_update_active(void)
+{
+    return bw_zb_local_guard_is_local(
+        &s_local_guard, (uintptr_t)xTaskGetCurrentTaskHandle());
+}
+
 static ezb_zcl_status_t bw_zcl_check_value(uint16_t attr_id, uint8_t ep_id,
                                            void *value)
 {
     if (ep_id != BW_ZB_ENDPOINT_ID || value == NULL) {
         return EZB_ZCL_STATUS_UNSUP_ATTRIB;
+    }
+    if (bw_local_update_active()) {
+        return EZB_ZCL_STATUS_SUCCESS;
     }
     bw_zb_attr_info_t info;
     if (!bw_zb_attr_info(attr_id, &info) || s_bridge == NULL) {
@@ -191,6 +209,9 @@ static void bw_zcl_write_attr(uint8_t ep_id, uint16_t attr_id, void *new_value,
 {
     (void)manuf_code;
     if (ep_id != BW_ZB_ENDPOINT_ID || new_value == NULL || s_bridge == NULL) {
+        return;
+    }
+    if (bw_local_update_active()) {
         return;
     }
     bw_zb_attr_info_t info;
@@ -419,6 +440,7 @@ static void bw_zigbee_sync_task(void *arg)
     }
 
     size_t count = bw_zb_attr_count();
+    uintptr_t task_token = (uintptr_t)xTaskGetCurrentTaskHandle();
     for (;;) {
         bw_zb_snapshot_t snap;
         uint32_t force0 = atomic_exchange_explicit(
@@ -445,38 +467,48 @@ static void bw_zigbee_sync_task(void *arg)
                 }
             }
             if (changed_count > 0u) {
+                bool synced = false;
                 esp_zigbee_lock_acquire(portMAX_DELAY);
-                for (size_t c = 0u; c < changed_count; c++) {
-                    size_t i = changed[c];
-                    bw_zb_attr_info_t info;
-                    if (!bw_zb_attr_at(i, &info)) {
-                        continue;
+                if (!bw_zb_local_guard_enter(&s_local_guard, task_token)) {
+                    ESP_LOGE(TAG,
+                             "local attribute update guard busy; retrying");
+                } else {
+                    for (size_t c = 0u; c < changed_count; c++) {
+                        size_t i = changed[c];
+                        bw_zb_attr_info_t info;
+                        if (!bw_zb_attr_at(i, &info)) {
+                            continue;
+                        }
+                        uint32_t value = new_values[c];
+                        void *storage = NULL;
+                        if (info.type == BW_ZB_TYPE_UINT16) {
+                            s_attr_u16[i] = (uint16_t)value;
+                            storage = &s_attr_u16[i];
+                        } else {
+                            s_attr_u8[i] = (uint8_t)value;
+                            storage = &s_attr_u8[i];
+                        }
+                        (void)ezb_zcl_set_attr_value(
+                            BW_ZB_ENDPOINT_ID, BW_ZB_CLUSTER_ID,
+                            EZB_ZCL_CLUSTER_SERVER, info.id,
+                            BW_ZB_MANUF_CODE, storage, false);
                     }
-                    uint32_t value = new_values[c];
-                    void *storage = NULL;
-                    if (info.type == BW_ZB_TYPE_UINT16) {
-                        s_attr_u16[i] = (uint16_t)value;
-                        storage = &s_attr_u16[i];
-                    } else {
-                        s_attr_u8[i] = (uint8_t)value;
-                        storage = &s_attr_u8[i];
+                    for (size_t c = 0u; c < changed_count; c++) {
+                        size_t i = changed[c];
+                        bw_zb_attr_info_t info;
+                        if (bw_zb_attr_at(i, &info) &&
+                            (info.access & BW_ZB_ACCESS_REPORT) != 0u) {
+                            bw_report_attr(info.id);
+                        }
                     }
-                    (void)ezb_zcl_set_attr_value(
-                        BW_ZB_ENDPOINT_ID, BW_ZB_CLUSTER_ID,
-                        EZB_ZCL_CLUSTER_SERVER, info.id, BW_ZB_MANUF_CODE,
-                        storage, false);
-                }
-                for (size_t c = 0u; c < changed_count; c++) {
-                    size_t i = changed[c];
-                    bw_zb_attr_info_t info;
-                    if (bw_zb_attr_at(i, &info) &&
-                        (info.access & BW_ZB_ACCESS_REPORT) != 0u) {
-                        bw_report_attr(info.id);
-                    }
+                    bw_zb_local_guard_leave(&s_local_guard, task_token);
+                    synced = true;
                 }
                 esp_zigbee_lock_release();
-                for (size_t c = 0u; c < changed_count; c++) {
-                    s_last_value[changed[c]] = new_values[c];
+                if (synced) {
+                    for (size_t c = 0u; c < changed_count; c++) {
+                        s_last_value[changed[c]] = new_values[c];
+                    }
                 }
             }
 
@@ -623,6 +655,7 @@ esp_err_t bw_zigbee_srv_start(bw_zb_bridge_t *bridge, const char *sw_version,
     atomic_init(&s_zcl_ready, false);
     atomic_init(&s_force_sync_mask[0], 0u);
     atomic_init(&s_force_sync_mask[1], 0u);
+    bw_zb_local_guard_init(&s_local_guard);
     s_persist_have_last = false;
     s_persist_len = 0u;
     size_t loaded_len = 0u;

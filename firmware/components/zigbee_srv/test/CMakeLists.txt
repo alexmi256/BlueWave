@@ -4,6 +4,7 @@ add_executable(test_zigbee_bridge
     test_zigbee_bridge.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../zigbee_bridge.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../zigbee_patterns.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../zigbee_local_guard.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ble_srv/ble_exec.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/synth.c
@@ -53,6 +54,7 @@ set(ZIGBEE_TESTS
     zigbee_random_pattern_active_apply_fitted_and_limiter
     zigbee_pattern_watchdog_and_network_loss
     zigbee_persistence_encode_restore_and_corruption
+    zigbee_local_guard_isolates_tasks
 )
 
 foreach(test_name ${ZIGBEE_TESTS})

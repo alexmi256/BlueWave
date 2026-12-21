@@ -331,6 +331,16 @@ and persists changed settings off the render task. The bridge uses no dynamic al
   `0x1132`. Reports outside Zigbee bindings/configured reporting may be dropped by the stack; the
   converter should configure/read attributes as needed. Active reporting on the owner's Z2M
   2.14.4-1 add-on is ⬜ not hardware-tested.
+- **Local sync vs. remote writes (issue #109):** ESP-Zigbee-SDK 2.1.1 also invokes the custom
+  cluster `write_attr_cb` (and callbacks can observe local sets) for the sync task's local
+  `ezb_zcl_set_attr_value` updates. The sync task enters a task-token guard
+  (`zigbee_local_guard.h`) around those local set calls; the custom-cluster callbacks treat a value
+  update as local only when the caller token matches the sync task, so local updates are not fed
+  back into the bridge mailbox or logged as invalid writes. `check_value_cb` remains unchanged for
+  genuine coordinator writes (processed on the Zigbee mainloop task), which are still validated
+  and posted to the bridge, even if they race with a local sync update. Each local descriptor update
+  therefore updates the SDK value once and emits at most one report per changed reportable
+  attribute, with no recursive mailbox writes, force-sync loops or spurious read-only warnings.
 - `active_mask`, `mode`, `pattern_id` and `pattern_active` are reportable status; global, motor
   and Random bounds attributes are reportable state changes.
 

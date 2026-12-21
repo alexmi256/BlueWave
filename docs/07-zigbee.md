@@ -44,12 +44,15 @@ matches that file; install, HA entities, automations and troubleshooting are in
     endpoint 1, Basic (`BlueWave` / `BlueWave Zigbee` / app/SW version), optional Identify, custom
     manufacturer-specific cluster `0xFC00` (manufacturer code `0x1132`, 38 attributes including
     `pattern_id`/`pattern_active` and the 15 Random bounds attributes), ZCL check/write handlers,
-    signal handler, attribute sync/report task, NVS load/save/erase and factory reset.
-  - `test/test_zigbee_bridge.c` — 16 host CTest cases (mapping/validation, boot, silent writes,
+    signal handler, attribute sync/report task, NVS load/save/erase and factory reset. Local sync
+    task `ezb_zcl_set_attr_value` calls are task-token guarded (`zigbee_local_guard.h`) so the SDK's
+    custom-cluster callbacks do not feed local updates back into the bridge as remote writes
+    (issue #109).
+  - `test/test_zigbee_bridge.c` — 17 host CTest cases (mapping/validation, boot, silent writes,
     live/mute/master/all_stop, precedence/normalisation, fitted mask, watchdog, network loss,
     H5 limiter, lock-free hand-off, no dynamic allocation, preset table/Random defaults,
     pattern attrs/Random validation, pattern lifecycle/precedence, Random active/fitted/limiter,
-    pattern watchdog/network loss, persistence encode/restore/corruption).
+    pattern watchdog/network loss, persistence encode/restore/corruption, local sync guard).
 - **Shared engine path:** `zigbee_bridge` drives the existing `bw_exec_t`/synth/sequencer/pattern
   path, so the 16 kHz render task, H5 100 % ceiling, per-motor 5 s/2.5 s limiter, ramps and
   unfitted-motor silence rules are the same as BLE for live output, Quick patterns and Random
@@ -199,7 +202,7 @@ and the map has zero `/components/bt/` objects. `esp_zigbee`/`ezb_` symbols are 
 `std_bringup` and `tdm8_16` steps in the same `espressif/idf:v6.1.1` container, using
 `sdkconfig.defaults.h2.zigbee`, `BW_TRANSPORT=zigbee`, separate build directories and a cache for
 `firmware/managed_components` keyed on `firmware/dependencies.lock`. The existing S3/H2 BLE
-`std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 125 CTest cases: 109 existing + 16
+`std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 126 CTest cases: 109 existing + 17
 `zigbee_srv` tests) and `web-tests` (268 existing web Node tests plus 10 Zigbee2MQTT converter tests
 in `tests/zigbee/`) are preserved. `tools/check.sh` still runs the default S3 BLE build, host
 CTest, web tests and the converter tests; the H2 Zigbee `std_bringup`/`tdm8_16` builds were run
