@@ -118,7 +118,7 @@ state only updates from device reports/read responses.
 | `mute` | switch | `true`/`false` | `0x0011` BOOL R/W/report; glides master to 0/back, per-motor targets unchanged. |
 | `live_run` | switch | `true`/`false` | `0x0012` BOOL R/W/report; on stops any pattern, resumes stored live targets, arms 30 s watchdog; off ramps to silence and latches STOPPED. |
 | `all_stop` | **button** | press payload `"STOP"` | `0x0013` BOOL **write-only**; writes `1` to pulse ALL_STOP: 300 ms ramp to silence, clears pattern/live_run, latches STOPPED. No read/state/report; cannot be a switch because there is no readable state. |
-| `pattern_id` | select | `none`, `pulse_buzz`, `two_tone_beat`, `ping_tap`, `chug`, `slow_throb`, `swell`, `heartbeat`, `rumble`, `stutter`, `random_sequence` | `0x0002` UINT8 R/W/report (`0..10` matching the firmware/web Quick-pattern names). Nonzero starts/replaces a firmware pattern and preempts live; `none` stops with 300 ms ramp. |
+| `pattern_id` | select | `off`, `pulse_buzz`, `two_tone_beat`, `ping_tap`, `chug`, `slow_throb`, `swell`, `heartbeat`, `rumble`, `stutter`, `random_sequence` | `0x0002` UINT8 R/W/report (`0..10` matching the firmware/web Quick-pattern names; Z2M/HA label `off` maps to wire raw `0`/none/stop so it does not collide with HA's `None` reset-to-unknown sentinel). Nonzero starts/replaces a firmware pattern and preempts live; `off` stops with 300 ms ramp. |
 | `pattern_active` | binary sensor | `true`/`false` | `0x0003` BOOL read-only/report; `1` while a firmware pattern (Quick or Random) is active. |
 | `mode` | enum sensor | `idle`, `live`, `sequence`, `stopped` | `0x0001` UINT8 read-only/report; `0..3` (`sequence` reserved in Zigbee v1). |
 | `active_mask` | numeric sensor | 0–7 (diagnostic) | `0x0000` UINT8 read-only/report; bitmask of fitted motors (`0x01` std_bringup, `0x07` tdm8_16). |
@@ -254,7 +254,7 @@ action:
 
 While `live_run=true`, keep sending an accepted write at least every 30 s (the firmware watchdog
 stops live output at ~30.31 s worst case). End with `{"live_run": false}` or the all-stop button.
-Patterns run in firmware without that watchdog; stop them with `{"pattern_id": "none"}`,
+Patterns run in firmware without that watchdog; stop them with `{"pattern_id": "off"}` (wire raw `0`),
 `all_stop`, `live_run=0/1`, or network loss.
 
 ## 6. Safety and behavior notes
@@ -274,7 +274,7 @@ Patterns run in firmware without that watchdog; stop them with `{"pattern_id": "
   network loss/leave signals stop live and active patterns (300 ms ramp, ~310 ms worst case) and
   latch `STOPPED` until a new explicit start. Quick/Random patterns run autonomously without HA
   traffic while `live_run=false` and do not time out, but are stopped by network loss,
-  `all_stop`, `pattern_id=none`, or `live_run=0/1`.
+  `all_stop`, `pattern_id=off` (raw `0`), or `live_run=0/1`.
 - **Fitted motors only.** `active_mask` reports the compiled I2S profile (`0x01` or `0x07`);
   unfitted motors stay exact zero regardless of stored writes.
 - **Zigbee v1 scope.** Live controls, Quick patterns 1–9 and Random Sequence (ID 10) are

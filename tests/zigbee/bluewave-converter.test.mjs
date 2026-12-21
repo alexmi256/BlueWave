@@ -424,7 +424,7 @@ test("exposes cover all 38 controls/status with expected types, ranges, units an
     assert.equal(pattern.type, "enum");
     assert.equal(pattern.access, 0b111);
     assert.deepEqual(pattern.values, [
-        "none",
+        "off",
         "pulse_buzz",
         "two_tone_beat",
         "ping_tap",
@@ -607,7 +607,7 @@ test("fromZigbee converts a full sparse-safe report and numeric-ID fallback", ()
     // Sparse reports publish only the present keys; Z2M merges into state.
     assert.deepEqual(convertReport({master_amplitude: 75}), {master_amplitude: 75});
     assert.deepEqual(convertReport({pattern_active: false}), {pattern_active: false});
-    assert.deepEqual(convertReport({pattern_id: 0, mode: 0}), {pattern_id: "none", mode: "idle"});
+    assert.deepEqual(convertReport({pattern_id: 0, mode: 0}), {pattern_id: "off", mode: "idle"});
     // Numeric attribute IDs still map when the custom cluster was not applied.
     assert.deepEqual(convertReport({0x0010: 33, 0x0022: 75}), {master_amplitude: 33, amplitude_1: 75});
     assert.equal(convertReport({}), undefined);
@@ -640,7 +640,7 @@ test("writes validate/round to firmware rules, use mfgCode 0x1132 and never retu
         ["live_run", false, "live_run", false],
         ["pattern_id", "heartbeat", "pattern_id", 7],
         ["pattern_id", "random_sequence", "pattern_id", 10],
-        ["pattern_id", "none", "pattern_id", 0],
+        ["pattern_id", "off", "pattern_id", 0],
         ["pattern_id", 4, "pattern_id", 4],
         ["waveform_1", "pulse", "motor1_waveform", 3],
         ["waveform_2", "off", "motor2_waveform", 0],
@@ -720,6 +720,7 @@ test("invalid writes are rejected locally and read/write errors propagate", asyn
         ["master_amplitude", "not-a-number"],
         ["mute", "maybe"],
         ["pattern_id", "bogus"],
+        ["pattern_id", "none"],
         ["pattern_id", 11],
         ["waveform_1", "square"],
         ["waveform_2", 4],

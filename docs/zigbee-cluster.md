@@ -112,7 +112,7 @@ is driven; `tdm8_16` drives motors 1–3.
 
 | ID | Name | ZCL type | Access | Range | Default | Semantics |
 |---:|---|---|---|---|---|---|
-| `0x0002` | `pattern_id` | `UINT8` | Read/Write/Report | `0..10` | `0` | `0` none/stop; `1..9` Quick pattern (one `SET_PATTERN`-equivalent); `10` Random Sequence (kind 5). Write nonzero starts/replaces and preempts live (`live_run=false`). Write `0` stops an active pattern with a 300 ms silence ramp (PATTERN_OFF-equivalent); read reports the currently active id, `0` when none/stopped/preempted by live/`all_stop`/network loss. Values `11..255` → `INVALID_VALUE`. Last active id is persisted, but always restored as `0` at boot. |
+| `0x0002` | `pattern_id` | `UINT8` | Read/Write/Report | `0..10` | `0` | `0` none/stop (Z2M/HA select option label is `off`, to avoid HA's `None` reset-to-unknown sentinel); `1..9` Quick pattern (one `SET_PATTERN`-equivalent); `10` Random Sequence (kind 5). Write nonzero starts/replaces and preempts live (`live_run=false`). Write `0` stops an active pattern with a 300 ms silence ramp (PATTERN_OFF-equivalent); read reports the currently active id, `0` when none/stopped/preempted by live/`all_stop`/network loss. Values `11..255` → `INVALID_VALUE`. Last active id is persisted, but always restored as `0` at boot. |
 | `0x0003` | `pattern_active` | `BOOL` | Read, Report | `0`/`1` | `0` | Read-only companion status: `1` while a firmware pattern is active, `0` otherwise. Writes → `READ_ONLY`. |
 
 **Quick pattern preset table (`pattern_id` 1–9).** All presets start with `amplitude_pct=50`,

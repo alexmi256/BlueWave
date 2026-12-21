@@ -30,7 +30,9 @@ const ZCL_TYPE = Object.freeze({
 
 const WAVEFORMS = Object.freeze(["off", "sine", "triangle", "pulse"]);
 const PATTERN_NAMES = Object.freeze([
-    "none",
+    // Z2M/HA label for raw 0. Not "none": HA's MQTT select treats a "None"
+    // payload as its reset-to-unknown sentinel. Wire value 0 is unchanged.
+    "off",
     "pulse_buzz",
     "two_tone_beat",
     "ping_tap",
@@ -550,7 +552,7 @@ const exposes = [
     new Enum("pattern_id", ea.ALL, [...PATTERN_NAMES])
         .withLabel("Pattern")
         .withDescription(
-            "0 none/stop, 1–9 Quick patterns (pulse_buzz, two_tone_beat, ping_tap, chug, slow_throb, swell, heartbeat, rumble, stutter), 10 Random Sequence. Starting a pattern preempts live output.",
+            "0 off/stop (raw 0 is none/stop on the wire; HA option label is off to avoid HA's None sentinel), 1–9 Quick patterns (pulse_buzz, two_tone_beat, ping_tap, chug, slow_throb, swell, heartbeat, rumble, stutter), 10 Random Sequence. Starting a pattern preempts live output.",
         ),
     new Binary("pattern_active", ea.STATE, true, false)
         .withLabel("Pattern active")
