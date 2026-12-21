@@ -1,6 +1,14 @@
 # 05 — Hardware notes
 
-This file is the working hardware reference for BlueWave. Owner measurement (2026-12-18): FOSTER
+> **Board scope: WeAct Studio ESP32-S3 Core N16R8 (U1) only.** Sections 2–4 (including §4.6
+> single-motor and §4.8–§4.13 three-motor harness/power) are the **ESP32-S3 WeAct** instructions.
+> For the **ESP32-H2 SuperMini**, use the separate guide
+> [06 — ESP32-H2 SuperMini board and wiring guide](06-esp32-h2-supermini.md). Shared MAX98357A strap
+> rules (§3), drive limits (§4.1), BTL/decoupling rules and motor/harness conventions apply to both
+> boards, but the GPIO pin map, USB/flashing port and board power path differ — follow the guide for
+> the board in hand.
+
+This file is the working hardware reference for the ESP32-S3 WeAct build. Owner measurement (2026-12-18): FOSTER
 643235 coil DC resistance measured with a 2-wire DMM at **5.1–5.5 Ω across 3 motors** (probe-lead
 offset not recorded/zeroed; 4th motor and terminal-to-frame insulation not reported). Other motor
 limits (AC impedance, resonance/frequency response, rated power) are unmeasured and thermal limits
@@ -14,6 +22,14 @@ one amp and one motor only (section 4.3). The three-motor TDM bus wiring, harnes
 power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4). Items marked
 **assumed/provisional** are replaced only when an empirical check (F4, H5) records a result here.
 
+**Board scope:** sections 2, 4.3, 4.6–4.7 and the three-motor TDM bus in §4.8–§4.13 are the
+**WeAct ESP32-S3 Core N16R8 (`BW_BOARD=s3`)** instructions. For the **ESP32-H2 SuperMini
+(`BW_BOARD=h2`, I2S GPIO10/11/12)**, including its header pinout, single/three-motor wiring,
+build/flash/console steps, battery cautions and H2 pre-power checklist, see
+[`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md). The shared drive limits and electrical
+rules (§4.1, §4.2, §4.4, §4.5) and the MAX98357A strap/BTL rules (§3) apply to both boards;
+board-specific pins, power paths, wiring and checklists differ.
+
 ## 1. Parts
 
 | Ref | Part | Qty | Notes |
@@ -23,7 +39,16 @@ power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4).
 | M1–M3 | FOSTER 643235 PS5 DualSense voice-coil actuator | 3 of 4 | Mirror-and-coil LRA driven like a small speaker. No public datasheet found. **Coil DC resistance measured 5.1–5.5 Ω across 3 motors** (owner 2-wire DMM, 2026-12-18; probe-lead offset not zeroed; 4th motor and terminal-frame insulation unmeasured); resonance/frequency response and rated power unverified. Provisional 639897 reference: 5.7 Ω, 1.0 Vrms, 65 Hz, 28 g (≈5–12 % delta; see §4.1); production ceiling 100 % with firmware continuous limits >50 %/5 s → ≤50 % and >75 %/2.5 s → ≤75 % (H5 2026-12-19, §4.1) |
 | PS1 | External 5 V supply, ≥3 A (final three-motor rating from sections 4.2 and 4.10; brief Q4 default) | 1 | Final/three-motor path: barrel/screw-terminal or USB-C input, not a laptop USB port. First single-motor bring-up uses USB bus power via U1 `5V` pin (owner 2026-12-18: no separate bench PSU); a current-limited bench supply is optional if available |
 
-## 2. Pin map (WeAct vendor schematic/pin docs + esptool-identified module)
+## 2. Pin map (WeAct ESP32-S3 N16R8 only; vendor schematic/pin docs + esptool-identified module)
+
+This section's header/pin map is for **U1 = WeAct Studio ESP32-S3 Core N16R8 only**. The
+ESP32-H2 SuperMini pin map is in
+[06 — ESP32-H2 SuperMini board and wiring guide](06-esp32-h2-supermini.md#2-pin-map).
+
+**Board scope:** this section is the **WeAct ESP32-S3 Core N16R8** pin map only. The ESP32-H2
+SuperMini uses BCLK GPIO10 / WS GPIO11 / DIN GPIO12 and has a different header; see
+[`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §2 for its complete header pinout and
+pin-avoidance notes.
 
 ### 2.1 Board identity and sources
 
@@ -228,6 +253,11 @@ final multi-motor mode. Both profiles are compile-time selected by `BW_I2S_PROFI
 default until F4 bench validation) with identical GPIO4/5/6 wiring.
 
 ## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
+
+This section's power path, single-motor bring-up and three-motor harness tables are for **U1 = WeAct
+Studio ESP32-S3 Core N16R8**. The ESP32-H2 SuperMini equivalents (GPIO10/11/12, native USB-C, separate
+board power) are in [06 — ESP32-H2 SuperMini board and wiring guide](06-esp32-h2-supermini.md); the
+drive limits (§4.1) and decoupling/BTL rules (§4.4–§4.5) are shared.
 
 ### 4.1 Drive limits and motor status (H5 empirical thermal data, 2026-12-19)
 
@@ -438,6 +468,10 @@ USB power cautions and what **not** to do:
 
 ### 4.6 Single-motor wiring table (U1 + USB/5 V supply + A1 + M1 + decoupling)
 
+**Board scope:** this table is for the **WeAct ESP32-S3** board (I2S GPIO4/5/6; U1 `5V` pin as
+the USB single-motor path). For the **ESP32-H2 SuperMini** single-motor wiring and bench power
+options, see [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §3.
+
 This is the complete single-motor wiring for **A1 (motor 1) only**. **The single-motor wiring is
 identical to the TDM-ready wiring** — `SD` tied directly to `VIN`, A1 `GAIN` to `GND` — so **no
 rewire is required at M3**; A2/A3, their GAIN straps and the shared bus are added later (H4/F4) and
@@ -532,6 +566,13 @@ First power and low-amplitude run:
     section 3.
 
 ### 4.8 Three-motor TDM bus wiring table (H4)
+
+**Board scope:** this three-motor TDM wiring table, harness plan, BOM, power budget and pre-power
+checklist (§4.8–§4.13) are for the **WeAct ESP32-S3 Core N16R8** (`BW_BOARD=s3`, I2S GPIO4/5/6,
+U1 powered from the PS1 `5V` distribution). For the **ESP32-H2 SuperMini** (`BW_BOARD=h2`, I2S
+GPIO10/11/12, H2 board powered separately via USB-C or B+/B− battery with common ground to the
+PS1 amp rail), see [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §4–§6 for the pin
+taps, wiring table and H2 checklist; the harness/power principles below still apply.
 
 This table is the complete net-by-net build reference for the three-motor TDM rig: U1 (WeAct
 ESP32-S3 Core N16R8), A1–A3 (MAX98357A breakouts), M1–M3 (FOSTER 643235 actuators), PS1 (external
@@ -792,6 +833,7 @@ discharged (power down before touching any wire).
 | Motor DCR, dimensions, polarity, thermal | Coil DCR measured 5.1–5.5 Ω across 3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); dimensions, polarity, mass, resonance and rated power unverified (H1 closed as not-planned decision record); H5 thermal screening single A1/M1 2026-12-19 | Section 4.1 of this file (measured Rdc and P/V comparison vs 639897; provisional 1.0 Vrms / 0.175 W reference, ≈5–12 % delta; H5 measured table/caveats; production ceiling 100 % + continuous limiter >50 %/5 s, >75 %/2.5 s); polarity convention applied at wiring (section 3) |
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
 | Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
+| ESP32-H2 SuperMini board guide | Issue #93 | [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) (board overview, header pinout, H2 single/three-motor wiring, build/flash/console, battery/power cautions; H2 hardware validation pending) |
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
 | Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |
 | Drive ceilings (amplitude %, freq limits, duty) | H5 | This file section 4.1 (measured table/caveats 2026-12-19, production ceiling 100 %, continuous limits 50 %/5 s and 75 %/2.5 s, 20 ms de-click ramp, 20–1000 Hz valid / 20–250 Hz tactile UI, min ramp 20 ms default 50 ms) + `firmware/components/synth/include/safety_limits.h` |

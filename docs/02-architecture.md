@@ -130,7 +130,8 @@ at configure time by `BW_BOARD` (default `s3`, validated against the IDF target)
 Both profiles report the same `active_mask` on either board (`std_bringup` `0x01`, `tdm8_16`
 `0x07`); the ESP32-H2 has one I2S peripheral with TDM support, which is sufficient for both. Build
 commands, H2 pin avoidance, console defaults and measured memory headroom are in
-[`firmware/README.md`](../firmware/README.md); H2 wiring notes are tracked separately in #93.
+[`firmware/README.md`](../firmware/README.md); H2 wiring notes are in
+[`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md).
 
 If `tdm8_16` fails bench validation (F4), ADR 0001's fallback is two standard I2S peripherals: I2S0
 stereo L/R for motors 1–2 and I2S1 left for motor 3. That fallback needs two boards re-strapped
