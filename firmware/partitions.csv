@@ -1,4 +1,5 @@
-# BlueWave ESP32-S3 N16R8 (16 MB flash) partition layout.
+# BlueWave shared partition layout (S3 N16R8 16 MB and H2 SuperMini 4 MB;
+# ends at 0x351000, leaving ~0.68 MB free in the H2's 4 MB flash).
 # NVS is 256 KiB so 16 presets x 3366 B (~53.9 KB) plus NVS page overhead
 # and autoplay metadata fit with generous headroom (docs/02-architecture.md 3.6).
 # Name, Type, SubType, Offset, Size, Flags

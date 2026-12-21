@@ -150,8 +150,9 @@ static void render_task(void *arg)
 void app_main(void)
 {
     ESP_LOGI(TAG,
-             "BlueWave %s BLE GATT server on %s (active_mask=0x%02x)",
-             BLUEWAVE_VERSION, BW_I2S_COMPILED_PROFILE_NAME,
+             "BlueWave %s BLE GATT server on board=%s profile=%s "
+             "(active_mask=0x%02x)",
+             BLUEWAVE_VERSION, BW_BOARD_NAME, BW_I2S_COMPILED_PROFILE_NAME,
              (unsigned)BW_I2S_COMPILED_ACTIVE_MASK);
 
     esp_err_t ret = nvs_flash_init();
@@ -243,12 +244,13 @@ static void log_bringup_config(void)
     }
 
     ESP_LOGI(TAG,
-             "std_bringup config: profile=%s active_mask=0x%02x i2s_port=I2S%d "
-             "mclk=none bclk=GPIO%d ws=GPIO%d dout=GPIO%d sample_rate_hz=%d "
-             "bit_width=%d slot_layout=philips-2slot-16bit-mono-left "
+             "std_bringup config: board=%s profile=%s active_mask=0x%02x "
+             "i2s_port=I2S%d mclk=none bclk=GPIO%d ws=GPIO%d dout=GPIO%d "
+             "sample_rate_hz=%d bit_width=%d "
+             "slot_layout=philips-2slot-16bit-mono-left "
              "start_freq_hz=%u start_amplitude_pct=%u ramp_ms=%u "
              "sweep_dwell_ms=%u sweep_gap_ms=%u sweep_hz=[%s] version=%s",
-             BW_BRINGUP_PROFILE_NAME,
+             BW_BOARD_NAME, BW_BRINGUP_PROFILE_NAME,
              (unsigned)BW_I2S_COMPILED_ACTIVE_MASK,
              BW_BRINGUP_I2S_PORT_NUM,
              BW_BRINGUP_GPIO_BCLK, BW_BRINGUP_GPIO_WS, BW_BRINGUP_GPIO_DOUT,

@@ -21,6 +21,10 @@ _Static_assert(BW_I2S_STD_ACTIVE_MASK == 0x01u,
                "std_bringup fits motor 1 only");
 _Static_assert(BW_I2S_MAX_SLOTS == 8u,
                "logical slot view covers the full TDM frame");
+_Static_assert(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_WS &&
+                   BW_I2S_GPIO_BCLK != BW_I2S_GPIO_DOUT &&
+                   BW_I2S_GPIO_WS != BW_I2S_GPIO_DOUT,
+               "BCLK, WS and DOUT must use distinct GPIOs");
 
 static const bw_i2s_profile_info_t k_profiles[] = {
     {
