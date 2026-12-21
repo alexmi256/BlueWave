@@ -20,10 +20,12 @@ vice versa.
 
 Status: dual-board firmware support (`BW_BOARD=s3|h2`) is merged and builds in CI (issue #92),
 including the H2 target/defaults, pin set and build directories documented in
-[`firmware/README.md`](../firmware/README.md). **No H2 board has been flashed, wired or bench-tested
-in that work**: the H2 wiring/checklists below are documentation-only, the MAX98357A strap table
-remains assumed until the channel-isolation test in issue #90, and the Li-ion battery pack path is
-still open in issue #40.
+[`firmware/README.md`](../firmware/README.md). The H2 also has a compile-time Zigbee-only transport
+(`BW_TRANSPORT=zigbee`, same I2S pins/profiles, no NimBLE); see
+[`docs/07-zigbee.md`](07-zigbee.md) and [`docs/zigbee-cluster.md`](zigbee-cluster.md). **No H2 board
+has been flashed, wired or bench-tested in that work**: the H2 wiring/checklists below are
+documentation-only, the MAX98357A strap table remains assumed until the channel-isolation test in
+issue #90, and the Li-ion battery pack path is still open in issue #40.
 
 ## 1. Board overview and research summary
 

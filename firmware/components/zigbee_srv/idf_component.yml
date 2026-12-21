@@ -1,0 +1,8 @@
+## ESP-IDF Component Manager manifest for the Zigbee transport only.
+## Included in the build only when BW_TRANSPORT=zigbee; S3/H2 BLE builds
+## exclude the zigbee_srv component and never download or link this stack.
+dependencies:
+  idf:
+    version: ">=5.2"
+  espressif/esp-zigbee-lib:
+    version: "2.1.1"

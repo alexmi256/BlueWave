@@ -16,7 +16,7 @@ jobs:
   firmware-build:
     name: firmware-build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     container:
       image: espressif/idf:v6.1.1
     env:
@@ -29,9 +29,14 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: firmware-ccache-${{ runner.os }}-${{ hashFiles('firmware/idf-version.txt', 'firmware/sdkconfig.defaults*', 'firmware/partitions.csv', 'firmware/**/*.c', 'firmware/**/*.h', 'firmware/**/CMakeLists.txt') }}
+          key: firmware-ccache-${{ runner.os }}-${{ hashFiles('firmware/idf-version.txt', 'firmware/dependencies.lock', 'firmware/sdkconfig.defaults*', 'firmware/partitions.csv', 'firmware/**/*.c', 'firmware/**/*.h', 'firmware/**/CMakeLists.txt') }}
           restore-keys: |
             firmware-ccache-${{ runner.os }}-
+      - name: Restore Zigbee component cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/firmware/managed_components
+          key: zigbee-components-${{ runner.os }}-${{ hashFiles('firmware/dependencies.lock', 'firmware/components/zigbee_srv/idf_component.yml') }}
       - name: Build firmware (s3, std_bringup)
         working-directory: firmware
         run: |
@@ -56,6 +61,18 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py -B build/h2-tdm -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 -DSDKCONFIG=build/h2-tdm/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2 set-target esp32h2
           idf.py -B build/h2-tdm -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 -DSDKCONFIG=build/h2-tdm/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2 build
+      - name: Build firmware (h2, zigbee, std_bringup)
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 -DBW_I2S_PROFILE=std_bringup -DSDKCONFIG=build/h2-zb-std/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee set-target esp32h2
+          idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 -DBW_I2S_PROFILE=std_bringup -DSDKCONFIG=build/h2-zb-std/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee build
+      - name: Build firmware (h2, zigbee, tdm8_16)
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B build/h2-zb-tdm -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 -DSDKCONFIG=build/h2-zb-tdm/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee set-target esp32h2
+          idf.py -B build/h2-zb-tdm -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 -DSDKCONFIG=build/h2-zb-tdm/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee build
 
   firmware-host-tests:
     name: firmware-host-tests

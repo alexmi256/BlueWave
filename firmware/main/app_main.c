@@ -19,6 +19,12 @@
 #include "preset_worker.h"
 #include "presets_nvs.h"
 #endif
+#ifdef BW_TRANSPORT_ZIGBEE
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "zigbee_bridge.h"
+#include "zigbee_srv.h"
+#endif
 
 static const char *TAG = "bw.app";
 static const char *I2S_TAG = "bw.i2s";
@@ -28,11 +34,80 @@ static bw_control_t s_control;
 static bw_presets_nvs_t s_presets_nvs;
 static bw_preset_worker_t s_preset_worker;
 #endif
+#ifdef BW_TRANSPORT_ZIGBEE
+static bw_zb_bridge_t s_zb_bridge;
+#endif
 
 /* 10 ms render block at 16 kHz; control updates apply between blocks. */
 #define BW_RENDER_BLOCK_SAMPLES (BW_BRINGUP_SAMPLE_RATE_HZ / 100)
 
-#ifdef BW_APP_MODE_BLE
+#ifdef BW_TRANSPORT_ZIGBEE
+
+static uint32_t zb_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void render_task(void *arg)
+{
+    i2s_chan_handle_t tx_handle = (i2s_chan_handle_t)arg;
+    static int16_t left[BW_RENDER_BLOCK_SAMPLES];
+    static int16_t scratch1[BW_RENDER_BLOCK_SAMPLES];
+    static int16_t scratch2[BW_RENDER_BLOCK_SAMPLES];
+
+    for (;;) {
+        bw_zb_bridge_process(&s_zb_bridge, zb_now_ms());
+        int16_t *channels[BW_SYNTH_VOICES] = {left, scratch1, scratch2};
+        bw_zb_bridge_render(&s_zb_bridge, channels, BW_RENDER_BLOCK_SAMPLES);
+        esp_err_t err =
+            bw_i2s_out_write(tx_handle, channels, BW_RENDER_BLOCK_SAMPLES);
+        if (err != ESP_OK) {
+            ESP_LOGE(I2S_TAG, "i2s output write failed: %s",
+                     esp_err_to_name(err));
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG,
+             "BlueWave %s Zigbee Router on board=%s profile=%s "
+             "active_mask=0x%02x",
+             BLUEWAVE_VERSION, BW_BOARD_NAME, BW_I2S_COMPILED_PROFILE_NAME,
+             (unsigned)BW_I2S_COMPILED_ACTIVE_MASK);
+
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
+        ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    /* Zigbee v1 boots IDLE/silent and does not run NVS autoplay/presets. */
+    bw_zb_bridge_init(&s_zb_bridge, BW_I2S_COMPILED_ACTIVE_MASK,
+                      BLUEWAVE_VERSION_MAJOR, BLUEWAVE_VERSION_MINOR,
+                      BLUEWAVE_VERSION_PATCH);
+
+    i2s_chan_handle_t tx_handle = NULL;
+    ESP_ERROR_CHECK(bw_i2s_out_init(&tx_handle));
+    BaseType_t ok = xTaskCreate(render_task, "bw_render", 8192, tx_handle,
+                                configMAX_PRIORITIES - 2, NULL);
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "failed to create render task");
+        return;
+    }
+
+    ret = bw_zigbee_srv_start(&s_zb_bridge, BLUEWAVE_VERSION,
+                              (uint8_t)BLUEWAVE_VERSION_MAJOR);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Zigbee server failed to start: %s",
+                 esp_err_to_name(ret));
+    }
+}
+
+#elif defined(BW_APP_MODE_BLE)
 
 static uint32_t app_now_ms(void)
 {

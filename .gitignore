@@ -5,7 +5,6 @@ firmware/host/build/
 firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.old
-firmware/dependencies.lock
 *.o
 *.a
 *.elf
