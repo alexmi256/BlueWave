@@ -352,6 +352,47 @@ test("configure registers cluster, reads all 37 readable attrs and configures re
     }
 });
 
+test("configure keeps processing remaining read/reporting chunks when one chunk fails; bind failure propagates", async () => {
+    const added = [];
+    let endpoint;
+    const device = {
+        addCustomCluster(name, cluster) {
+            added.push({name, cluster});
+        },
+        getEndpoint(id) {
+            return id === 1 ? endpoint : undefined;
+        },
+    };
+    endpoint = makeEndpoint();
+    let readCalls = 0;
+    let reportingCalls = 0;
+    endpoint.read = async (cluster, attrs, options) => {
+        readCalls++;
+        endpoint.calls.read.push({cluster, attrs, options});
+        if (readCalls === 1) throw new Error("read chunk failed");
+        return {};
+    };
+    endpoint.configureReporting = async (cluster, items, options) => {
+        reportingCalls++;
+        endpoint.calls.configureReporting.push({cluster, items, options});
+        if (reportingCalls === 1) throw new Error("report chunk failed");
+    };
+
+    await definition.extend[0].configure[1](device, {ID: 1});
+
+    assert.equal(readCalls, 5, "all 37 readable attrs should be read across 5 chunks");
+    assert.equal(reportingCalls, 10, "all 37 reportable attrs should be configured across 10 chunks");
+    assert.equal(endpoint.calls.read.length, 5);
+    assert.equal(endpoint.calls.configureReporting.length, 10);
+
+    const bindFailEndpoint = makeEndpoint();
+    bindFailEndpoint.bind = async () => {
+        throw new Error("bind failed");
+    };
+    endpoint = bindFailEndpoint;
+    await assert.rejects(() => definition.extend[0].configure[1](device, {ID: 1}), /bind failed/);
+});
+
 test("exposes cover all 38 controls/status with expected types, ranges, units and steps", () => {
     const byProperty = new Map(definition.exposes.map((expose) => [expose.property, expose]));
     assert.equal(definition.exposes.length, 38);

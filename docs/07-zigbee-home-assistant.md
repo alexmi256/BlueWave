@@ -89,7 +89,8 @@ no npm install, no editing of the add-on's `node_modules`).
 3. A factory-new H2 firmware starts network steering automatically after boot; power-cycle/reset
    the board while permit join is open, and keep it powered during interview. If a previously
    paired board must be made factory-new, send the Basic cluster `ResetToFactoryDefaults` command
-   (or erase flash as in `docs/07-zigbee.md`); a Zigbee leave alone does not erase the BlueWave
+   (or erase flash with `idf.py -p /dev/ttyACM0 erase-flash` and reflash per `docs/07-zigbee.md`
+   §4; see also `docs/zigbee-cluster.md` §8); a Zigbee leave alone does not erase the BlueWave
    `bw_zigbee` settings namespace (see `docs/zigbee-cluster.md` §8).
 4. Expected interview/device page:
    - Manufacturer `BlueWave`, model `BlueWave Zigbee`, Router, endpoint **1**, profile `0x0104`,
@@ -99,8 +100,9 @@ no npm install, no editing of the add-on's `node_modules`).
    - Basic values: ZCL version `0x08`, ApplicationVersion `0`, SWBuildID `0.1.0-dev` (current
      build), ManufacturerName `BlueWave`, ModelIdentifier `BlueWave Zigbee`.
    - Z2M runs `configure` once (version `0.0.1`): binds `0xFC00`, reads all 37 readable
-     attributes, then configures reporting on them in chunks. Initial state populates even before
-     the first spontaneous report.
+     attributes, then configures reporting on them in chunks. Bind failures fail configure; read
+     and reporting chunks are best-effort so one rejected chunk does not abort the rest (writes
+     also read back). Initial state populates even before the first spontaneous report.
 
 ## 4. Entities and attribute mapping
 
@@ -310,7 +312,7 @@ Patterns run in firmware without that watchdog; stop them with `{"pattern_id": "
 ## 9. Tests and validation
 
 ```sh
-node --test tests/zigbee/   # converter contract/tests (9 tests, no npm dependencies)
+node --test tests/zigbee/   # converter contract/tests (10 tests, no npm dependencies)
 node --test tests/web/      # existing web tests
 bash tools/check.sh         # local gate: host CTest + S3 build + web + converter tests
 ```
@@ -319,5 +321,5 @@ The converter tests load `integrations/zigbee2mqtt/bluewave.js` with a stubbed r
 `zigbee-herdsman-converters` module, assert the exact 38-attribute `0xFC00` definition with
 manufacturer code `0x1132`, all exposes/ranges/units/steps, sparse/full `fromZigbee` conversion,
 scaling and mask round-trips, write validation/rounding, `all_stop` as write-only BOOL `true`, no
-optimistic state, configure reads/reporting, and error propagation. CI runs both Node test suites
-in the `web-tests` job.
+optimistic state, configure reads/reporting and chunk-failure tolerance, and error propagation. CI
+runs both Node test suites in the `web-tests` job.

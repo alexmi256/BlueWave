@@ -857,7 +857,11 @@ async function configureBlueWave(device, coordinatorEndpoint) {
 
     const readableAttrs = DESCRIPTORS.filter((desc) => desc.readable).map((desc) => desc.attr);
     for (let i = 0; i < readableAttrs.length; i += 8) {
-        await endpoint.read(CLUSTER_NAME, readableAttrs.slice(i, i + 8), {manufacturerCode: MANUFACTURER_CODE});
+        try {
+            await endpoint.read(CLUSTER_NAME, readableAttrs.slice(i, i + 8), {manufacturerCode: MANUFACTURER_CODE});
+        } catch {
+            // Best-effort: keep reading/configure-reporting the remaining chunks.
+        }
     }
 
     const reportableAttrs = DESCRIPTORS.filter((desc) => desc.reportable).map((desc) => desc.attr);
@@ -868,7 +872,11 @@ async function configureBlueWave(device, coordinatorEndpoint) {
             maximumReportInterval: 3600,
             reportableChange: 1,
         }));
-        await endpoint.configureReporting(CLUSTER_NAME, items, {manufacturerCode: MANUFACTURER_CODE});
+        try {
+            await endpoint.configureReporting(CLUSTER_NAME, items, {manufacturerCode: MANUFACTURER_CODE});
+        } catch {
+            // Best-effort: reports may be dropped; writes still use read-back.
+        }
     }
 }
 

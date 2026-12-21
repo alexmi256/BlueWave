@@ -200,7 +200,7 @@ and the map has zero `/components/bt/` objects. `esp_zigbee`/`ezb_` symbols are 
 `sdkconfig.defaults.h2.zigbee`, `BW_TRANSPORT=zigbee`, separate build directories and a cache for
 `firmware/managed_components` keyed on `firmware/dependencies.lock`. The existing S3/H2 BLE
 `std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 125 CTest cases: 109 existing + 16
-`zigbee_srv` tests) and `web-tests` (268 existing web Node tests plus 9 Zigbee2MQTT converter tests
+`zigbee_srv` tests) and `web-tests` (268 existing web Node tests plus 10 Zigbee2MQTT converter tests
 in `tests/zigbee/`) are preserved. `tools/check.sh` still runs the default S3 BLE build, host
 CTest, web tests and the converter tests; the H2 Zigbee `std_bringup`/`tdm8_16` builds were run
 locally with the explicit commands above in ESP-IDF v6.1.1 (no hardware flash). CI runs the same
