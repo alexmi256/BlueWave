@@ -2,7 +2,7 @@
 
 BlueWave is a miniature "wave pool" for grains: three linear voice-coil actuators — PS5 DualSense
 haptic motors (FOSTER 643235) — are mounted 120° apart under a small plate. Each motor is driven
-independently by an ESP32-S3 through its own MAX98357A I2S class-D amplifier, and all three amplifiers
+independently by an ESP32-S3 (or ESP32-H2 SuperMini) through its own MAX98357A I2S class-D amplifier, and all three amplifiers
 share a single TDM I2S bus. A static, no-build web page served from GitHub Pages talks to the ESP32
 over Web Bluetooth: it sets per-motor waveform, frequency, amplitude and phase, and uploads looping
 choreographies that the ESP32 plays on its own timer with or without the browser connected.
@@ -44,8 +44,16 @@ sequence. No firmware or web code exists yet.
 | 5 | MAX98357A I2S mono class-D amplifier breakout | generic AliExpress boards; one per motor, 2 spare (on-board straps unverified) |
 | 1 | WeAct Studio ESP32-S3 Core N16R8 (black PCB) | BLE + synthesis + I2S master |
 
-Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specified in
-[docs/05-hardware.md](docs/05-hardware.md) as the wiring issues land.
+Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specified in the board guides:
+[`docs/05-hardware.md`](docs/05-hardware.md) for the WeAct ESP32-S3 N16R8 and
+[`docs/06-esp32-h2-supermini.md`](docs/06-esp32-h2-supermini.md) for the ESP32-H2 SuperMini (the
+firmware supports both board variants).
+
+Two controller boards are supported: the **WeAct ESP32-S3 Core N16R8** (`BW_BOARD=s3`, default)
+and the **ESP32-H2 SuperMini** (`BW_BOARD=h2`). Wiring, pinout and board power instructions are
+separate: see [docs/05-hardware.md](docs/05-hardware.md) for the S3 and
+[docs/06-esp32-h2-supermini.md](docs/06-esp32-h2-supermini.md) for the H2 SuperMini (4 MB flash, no
+PSRAM/Wi-Fi, native USB-C Serial/JTAG, I2S GPIO10/11/12; H2 hardware validation pending).
 
 ## How the work is organised
 
@@ -68,7 +76,8 @@ Additional parts (5 V supply, bulk capacitors, wiring, plate, sand) are specifie
 | [docs/02-architecture.md](docs/02-architecture.md) | which layers exist, who owns what, the invariants |
 | [docs/03-conventions.md](docs/03-conventions.md) | tooling, safety, testing, logging and documentation rules |
 | [docs/04-delivery-plan.md](docs/04-delivery-plan.md) | milestones, issue map, critical path, working order |
-| [docs/05-hardware.md](docs/05-hardware.md) | component notes, pin map, TDM channel strapping, power and limits |
+| [docs/05-hardware.md](docs/05-hardware.md) | WeAct ESP32-S3 component notes, pin map, TDM channel strapping, power and limits |
+| [docs/06-esp32-h2-supermini.md](docs/06-esp32-h2-supermini.md) | ESP32-H2 SuperMini board overview, header pinout, wiring, build/flash and battery/power cautions |
 | [docs/protocol.md](docs/protocol.md) | BLE GATT profile, binary framing/chunking, command table, motor parameter model, state/lease rules and hex fixtures |
 | [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
 | [AGENTS.md](AGENTS.md) | the ground rules an agent or contributor reads before changing anything |
