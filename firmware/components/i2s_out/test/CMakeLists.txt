@@ -7,7 +7,8 @@ set(I2S_OUT_TESTS
 )
 
 # Compile the same pure frame/board tests once per board pin set so both
-# S3 (GPIO4/5/6) and H2 SuperMini (GPIO10/11/12) are pinned by CTest.
+# S3 (WS/LRC=GPIO4, BCLK=GPIO5, DIN=GPIO6) and H2 SuperMini
+# (WS/LRC=GPIO10, BCLK=GPIO11, DIN=GPIO12) are pinned by CTest.
 foreach(board s3 h2)
     if("${board}" STREQUAL "h2")
         set(board_define BW_BOARD_H2=1)
@@ -40,3 +41,11 @@ foreach(board s3 h2)
         add_test(NAME ${test_name}_${board} COMMAND ${test_target} ${test_name})
     endforeach()
 endforeach()
+
+# The ESP-IDF adapter must consume the board-selected macros, never stale
+# hardcoded GPIO numbers.
+add_test(NAME i2s_out_uses_board_pin_macros
+    COMMAND ${CMAKE_COMMAND}
+        -DADAPTER=${CMAKE_CURRENT_SOURCE_DIR}/../i2s_out.c
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_pin_macros.cmake
+)

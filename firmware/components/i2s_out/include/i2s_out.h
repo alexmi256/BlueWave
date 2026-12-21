@@ -7,7 +7,8 @@
  *
  * One compile-time profile is selected for the whole build via the CMake
  * cache variable BW_I2S_PROFILE, and one board pin set via BW_BOARD
- * (s3 = GPIO4/5/6, h2 = GPIO10/11/12; see i2s_board.h):
+ * (s3 = WS/LRC GPIO4, BCLK GPIO5, DIN GPIO6; h2 = WS/LRC GPIO10,
+ * BCLK GPIO11, DIN GPIO12; see i2s_board.h):
  *   - std_bringup (default): standard Philips 2-slot 16-bit, mono-left on
  *     the board's BCLK/WS/DOUT pins, active_mask 0x01 (motor 1 only);
  *   - tdm8_16: ESP-IDF TDM TX master, 8 x 16-bit slots, 16 kHz, PCM-short

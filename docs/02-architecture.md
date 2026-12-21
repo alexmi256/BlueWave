@@ -32,7 +32,7 @@ flowchart LR
   end
 
   TRANSPORT -. "BLE GATT: commands, sequence chunks; notifications: status" .-> BLE
-  I2S -- "BCLK, WS, DIN (shared)" --> AMP
+  I2S -- "LRC, BCLK, DIN (shared)" --> AMP
 ```
 
 ## 2. Ownership boundary (engine vs choreography)
@@ -122,10 +122,14 @@ A single compile-time profile constant selects the backend; the engine, protocol
 identical in both. The GPIO pins are the same for both profiles on a given board and are selected
 at configure time by `BW_BOARD` (default `s3`, validated against the IDF target):
 
-| Board | Target | I2S BCLK / WS / DIN | Memory | Notes |
+| Board | Target | I2S WS/LRC / BCLK / DIN | Memory | Notes |
 |---|---|---|---|---|
 | `s3` (default) | `esp32s3` | GPIO4 / GPIO5 / GPIO6 | 16 MB flash, 8 MB octal PSRAM | WeAct ESP32-S3 N16R8; original board, pins in `docs/05-hardware.md` §2.2 |
 | `h2` | `esp32h2` | GPIO10 / GPIO11 / GPIO12 | 4 MB in-package flash, 320 KB SRAM, no PSRAM | ESP32-H2 SuperMini; left-header LP GPIOs, native USB Serial/JTAG |
+
+Both pin sets follow the MAX98357A breakout order LRC, BCLK, DIN on consecutive header pins
+(`WS/LRC < BCLK < DIN`); existing wired S3 harnesses must swap LRC/BCLK (old BCLK=GPIO4/LRC=GPIO5
+→ new LRC=GPIO4/BCLK=GPIO5, DIN unchanged).
 
 Both profiles report the same `active_mask` on either board (`std_bringup` `0x01`, `tdm8_16`
 `0x07`); the ESP32-H2 has one I2S peripheral with TDM support, which is sufficient for both. Build

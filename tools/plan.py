@@ -427,7 +427,8 @@ schematic/pin documentation for the ESP32-S3 Core N16R8 plus the esptool-identif
 gate. {{H1}} and {{H2}} are closed as-not-planned decision records: no multimeter bench
 measurements, the provisional 639897 reference (5.7 ohm, 1.0 Vrms, 65 Hz, 28 g) with initial
 amplitude <= 10 % full scale, and generic MAX98357A breakout straps assumed until {{F4}}'s
-empirical channel-isolation test. The proposed bus pins are GPIO4=BCLK, GPIO5=WS/LRC, GPIO6=DIN;
+empirical channel-isolation test. The proposed bus pins are GPIO4=WS/LRC, GPIO5=BCLK, GPIO6=DIN
+(consecutive pins follow the MAX98357A LRC/BCLK/DIN order; issue #96 swapped the first two roles);
 docs/05-hardware.md section 2 lists the constraints (PSRAM, USB, UART, strapping pins to avoid).
 This guide is used directly by the bring-up firmware issue {{F1}}.
 
@@ -480,8 +481,9 @@ what {{F4}} validates on the bench.
 
 ## Scope
 
-- Extend `docs/05-hardware.md` with a net-by-net three-motor wiring table: ESP32 GPIO4 BCLK to all
-  boards' BCLK; GPIO5 to all LRC; GPIO6 to all DIN; 5 V distribution to each VIN with local 10 uF +
+- Extend `docs/05-hardware.md` with a net-by-net three-motor wiring table: ESP32 GPIO4 LRC to all
+  boards' LRC; GPIO5 to all BCLK; GPIO6 to all DIN (existing wired S3 harnesses swap LRC/BCLK
+  wires for issue #96); 5 V distribution to each VIN with local 10 uF +
   0.1 uF and a bulk 470 uF at the distribution point; common GND; SD-to-VIN direct per board; GAIN
   straps A1 GND / A2 VDD / A3 float (assumed for generic modules; note F4 verification and the
   wrong-channel fallback). No breakout board inspection, rework or measurement is required.
@@ -601,7 +603,8 @@ same board wiring as the final TDM build (docs/05-hardware.md section 3.2). The 
 
 - Implement the bring-up profile `std_bringup`: I2S0 master TX, Philips standard 2-slot, 16 kHz,
   16-bit, mono in the left slot, no MCLK; pins per the {{H3}} pin map in docs/05 section 2
-  (GPIO4 BCLK, GPIO5 WS, GPIO6 DIN from WeAct vendor docs + esptool-identified module). Provide a
+  (GPIO4 WS/LRC, GPIO5 BCLK, GPIO6 DIN from WeAct vendor docs + esptool-identified module; order
+  matches the MAX98357A LRC/BCLK/DIN pinout per issue #96). Provide a
   bring-up app/flag that renders a sine (minimal oscillator is fine here; the full engine is {{F2}}).
 - Constants at the top/limits header: frequency and amplitude; start at a conservative amplitude
   (<= 10 % digital full scale) with {{H5}} temperature checks setting any later ceiling; soft

@@ -23,8 +23,9 @@ extern "C" {
 #endif
 
 /* Board-selected pins (i2s_board.h), port and engine rate shared by both
- * profiles: S3 GPIO4/5/6 (docs/05-hardware.md section 2.2), H2 SuperMini
- * GPIO10/11/12 (left header, no flash/strap/USB/UART/LED conflict). */
+ * profiles: S3 WS/LRC GPIO4, BCLK GPIO5, DIN GPIO6 (docs/05-hardware.md
+ * section 2.2), H2 SuperMini WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12 (left
+ * header, no flash/strap/USB/UART/LED conflict). */
 #define BW_I2S_PORT_NUM 0
 #define BW_I2S_GPIO_BCLK BW_BOARD_GPIO_BCLK
 #define BW_I2S_GPIO_WS BW_BOARD_GPIO_WS

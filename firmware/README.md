@@ -40,14 +40,17 @@ and `docs/05-hardware.md`; H2 wiring notes are tracked in issue #93).
 
 ## Board variants and pins
 
-| Board (`BW_BOARD`) | IDF target | I2S BCLK / WS / DIN | Flash | PSRAM |
+| Board (`BW_BOARD`) | IDF target | I2S WS/LRC / BCLK / DIN | Flash | PSRAM |
 |---|---|---|---|---|
 | `s3` (default) | `esp32s3` | GPIO4 / GPIO5 / GPIO6 | 16 MB | 8 MB octal |
 | `h2` | `esp32h2` | GPIO10 / GPIO11 / GPIO12 | 4 MB in-package | none |
 
-S3 pins are the original WeAct map (`docs/05-hardware.md` §2.2). On the ESP32-H2 SuperMini,
-GPIO10/11/12 are consecutive left-header pins (`IO10`, `IO11`, `IO12`) and LP GPIOs with no
-flash, strapping, USB, UART or LED conflict. H2 integration avoids GPIO6/7 and GPIO15-21
+Both pin sets follow the MAX98357A breakout order **LRC, BCLK, DIN** on consecutive left-header
+pins (`WS/LRC < BCLK < DIN`), so a straight 3-pin cable needs no crossed BCLK/LRC wires:
+S3 left pins 4/5/6 = GPIO4/5/6 (`docs/05-hardware.md` §2.2); H2 left pins 2/3/4 = GPIO10/11/12
+(`IO10`, `IO11`, `IO12`). **Existing wired S3 harnesses must swap the LRC and BCLK wires**
+(old BCLK=GPIO4/LRC=GPIO5 → new LRC=GPIO4/BCLK=GPIO5; DIN unchanged). On the ESP32-H2 SuperMini,
+GPIO10/11/12 are LP GPIOs with no flash, strapping, USB, UART or LED conflict. H2 integration avoids GPIO6/7 and GPIO15-21
 (in-package flash; GPIO6 is not broken out), GPIO8 (WS2812 RGB + strapping), GPIO9 (BOOT +
 strapping), GPIO13 (blue LED), GPIO23/24 (UART0), GPIO25 (strapping) and GPIO26/27 (native USB).
 The H2 board's 3.3 V LDO is rated ~500 mA: power amplifier `VIN` from the 5 V rail, never from
