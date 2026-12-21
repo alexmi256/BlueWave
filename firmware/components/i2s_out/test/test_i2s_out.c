@@ -1,8 +1,25 @@
 #include "bw_test.h"
+#include "i2s_board.h"
 #include "i2s_frame.h"
 
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(BW_BOARD_H2)
+#define TEST_BOARD_NAME "h2"
+#define TEST_BOARD_TARGET "esp32h2"
+#define TEST_EXPECT_BCLK 10
+#define TEST_EXPECT_WS 11
+#define TEST_EXPECT_DOUT 12
+#elif defined(BW_BOARD_S3)
+#define TEST_BOARD_NAME "s3"
+#define TEST_BOARD_TARGET "esp32s3"
+#define TEST_EXPECT_BCLK 4
+#define TEST_EXPECT_WS 5
+#define TEST_EXPECT_DOUT 6
+#else
+#error "host test must define BW_BOARD_S3 or BW_BOARD_H2"
+#endif
 
 #ifdef BW_TEST_WRAP_ALLOC
 static int g_alloc_guard;
@@ -46,13 +63,69 @@ void __wrap_free(void *ptr)
 }
 #endif
 
+static void test_board_pins_and_profiles(void)
+{
+    /* Board selection and pin set: S3 GPIO4/5/6, H2 SuperMini GPIO10/11/12.
+     * The host CTest suite compiles this file once per board. */
+    BW_TEST_ASSERT_STR_EQ(TEST_BOARD_NAME, BW_BOARD_NAME);
+    BW_TEST_ASSERT_STR_EQ(TEST_BOARD_TARGET, BW_BOARD_TARGET);
+    BW_TEST_ASSERT(BW_BOARD_GPIO_BCLK == TEST_EXPECT_BCLK);
+    BW_TEST_ASSERT(BW_BOARD_GPIO_WS == TEST_EXPECT_WS);
+    BW_TEST_ASSERT(BW_BOARD_GPIO_DOUT == TEST_EXPECT_DOUT);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == TEST_EXPECT_BCLK);
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS == TEST_EXPECT_WS);
+    BW_TEST_ASSERT(BW_I2S_GPIO_DOUT == TEST_EXPECT_DOUT);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_WS);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_DOUT);
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS != BW_I2S_GPIO_DOUT);
+    BW_TEST_ASSERT(BW_I2S_PORT_NUM == 0);
+
+#if defined(BW_BOARD_H2)
+    /* H2 SuperMini left-header pins must avoid in-package flash GPIO6/7/15-21,
+     * strapping/BOOT/RGB/LED GPIO8/9/13/25, native USB GPIO26/27 and UART0
+     * GPIO23/24. */
+    const int reserved[] = {6, 7, 8, 9, 13, 15, 16, 17, 18, 19, 20, 21,
+                            23, 24, 25, 26, 27};
+    const int pins[] = {BW_I2S_GPIO_BCLK, BW_I2S_GPIO_WS, BW_I2S_GPIO_DOUT};
+    for (size_t p = 0; p < sizeof(pins) / sizeof(pins[0]); p++) {
+        BW_TEST_ASSERT(pins[p] >= 10 && pins[p] <= 14);
+        for (size_t r = 0; r < sizeof(reserved) / sizeof(reserved[0]); r++) {
+            BW_TEST_ASSERT(pins[p] != reserved[r]);
+        }
+    }
+#else
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == 4);
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS == 5);
+    BW_TEST_ASSERT(BW_I2S_GPIO_DOUT == 6);
+#endif
+
+    /* Both output profiles exist on both boards and report the same fitted
+     * slot masks; std_bringup = motor 1, tdm8_16 = motors 1-3. */
+    const bw_i2s_profile_info_t *std =
+        bw_i2s_profile_info(BW_I2S_PROFILE_STD_BRINGUP);
+    const bw_i2s_profile_info_t *tdm =
+        bw_i2s_profile_info(BW_I2S_PROFILE_TDM8_16);
+    BW_TEST_ASSERT(std != NULL);
+    BW_TEST_ASSERT(tdm != NULL);
+    BW_TEST_ASSERT(std->active_mask == 0x01u);
+    BW_TEST_ASSERT(tdm->active_mask == 0x07u);
+    BW_TEST_ASSERT(std->sample_rate_hz == BW_I2S_SAMPLE_RATE_HZ);
+    BW_TEST_ASSERT(tdm->sample_rate_hz == BW_I2S_SAMPLE_RATE_HZ);
+    BW_TEST_ASSERT(std->frame_bits == 2u * BW_I2S_SLOT_BITS);
+    BW_TEST_ASSERT(tdm->frame_bits == 8u * BW_I2S_SLOT_BITS);
+    BW_TEST_ASSERT(std->total_slots == BW_I2S_STD_TOTAL_SLOTS);
+    BW_TEST_ASSERT(tdm->total_slots == BW_I2S_TDM_TOTAL_SLOTS);
+
+    BW_TEST_PASS("board pin set and profile combinations match board table");
+}
+
 static void test_profile_constants(void)
 {
     /* Hardware pins and engine rate shared by both profiles (docs/05). */
     BW_TEST_ASSERT(BW_I2S_PORT_NUM == 0);
-    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == 4);
-    BW_TEST_ASSERT(BW_I2S_GPIO_WS == 5);
-    BW_TEST_ASSERT(BW_I2S_GPIO_DOUT == 6);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == TEST_EXPECT_BCLK);
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS == TEST_EXPECT_WS);
+    BW_TEST_ASSERT(BW_I2S_GPIO_DOUT == TEST_EXPECT_DOUT);
     BW_TEST_ASSERT(BW_I2S_SAMPLE_RATE_HZ == 16000u);
     BW_TEST_ASSERT(BW_I2S_DATA_BITS == 16u);
     BW_TEST_ASSERT(BW_I2S_SLOT_BITS == 16u);
@@ -278,6 +351,7 @@ typedef struct {
 } test_case_t;
 
 static const test_case_t tests[] = {
+    {"i2s_board_pins_and_profiles", test_board_pins_and_profiles},
     {"i2s_profile_constants", test_profile_constants},
     {"i2s_tdm_slot_mapping", test_tdm_slot_mapping},
     {"i2s_dma_packing_and_seam", test_dma_packing_and_seam},

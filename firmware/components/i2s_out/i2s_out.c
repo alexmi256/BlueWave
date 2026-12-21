@@ -103,13 +103,13 @@ esp_err_t bw_i2s_out_init(i2s_chan_handle_t *tx_handle_out)
 
     const bw_i2s_profile_info_t *info = bw_i2s_out_profile();
     ESP_LOGI(TAG,
-             "I2S%d %s started: format=%s mclk=none bclk=GPIO%d "
+             "I2S%d %s started: board=%s format=%s mclk=none bclk=GPIO%d "
              "ws=GPIO%d dout=GPIO%d sample_rate_hz=%" PRIu32
              " data_bits=%" PRIu32 " slot_bits=%" PRIu32
              " total_slots=%" PRIu32 " active_mask=0x%02" PRIx32
              " slot_mask=0x%02" PRIx32 " frame_bits=%" PRIu32
              " bclk_hz=%" PRIu32 " ws_pulse_bclk=%" PRIu32 " skip_mask=%u",
-             BW_I2S_PORT_NUM, info->name, info->format,
+             BW_I2S_PORT_NUM, info->name, BW_BOARD_NAME, info->format,
              BW_I2S_GPIO_BCLK, BW_I2S_GPIO_WS, BW_I2S_GPIO_DOUT,
              info->sample_rate_hz, info->data_bits, info->slot_bits,
              info->total_slots, info->active_mask, info->slot_mask,

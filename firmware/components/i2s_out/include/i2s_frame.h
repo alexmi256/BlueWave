@@ -16,15 +16,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "i2s_board.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Shared pins, port and engine rate (docs/05-hardware.md section 2.2). */
+/* Board-selected pins (i2s_board.h), port and engine rate shared by both
+ * profiles: S3 GPIO4/5/6 (docs/05-hardware.md section 2.2), H2 SuperMini
+ * GPIO10/11/12 (left header, no flash/strap/USB/UART/LED conflict). */
 #define BW_I2S_PORT_NUM 0
-#define BW_I2S_GPIO_BCLK 4
-#define BW_I2S_GPIO_WS 5
-#define BW_I2S_GPIO_DOUT 6
+#define BW_I2S_GPIO_BCLK BW_BOARD_GPIO_BCLK
+#define BW_I2S_GPIO_WS BW_BOARD_GPIO_WS
+#define BW_I2S_GPIO_DOUT BW_BOARD_GPIO_DOUT
 #define BW_I2S_SAMPLE_RATE_HZ 16000u
 #define BW_I2S_DATA_BITS 16u
 #define BW_I2S_SLOT_BITS 16u
@@ -51,7 +55,7 @@ extern "C" {
  * (active_mask 0x07); inactive slots 3-7 are forced to zero by the
  * transmitter. skip_mask stays false so the DMA stream contains only the
  * three active slot samples per frame and the hardware emits zero in the
- * disabled slot positions (ESP32-S3 tx_tdm_ctrl.tx_tdm_chanN_en = 0).
+ * disabled slot positions (ESP32-S3/ESP32-H2 TDM slot enable = 0).
  */
 #define BW_I2S_TDM_TOTAL_SLOTS 8u
 #define BW_I2S_TDM_ACTIVE_MASK 0x07u

@@ -11,7 +11,7 @@ flowchart LR
     UI --> CODEC --> TRANSPORT
   end
 
-  subgraph Firmware["ESP32-S3 firmware (ESP-IDF, C)"]
+  subgraph Firmware["ESP32-S3 / ESP32-H2 firmware (ESP-IDF, C)"]
     BLE["NimBLE GATT server<br/>+ chunk reassembly + lease timer"]
     PROTO["protocol parser / dispatcher"]
     ENGINE["Synth engine<br/>3 motor voices, ramps, safety limits"]
@@ -37,9 +37,9 @@ flowchart LR
 
 ## 2. Ownership boundary (engine vs choreography)
 
-- **Device (ESP32-S3) owns synthesis, timing and persistence.** It generates every motor's waveform
-  sample by sample, holds the sequence table in RAM and steps it on its own timer, and stores
-  presets + autoplay in NVS.
+- **Device (ESP32-S3 or ESP32-H2) owns synthesis, timing and persistence.** It generates every
+  motor's waveform sample by sample, holds the sequence table in RAM and steps it on its own timer,
+  and stores presets + autoplay in NVS.
 - **Web app owns user interaction and authoring.** It edits parameters, composes sequences, uploads
   them, shows device status, and provides global controls. It is not in the timing path.
 - **What travels over BLE:** compact binary commands, live parameter updates, sequence chunks,
@@ -58,7 +58,7 @@ flowchart LR
 | `pattern` (in synth component) | Pure firmware pattern primitives: gate/throb, ping/burst + heartbeat, swell/LFO, normalized two-tone beat; per-motor phase/envelope math rendered in the synth loop (§7.6) | No | Yes |
 | `sequencer` | 128-step table store, validation, own playback clock (sample-accurate step timing), loop logic, status snapshot | No | Yes |
 | `presets` | Versioned + CRC serialized preset blob, NVS namespace adapter split from pure serialization | Adapter only | Yes (serialization) |
-| `i2s_out` | Backend selection (`std_bringup` / `tdm8_16`), I2S channel init, DMA write loop from engine buffers | Yes (ESP-IDF I2S) | No |
+| `i2s_out` | Backend selection (`std_bringup` / `tdm8_16`) and board pin selection (S3 / H2), I2S channel init, DMA write loop from engine buffers | Yes (ESP-IDF I2S) | No |
 | `ble_srv` | NimBLE GATT service/characteristics, chunk RX, notify TX, connection/lease events, command queue hand-off | Yes (NimBLE) | No |
 | `app_main` / control task | Wires modules, starts render task and BLE, boot-silent policy, autoplay from NVS | Yes | No |
 
@@ -119,10 +119,23 @@ clamps to its own safety constants whatever the client sends.
 | `tdm8_16` | TDM, PCM-short frame sync | 8 × 16-bit = 128 BCLK, all 8 slots enabled, 0–2 populated, 3–7 zero | 16 kHz | 0, 1, 2 | M3 onward |
 
 A single compile-time profile constant selects the backend; the engine, protocol and web app are
-identical in both. The GPIO pins are the same for both profiles. If `tdm8_16` fails bench validation
-(F4), ADR 0001's fallback is two standard I2S peripherals: I2S0 stereo L/R for motors 1–2 and I2S1
-left for motor 3. That fallback needs two boards re-strapped (RSMALL pull-up on SD for the right
-channel) and changes only `i2s_out` plus wiring, not the protocol, synth or web app.
+identical in both. The GPIO pins are the same for both profiles on a given board and are selected
+at configure time by `BW_BOARD` (default `s3`, validated against the IDF target):
+
+| Board | Target | I2S BCLK / WS / DIN | Memory | Notes |
+|---|---|---|---|---|
+| `s3` (default) | `esp32s3` | GPIO4 / GPIO5 / GPIO6 | 16 MB flash, 8 MB octal PSRAM | WeAct ESP32-S3 N16R8; original board, pins in `docs/05-hardware.md` §2.2 |
+| `h2` | `esp32h2` | GPIO10 / GPIO11 / GPIO12 | 4 MB in-package flash, 320 KB SRAM, no PSRAM | ESP32-H2 SuperMini; left-header LP GPIOs, native USB Serial/JTAG |
+
+Both profiles report the same `active_mask` on either board (`std_bringup` `0x01`, `tdm8_16`
+`0x07`); the ESP32-H2 has one I2S peripheral with TDM support, which is sufficient for both. Build
+commands, H2 pin avoidance, console defaults and measured memory headroom are in
+[`firmware/README.md`](../firmware/README.md); H2 wiring notes are tracked separately in #93.
+
+If `tdm8_16` fails bench validation (F4), ADR 0001's fallback is two standard I2S peripherals: I2S0
+stereo L/R for motors 1–2 and I2S1 left for motor 3. That fallback needs two boards re-strapped
+(RSMALL pull-up on SD for the right channel) and changes only `i2s_out` plus wiring, not the
+protocol, synth or web app.
 
 ### 3.4 BLE profile and protocol shape (exact bytes in `docs/protocol.md`, issue W1)
 

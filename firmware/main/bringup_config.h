@@ -11,8 +11,9 @@
  * the renderer and I2S backend need no structural changes.
  *
  * Hardware references:
- *  - Pin map: docs/05-hardware.md section 2.2 (BCLK GPIO4, WS/LRC GPIO5,
- *    DIN GPIO6; no MCLK).
+ *  - Pin map: board-selected in i2s_board.h (S3 BCLK GPIO4, WS/LRC GPIO5,
+ *    DIN GPIO6 per docs/05-hardware.md section 2.2; H2 SuperMini BCLK
+ *    GPIO10, WS/LRC GPIO11, DIN GPIO12 per firmware/README.md; no MCLK).
  *  - Format: docs/05-hardware.md section 3.2 (std_bringup: standard Philips
  *    2-slot, 16 kHz, 16-bit, mono data in the left slot).
  *  - Amplitude/ramp: docs/05-hardware.md sections 4.1 and 4.7 (conservative
