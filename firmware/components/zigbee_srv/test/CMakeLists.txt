@@ -3,6 +3,7 @@ find_package(Threads REQUIRED)
 add_executable(test_zigbee_bridge
     test_zigbee_bridge.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../zigbee_bridge.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../zigbee_patterns.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ble_srv/ble_exec.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../protocol/protocol.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../../synth/synth.c
@@ -46,6 +47,12 @@ set(ZIGBEE_TESTS
     zigbee_h5_limiter
     zigbee_no_blocking_handoff
     zigbee_no_dynamic_allocation
+    zigbee_pattern_preset_table_and_random_defaults
+    zigbee_pattern_attrs_validation_and_random_bounds
+    zigbee_pattern_lifecycle_precedence_and_controls
+    zigbee_random_pattern_active_apply_fitted_and_limiter
+    zigbee_pattern_watchdog_and_network_loss
+    zigbee_persistence_encode_restore_and_corruption
 )
 
 foreach(test_name ${ZIGBEE_TESTS})

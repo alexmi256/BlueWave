@@ -60,7 +60,7 @@ flowchart LR
 | `presets` | Versioned + CRC serialized preset blob, NVS namespace adapter split from pure serialization | Adapter only | Yes (serialization) |
 | `i2s_out` | Backend selection (`std_bringup` / `tdm8_16`) and board pin selection (S3 / H2), I2S channel init, DMA write loop from engine buffers | Yes (ESP-IDF I2S) | No |
 | `ble_srv` | NimBLE GATT service/characteristics, chunk RX, notify TX, connection/lease events, command queue hand-off | Yes (NimBLE); pure `ble_exec` only on Zigbee build | No |
-| `zigbee_srv` | ESP32-H2 Zigbee-only transport (`BW_TRANSPORT=zigbee`): pure custom-cluster mapping/validation/watchdog/lock-free hand-off (`zigbee_bridge.c`) + ESP-Zigbee-SDK Router/cluster adapter (`zigbee_srv.c`); see `docs/zigbee-cluster.md` and `docs/07-zigbee.md` | Adapter only | Yes (bridge) |
+| `zigbee_srv` | ESP32-H2 Zigbee-only transport (`BW_TRANSPORT=zigbee`): pure custom-cluster mapping/validation/watchdog/lock-free hand-off (`zigbee_bridge.c`, `zigbee_patterns.c`) + ESP-Zigbee-SDK Router/cluster adapter (`zigbee_srv.c`); see `docs/zigbee-cluster.md` and `docs/07-zigbee.md` | Adapter only | Yes (bridge) |
 | `app_main` / control task | Wires modules, starts render task and BLE or Zigbee transport, boot-silent policy, autoplay from NVS (BLE only) | Yes | No |
 
 ### 3.1 Render loop and concurrency model

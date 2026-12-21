@@ -32,23 +32,36 @@ part of this build.
   disable the component manager, so they do not download, scan or link the ~206 MB Zigbee component.
 - **Component `zigbee_srv`:**
   - `zigbee_bridge.c` / `zigbee_bridge.h` — pure, host-testable attribute table, validation,
-    live-control/watchdog/fail-safe state machine, lock-free hand-off mailbox and snapshot. No
-    Zigbee SDK or ESP-IDF headers in host tests; no dynamic allocation.
+    live-control/pattern/watchdog/fail-safe state machine, persistence codec, lock-free hand-off
+    mailbox/seqlock and snapshot. No Zigbee SDK or ESP-IDF headers in host tests; no dynamic
+    allocation.
+  - `zigbee_patterns.c` / `zigbee_patterns.h` — pure firmware-side Quick-pattern table (IDs 1–9
+    matching the web defaults: 50 % amplitude, 50 ms ramp, phase spread 0) and Random Sequence
+    bounds defaults/validation/conversion to kind 5 `RandomParams`.
   - `zigbee_srv.c` / `zigbee_srv.h` — ESP-IDF / ESP-Zigbee-SDK adapter: Router device descriptor,
     endpoint 1, Basic (`BlueWave` / `BlueWave Zigbee` / app/SW version), optional Identify, custom
-    manufacturer-specific cluster `0xFC00` (manufacturer code `0x1132`), ZCL check/write handlers,
-    signal handler, attribute sync/report task, factory reset.
-  - `test/test_zigbee_bridge.c` — 10 host CTest cases (mapping, validation, boot, silent writes,
+    manufacturer-specific cluster `0xFC00` (manufacturer code `0x1132`, 38 attributes including
+    `pattern_id`/`pattern_active` and the 15 Random bounds attributes), ZCL check/write handlers,
+    signal handler, attribute sync/report task, NVS load/save/erase and factory reset.
+  - `test/test_zigbee_bridge.c` — 16 host CTest cases (mapping/validation, boot, silent writes,
     live/mute/master/all_stop, precedence/normalisation, fitted mask, watchdog, network loss,
-    H5 limiter, lock-free hand-off, no dynamic allocation).
-- **Shared engine path:** `zigbee_bridge` drives the existing `bw_exec_t`/synth/sequencer path, so
-  the 16 kHz render task, H5 100 % ceiling, per-motor 5 s/2.5 s limiter, ramps and unfitted-motor
-  silence rules are the same as BLE.
-- **Boot and fail-safe:** boots IDLE/silent with `live_run=false`, `mute=false`, `master=100`, all
-  targets off; no NVS autoplay/presets on Zigbee boot. Live output is stopped with a 300 ms ramp
-  within a **30 s + 10 ms block + 300 ms ramp ≈ 30.31 s** worst-case watchdog and on network
-  loss/leave signals (≈310 ms), latching STOPPED until an explicit new `live_run=1` write. Exact
-  behavior is in [`docs/zigbee-cluster.md`](zigbee-cluster.md) sections 5–6.
+    H5 limiter, lock-free hand-off, no dynamic allocation, preset table/Random defaults,
+    pattern attrs/Random validation, pattern lifecycle/precedence, Random active/fitted/limiter,
+    pattern watchdog/network loss, persistence encode/restore/corruption).
+- **Shared engine path:** `zigbee_bridge` drives the existing `bw_exec_t`/synth/sequencer/pattern
+  path, so the 16 kHz render task, H5 100 % ceiling, per-motor 5 s/2.5 s limiter, ramps and
+  unfitted-motor silence rules are the same as BLE for live output, Quick patterns and Random
+  Sequence segments.
+- **Boot and fail-safe:** boots IDLE/silent with `live_run=false`, `pattern_id=0`, `pattern_active=0`
+  and the output gate closed; stored motor/global targets and Random bounds are restored from the
+  NVS namespace `bw_zigbee` (50-byte CRC blob) when valid, but patterns/live never auto-resume and
+  no preset/sequence autoplay runs. Patterns run autonomously in firmware without an HA heartbeat
+  (`live_run=false`); `pattern_id=0` stops with a 300 ms ramp, `live_run=1` preempts a pattern and
+  resumes stored live targets, `all_stop` stops both, and mute/master/H5 limits apply to patterns.
+  Live output (`live_run=true`) is stopped with a 300 ms ramp within a **30 s + 10 ms block +
+  300 ms ramp ≈ 30.31 s** worst-case watchdog; network loss/leave signals stop both live and
+  patterns (≈310 ms), latching STOPPED until an explicit new `live_run=1` or `pattern_id` write.
+  Exact behavior is in [`docs/zigbee-cluster.md`](zigbee-cluster.md) sections 3.4, 5–6 and 10.
 
 ## 2. Differences vs the BLE firmware
 
@@ -56,10 +69,10 @@ part of this build.
 |---|---|---|
 | Radio/transport | NimBLE GATT, custom 128-bit service, chunked binary protocol | ESP-Zigbee-SDK 802.15.4 Router, endpoint 1, custom cluster `0xFC00` |
 | Client | Static GitHub Pages web app (Web Bluetooth) | Zigbee2MQTT / Home Assistant (converter issue #101) |
-| Controls | Live, patterns, 128-step sequences, 16 NVS presets, autoplay | Live controls/status/global/all-stop/mute/master/motor blocks only in v1 |
-| Sequence/presets/patterns | Supported | Deferred to issue #103; no NVS autoplay, boot is always silent |
-| Link fail-safe | BLE disconnect/heartbeat lease (3 s timeout, 300 ms silence ramp) | Zigbee network-loss signals + 30 s command watchdog |
-| Boot output | Silent unless valid NVS autoplay | Always silent/IDLE until explicit `live_run=1` |
+| Controls | Live, patterns, 128-step sequences, 16 NVS presets, autoplay | Live controls/status/global/all-stop/mute/master/motor blocks, Quick patterns 1–9 and Random Sequence bounds/ID 10, plus NVS settings persistence |
+| Sequences/presets | Supported | Deferred to issue #103; no sequence upload or preset/autoplay over Zigbee |
+| Link fail-safe | BLE disconnect/heartbeat lease (3 s timeout, 300 ms silence ramp) | Zigbee network-loss signals + 30 s command watchdog (live_run only; patterns run autonomously and are stopped by network loss/all_stop/pattern_id=0) |
+| Boot output | Silent unless valid NVS autoplay | Always silent/IDLE; restored stored targets/Random bounds wait for an explicit `live_run=1` or `pattern_id` |
 | Firmware image | Links NimBLE (`CONFIG_BT_ENABLED=y`) | No NimBLE/BT host (`CONFIG_BT_ENABLED=n`); links ESP-Zigbee-SDK 2.1.1 |
 | Board/target | S3 (default) or H2 | **H2 only**; S3+zigbee rejected at configure |
 
@@ -140,8 +153,8 @@ idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
 If flashing fails, hold **BOOT** (GPIO9), tap **RESET**, release **BOOT**, then retry. The build
 prints the exact `python -m esptool --chip esp32h2 ... write-flash` command for that build
 directory (`0x0` bootloader, `0x8000` partition table, `0x10000` app). Never flash an H2 image to
-an S3 or vice versa. **No H2 board was flashed, erased or hardware-tested in issue #99** (the
-`/dev/ttyACM0` board is orchestrator-managed and was not touched).
+an S3 or vice versa. **No H2 board was flashed, erased or hardware-tested in issues #99/#100**
+(the `/dev/ttyACM0` board is orchestrator-managed and was not touched).
 
 At boot the Zigbee firmware logs the `BlueWave <version> Zigbee Router`, board, profile and
 `active_mask` plus Zigbee stack signals. A factory-new device starts network steering automatically
@@ -153,22 +166,25 @@ cluster `0xFC00` manufacturer code `0x1132`.
 
 ## 5. Memory and build evidence (measured 2026-12-21, ESP-IDF v6.1.1)
 
-Both Zigbee variants built cleanly (`idf.py size`; no H2 runtime/heap measurement claimed):
+Both Zigbee variants (with #100 patterns/Random attributes + persistence codec/NVS adapter) built
+cleanly (`idf.py size`; no H2 runtime/heap measurement claimed):
 
 | H2 Zigbee variant | App `.bin` | Flash Code | DIRAM used / total | DIRAM free | App partition free |
 |---|---:|---:|---:|---:|---:|
-| `std_bringup` | 578,720 B | 517,460 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
-| `tdm8_16` | 579,280 B | 518,332 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
+| `std_bringup` | 585,200 B | 524,408 B | 91,177 / 258,000 B (35.34 %) | **166,823 B** | 81 % |
+| `tdm8_16` | 586,080 B | 525,280 B | 91,177 / 258,000 B (35.34 %) | **166,823 B** | 81 % |
 
 Bootloader is 21,248 B (`0x5300`) and the partition table is 3,072 B, identical to the BLE H2
 builds; both fit the 3 MiB `factory` partition (`partitions.csv`, ends at `0x351000`) in the 4 MB
-flash with 82 % app-partition headroom. For comparison, the unchanged H2 BLE builds still measure
+flash with 81 % app-partition headroom. For comparison, the unchanged H2 BLE builds measure
 677,744 B (`std_bringup`) / 678,608 B (`tdm8_16`) app `.bin` and 125,029 / 258,000 B DIRAM used
-(132,971 B free). The Zigbee build frees **167,231 B static DIRAM** (~35 KB more than H2 BLE
+(132,971 B free). The Zigbee build frees **166,823 B static DIRAM** (~33 KiB more than H2 BLE
 because NimBLE is absent) after adding the ESP-Zigbee stack, full BlueWave engine, I2S backend and
-`zigbee_srv` bridge/adapter. This is a static build-size measurement, not a heap/runtime result;
-three tasks (render 8 KiB, Zigbee mainloop 4 KiB, attribute sync 3 KiB) plus Zigbee stack runtime
-heap still need owner hardware validation.
+`zigbee_srv` bridge/adapter/patterns/persistence. Compared with #99, #100 adds ~6.5–6.8 KiB app
+`.bin` and 408 B static DIRAM (pattern table/attributes/persistence codec; NVS blob is 50 B).
+This is a static build-size measurement, not a heap/runtime result; three tasks (render 8 KiB,
+Zigbee mainloop 4 KiB, attribute sync 4 KiB) plus Zigbee stack runtime heap still need owner
+hardware validation.
 
 No NimBLE/BT host is linked: `CONFIG_BT_ENABLED` is not set in the generated sdkconfig, the ELF
 symbol table contains zero `nimble`/`ble_gap_`/`ble_hs_`/`ble_gatt`/`esp_ble`/`bluedroid` symbols,
@@ -181,21 +197,25 @@ and the map has zero `/components/bt/` objects. `esp_zigbee`/`ezb_` symbols are 
 `std_bringup` and `tdm8_16` steps in the same `espressif/idf:v6.1.1` container, using
 `sdkconfig.defaults.h2.zigbee`, `BW_TRANSPORT=zigbee`, separate build directories and a cache for
 `firmware/managed_components` keyed on `firmware/dependencies.lock`. The existing S3/H2 BLE
-`std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 119 CTest cases: 109 existing + 10
+`std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 125 CTest cases: 109 existing + 16
 `zigbee_srv` tests) and `web-tests` (268 Node tests) are preserved. `tools/check.sh` still runs the
-default S3 BLE build, host CTest and web tests; to check locally run the explicit H2 Zigbee commands
-above.
+default S3 BLE build, host CTest and web tests; the H2 Zigbee `std_bringup`/`tdm8_16` builds were
+run locally with the explicit commands above in ESP-IDF v6.1.1 (no hardware flash). CI runs the
+same H2 Zigbee steps.
 
 ## 7. Open items / hardware validation
 
-- ⬜ **No H2 hardware run in #99:** boot, join, Zigbee2MQTT interview/reads/writes/reports, actual
-  motor output with the Zigbee task running, watchdog/leave fail-safe timing, heap/stack use and
-  factory reset were not measured on hardware.
+- ⬜ **No H2 hardware run in #99/#100:** boot, join, Zigbee2MQTT interview/reads/writes/reports,
+  actual motor output (live, Quick patterns 1–9 and Random Sequence) with the Zigbee task running,
+  `pattern_id=0`/`live_run=1`/`all_stop`/network-loss/watchdog timing, NVS persistence across
+  power-cycle and factory reset, heap/stack use and factory reset were not measured on hardware.
 - ⬜ **Zigbee2MQTT converter (#101):** must match Basic identity (`BlueWave` / `BlueWave Zigbee`)
-  and custom cluster `0xFC00` with manufacturer code `0x1132`; verify against the owner's Z2M
-  2.14.4-1 add-on.
-- ⬜ **Zigbee v1 scope:** no sequences/presets/patterns/autoplay on this transport (issue #103);
-  see [`docs/zigbee-cluster.md`](zigbee-cluster.md) section 9.
-- ⬜ **NVS/factory reset interaction:** `esp_zigbee_factory_reset()` clears Zigbee datasets; its
-  behavior with other NVS namespaces was not hardware-tested (ADR 0006), though Zigbee v1 stores no
-  BlueWave presets.
+  and custom cluster `0xFC00` with manufacturer code `0x1132`, including `pattern_id`/`pattern_active`
+  and the 15 Random bounds attributes `0x0050..0x005E`; verify against the owner's Z2M 2.14.4-1
+  add-on.
+- ⬜ **Zigbee v1 scope:** no sequences/presets/autoplay on this transport (issue #103); patterns and
+  Random bounds are implemented by #100; see [`docs/zigbee-cluster.md`](zigbee-cluster.md)
+  section 9.
+- ⬜ **NVS/factory reset interaction:** `esp_zigbee_factory_reset()` clears Zigbee datasets; the
+  firmware separately erases the `bw_zigbee` namespace on Basic factory reset, but NVS behavior on
+  real H2 flash/erase was not hardware-tested (ADR 0006).

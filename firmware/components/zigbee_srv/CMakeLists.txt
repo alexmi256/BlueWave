@@ -8,14 +8,14 @@ endif()
 
 if(BW_TRANSPORT_EFFECTIVE STREQUAL "zigbee")
     idf_component_register(
-        SRCS "zigbee_bridge.c" "zigbee_srv.c"
+        SRCS "zigbee_bridge.c" "zigbee_patterns.c" "zigbee_srv.c"
         INCLUDE_DIRS "include"
         REQUIRES ble_srv protocol synth sequencer presets esp_timer nvs_flash
     )
     target_compile_definitions(${COMPONENT_LIB} PRIVATE BW_TRANSPORT_ZIGBEE=1)
 else()
     idf_component_register(
-        SRCS "zigbee_bridge.c"
+        SRCS "zigbee_bridge.c" "zigbee_patterns.c"
         INCLUDE_DIRS "include"
         REQUIRES ble_srv protocol synth sequencer presets esp_timer
     )

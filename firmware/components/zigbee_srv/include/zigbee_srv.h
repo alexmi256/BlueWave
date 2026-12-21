@@ -29,6 +29,18 @@ extern "C" {
 esp_err_t bw_zigbee_srv_start(bw_zb_bridge_t *bridge, const char *sw_version,
                               uint8_t app_version);
 
+/*
+ * BlueWave Zigbee NVS persistence adapter (namespace "bw_zigbee", key
+ * "state", fixed 50-byte blob; docs/zigbee-cluster.md section 10).
+ * nvs_flash_init() must have been called first. The app loads the blob and
+ * restores it with bw_zb_bridge_load_persist() before the render task starts;
+ * the sync task saves changed state off the render path. Factory reset erases
+ * the namespace. All functions use the same static NVS handle.
+ */
+esp_err_t bw_zigbee_nvs_load(uint8_t *out, size_t out_cap, size_t *out_len);
+esp_err_t bw_zigbee_nvs_save(const uint8_t *data, size_t len);
+esp_err_t bw_zigbee_nvs_erase(void);
+
 #ifdef __cplusplus
 }
 #endif
