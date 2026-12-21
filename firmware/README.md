@@ -10,9 +10,12 @@ ESP-IDF (C11) firmware for BlueWave, supporting two board variants in one projec
   blue LED is GPIO13, the WS2812 RGB LED is GPIO8, and strapping pins are GPIO8/9/25.
 
 This directory is the ESP-IDF project. By default `main/` runs the BLE GATT live-control
-firmware (`BW_APP_MODE=ble`): NimBLE service/characteristics from `docs/protocol.md`,
-chunked command transport, host-tested command codec/executor and lease/disconnect safety.
-The output backend is selected at compile time with `BW_I2S_PROFILE`:
+firmware (`BW_APP_MODE=ble`, `BW_TRANSPORT=ble`): NimBLE service/characteristics from
+`docs/protocol.md`, chunked command transport, host-tested command codec/executor and
+lease/disconnect safety. The ESP32-H2 also has a compile-time Zigbee-only transport
+(`BW_TRANSPORT=zigbee`, no NimBLE/BT linked) documented in [`docs/07-zigbee.md`](../docs/07-zigbee.md)
+and [`docs/zigbee-cluster.md`](../docs/zigbee-cluster.md). The output backend is selected at compile
+time with `BW_I2S_PROFILE`:
 
 - `std_bringup` (default): standard Philips 2-slot I2S, 16 kHz, 16-bit mono left slot on
   the board's I2S pins, `active_mask=0x01` (motor 1 only).
@@ -89,6 +92,15 @@ segments generated on the 16 kHz clock with a phase-continuous 50 ms crossfade).
   flash, no SPIRAM/PSRAM, the same NimBLE settings and custom partition table, plus the native
   USB Serial/JTAG console (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`) so boot logs and flashing work
   over the H2's USB-C port.
+- H2 Zigbee defaults are in [`sdkconfig.defaults.h2.zigbee`](sdkconfig.defaults.h2.zigbee):
+  `esp32h2`, 4 MB flash, no PSRAM/Wi-Fi, USB Serial/JTAG console, `CONFIG_BT_ENABLED=n`, Router
+  Zigbee (`CONFIG_ZB_ENABLED=y`, `CONFIG_ZB_ZCZR=y`, `CONFIG_ZB_RADIO_NATIVE=y`), the minimal
+  mbedTLS profile from ADR 0006 and the same custom partition table.
+- Zigbee SDK dependency: `espressif/esp-zigbee-lib` **2.1.1** (release commit
+  `1c634c9f7ded4e36a9ad3a773b73f089733ad64b`, ADR 0006), declared in
+  `components/zigbee_srv/idf_component.yml` and locked in [`dependencies.lock`](dependencies.lock).
+  Only `BW_TRANSPORT=zigbee` enables the component manager and downloads the ~206 MB component;
+  S3/H2 BLE builds exclude `zigbee_srv`, disable the component manager and remain offline.
 
 A local ESP-IDF v6.1.1 checkout can be activated with:
 
@@ -112,9 +124,12 @@ idf.py set-target esp32s3
 idf.py build
 ```
 
-`BW_APP_MODE` selects the app profile at configure time: `ble` (default) or `std_bringup`
-(e.g. `idf.py -DBW_APP_MODE=std_bringup build`). `BW_I2S_PROFILE` selects the output
-profile: `std_bringup` (default) or `tdm8_16`:
+`BW_TRANSPORT` selects the transport at configure time: `ble` (default, S3 and H2) or `zigbee`
+(H2 only; `BW_BOARD=s3` with `zigbee` is rejected at configure). `BW_APP_MODE` selects the app
+profile at configure time: `ble` (default) or `std_bringup` (e.g.
+`idf.py -DBW_APP_MODE=std_bringup build`; `std_bringup` is BLE-only, Zigbee requires
+`BW_APP_MODE=ble`). `BW_I2S_PROFILE` selects the output profile: `std_bringup` (default) or
+`tdm8_16`:
 
 ```sh
 idf.py -DBW_I2S_PROFILE=tdm8_16 build
@@ -165,7 +180,34 @@ idf.py -B build/h2-tdm -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 \
 idf.py -B build/h2-tdm -DBW_BOARD=h2 -DBW_I2S_PROFILE=tdm8_16 \
   -DSDKCONFIG=build/h2-tdm/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2 \
   build
+
+# H2 SuperMini Zigbee-only, std_bringup (no NimBLE; first run fetches SDK 2.1.1)
+idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
+  -DBW_I2S_PROFILE=std_bringup \
+  -DSDKCONFIG=build/h2-zb-std/sdkconfig \
+  -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee \
+  set-target esp32h2
+idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
+  -DBW_I2S_PROFILE=std_bringup \
+  -DSDKCONFIG=build/h2-zb-std/sdkconfig \
+  -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee \
+  build
+
+# H2 SuperMini Zigbee-only, tdm8_16 (same with build/h2-zb-tdm and tdm8_16)
+idf.py -B build/h2-zb-tdm -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
+  -DBW_I2S_PROFILE=tdm8_16 \
+  -DSDKCONFIG=build/h2-zb-tdm/sdkconfig \
+  -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee \
+  set-target esp32h2
+idf.py -B build/h2-zb-tdm -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
+  -DBW_I2S_PROFILE=tdm8_16 \
+  -DSDKCONFIG=build/h2-zb-tdm/sdkconfig \
+  -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee \
+  build
 ```
+
+See [`docs/07-zigbee.md`](../docs/07-zigbee.md) for the exact Zigbee flash/monitor command, memory
+measurements, differences vs BLE and open hardware-validation items.
 
 The shared [`partitions.csv`](partitions.csv) layout ends at `0x351000` (3 MiB `factory` app +
 256 KiB NVS + 4 KiB `phy_init`), which fits both the 16 MB S3 flash and the 4 MB H2 flash;
@@ -183,6 +225,13 @@ idf.py -p /dev/ttyUSB0 flash monitor
 # H2 SuperMini (native USB-C Serial/JTAG, no USB-UART bridge; appears as /dev/ttyACM0)
 idf.py -B build/h2-std -DBW_BOARD=h2 -DBW_I2S_PROFILE=std_bringup \
   -DSDKCONFIG=build/h2-std/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2 \
+  -p /dev/ttyACM0 flash monitor
+
+# H2 SuperMini Zigbee-only (same port/BOOT GPIO9; no board was flashed in #99)
+idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
+  -DBW_I2S_PROFILE=std_bringup \
+  -DSDKCONFIG=build/h2-zb-std/sdkconfig \
+  -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2.zigbee \
   -p /dev/ttyACM0 flash monitor
 ```
 
@@ -222,13 +271,29 @@ H2 bootloader is 21,248 B and its partition table 3,072 B. The H2's 320 KB SRAM 
 of the 3 MiB factory partition. Both H2 profiles (`std_bringup` and `tdm8_16`) link cleanly; H2
 runtime/heap behavior and TDM output remain pending owner hardware validation.
 
+H2 Zigbee-only builds (`BW_TRANSPORT=zigbee`, no NimBLE/BT linked; measured with ESP-IDF v6.1.1
+and ESP-Zigbee-SDK 2.1.1, same toolchain; no hardware validation claimed):
+
+| Variant | App `.bin` | Flash Code | DIRAM used / total | DIRAM free | App partition free |
+|---|---|---|---|---|---|
+| `h2` zigbee + `std_bringup` | 578,720 B | 517,460 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
+| `h2` zigbee + `tdm8_16` | 579,280 B | 518,332 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
+
+The Zigbee builds free 167,231 B of static DIRAM (about 35 KB more than H2 BLE after adding the
+Zigbee stack and `zigbee_srv` because NimBLE is absent), verify zero NimBLE symbols in the ELF and
+use the same shared 3 MiB factory/256 KiB NVS layout. Details and exact commands are in
+[`docs/07-zigbee.md`](../docs/07-zigbee.md).
+
 ## Host tests
 
 Pure modules (`protocol`, `synth`, `sequencer`, `presets`, `i2s_out` frame packing and board
-pin sets) have CTest targets that build on the host with only CMake, a C11 compiler and CTest (no
-ESP-IDF needed). The minimal assertion harness is [`host/include/bw_test.h`](host/include/bw_test.h).
-The `i2s_out` suite is compiled once for `s3` and once for `h2` to check both pin sets and both
-output profiles.
+pin sets, plus the `zigbee_srv` pure bridge: attribute table/validation, live/mute/master/all-stop,
+watchdog/network-loss fail-safe, fitted-mask, limiter, lock-free hand-off and no-allocation) have
+CTest targets that build on the host with only CMake, a C11 compiler, Threads and CTest (no
+ESP-IDF or Zigbee SDK needed). The minimal assertion harness is
+[`host/include/bw_test.h`](host/include/bw_test.h). The `i2s_out` suite is compiled once for `s3`
+and once for `h2` to check both pin sets and both output profiles. The suite has 119 cases (109
+existing + 10 `zigbee_srv`).
 
 From `firmware/`:
 
@@ -252,9 +317,10 @@ bash tools/check.sh
 The script configures and runs the host CTest suite, runs the default S3 workflow
 (`idf.py set-target esp32s3 && idf.py build`) in `firmware/`, and runs `node --test tests/web/`,
 exiting non-zero on any failure. It matches the `firmware-host-tests`, `firmware-build` and
-`web-tests` jobs in `.github/workflows/ci.yml`; the CI `firmware-build` job builds all four
-variants (S3/H2 × `std_bringup`/`tdm8_16`) with the separate build directories and
-`SDKCONFIG` paths shown above. To check H2 locally, run the H2 explicit build commands.
+`web-tests` jobs in `.github/workflows/ci.yml`; the CI `firmware-build` job builds all four BLE
+variants (S3/H2 × `std_bringup`/`tdm8_16`) plus both H2 Zigbee variants (`BW_TRANSPORT=zigbee`,
+`sdkconfig.defaults.h2.zigbee`) with the separate build directories and `SDKCONFIG` paths shown
+above. To check the BLE or Zigbee H2 builds locally, run the explicit build commands.
 
 ## Preset NVS and test hook
 
@@ -279,12 +345,17 @@ reconfigure with `-D...=OFF` (or remove `build/`) afterwards.
 | `components/sequencer/` | Pure 128-step sequence engine (staging/active tables, looping, sample-accurate stepping) + host tests (F3) |
 | `components/presets/` | Pure BWP1 preset serialization/store, thin NVS adapter (`presets_nvs.c`) and host tests |
 | `components/i2s_out/` | Board pin selection (`include/i2s_board.h`: S3/H2) and compile-time I2S output profiles (`std_bringup` / `tdm8_16`): pure frame packing/constants (`i2s_frame.c`) + ESP-IDF adapter (`i2s_out.c`) and host tests |
-| `components/ble_srv/` | NimBLE GATT transport adapter + pure live-command executor/lease state and host tests |
+| `components/ble_srv/` | NimBLE GATT transport adapter + pure live-command executor/lease state and host tests (NimBLE adapter excluded on `BW_TRANSPORT=zigbee`) |
+| `components/zigbee_srv/` | Pure Zigbee cluster/bridge state, validation, watchdog and lock-free hand-off (`zigbee_bridge.c`) + ESP-Zigbee-SDK adapter (`zigbee_srv.c`), manifest and host tests |
 | `host/` | Host-only CMake/CTest build and assertion header |
-| `partitions.csv` | Custom flash layout shared by S3/H2: 3 MiB app + 256 KiB NVS for presets (`docs/02` §3.6) |
-| `sdkconfig.defaults` | Board defaults for the WeAct ESP32-S3 N16R8 (`s3`) |
-| `sdkconfig.defaults.h2` | Board defaults for the ESP32-H2 SuperMini (`h2`) |
+| `partitions.csv` | Custom flash layout shared by S3/H2: 3 MiB app + 256 KiB NVS for presets/Zigbee datasets (`docs/02` §3.6) |
+| `sdkconfig.defaults` | Board defaults for the WeAct ESP32-S3 N16R8 (`s3`, BLE) |
+| `sdkconfig.defaults.h2` | Board defaults for the ESP32-H2 SuperMini (`h2`, BLE) |
+| `sdkconfig.defaults.h2.zigbee` | Board defaults for the ESP32-H2 SuperMini Zigbee transport (`BW_TRANSPORT=zigbee`, Router, no NimBLE) |
+| `dependencies.lock` | Locked Zigbee SDK registry dependency (`espressif/esp-zigbee-lib` 2.1.1, IDF 6.1.1) |
 | `idf-version.txt` | ESP-IDF pin (`v6.1.1`) |
 
-Target and design rules come from `docs/03-conventions.md`, `docs/05-hardware.md` and the
-ADRs. No Arduino/PlatformIO files and no external component-registry dependencies are used.
+Target and design rules come from `docs/03-conventions.md`, `docs/05-hardware.md`, the ADRs and
+[`docs/07-zigbee.md`](../docs/07-zigbee.md) / [`docs/zigbee-cluster.md`](../docs/zigbee-cluster.md).
+No Arduino/PlatformIO files are used. The only external component-registry dependency is the
+pinned Zigbee SDK above, and only the `BW_TRANSPORT=zigbee` build enables the component manager.

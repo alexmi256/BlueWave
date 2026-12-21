@@ -7,7 +7,8 @@ are enforced by review and, where noted, by CI.
 
 | Area | Tool / version | Where recorded |
 |---|---|---|
-| Firmware | **ESP-IDF v6.1.1** (latest stable at planning time), C, CMake/`idf.py`, target `esp32s3` | `firmware/idf-version.txt` + CI container tag (set in F0/D1; keep them identical) |
+| Firmware | **ESP-IDF v6.1.1** (latest stable at planning time), C, CMake/`idf.py`, target `esp32s3` (BLE) / `esp32h2` (BLE or Zigbee) | `firmware/idf-version.txt` + CI container tag (set in F0/D1; keep them identical) |
+| Zigbee SDK (`BW_TRANSPORT=zigbee`) | **`espressif/esp-zigbee-lib` 2.1.1** (release commit `1c634c9f7ded4e36a9ad3a773b73f089733ad64b`) on the same ESP-IDF v6.1.1 toolchain | `docs/adr/0006-zigbee-sdk-idf.md`, `firmware/components/zigbee_srv/idf_component.yml`, `firmware/dependencies.lock` |
 | Firmware CI image | `espressif/idf` release image matching the pinned ESP-IDF | `.github/workflows/ci.yml` (D1) |
 | Host tests (firmware) | CMake + CTest + Unity (as bundled with ESP-IDF or a vendored single header accepted by F0); runs in a plain CMake container or the IDF image | `firmware/` CMake host test target |
 | Web | Plain HTML/CSS/ES modules; no bundler, no npm dependencies, no CDN | `web/` |

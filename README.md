@@ -79,6 +79,8 @@ validation pending).
 | [docs/04-delivery-plan.md](docs/04-delivery-plan.md) | milestones, issue map, critical path, working order |
 | [docs/05-hardware.md](docs/05-hardware.md) | WeAct ESP32-S3 component notes, pin map, TDM channel strapping, power and limits |
 | [docs/06-esp32-h2-supermini.md](docs/06-esp32-h2-supermini.md) | ESP32-H2 SuperMini board overview, header pinout, wiring, build/flash and battery/power cautions |
+| [docs/07-zigbee.md](docs/07-zigbee.md) | ESP32-H2 Zigbee-only transport build/flash, memory sizes, BLE differences and limitations |
+| [docs/zigbee-cluster.md](docs/zigbee-cluster.md) | Zigbee device identity and BlueWave custom cluster `0xFC00` attribute contract (for the Z2M converter) |
 | [docs/protocol.md](docs/protocol.md) | BLE GATT profile, binary framing/chunking, command table, motor parameter model, state/lease rules and hex fixtures |
 | [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
 | [AGENTS.md](AGENTS.md) | the ground rules an agent or contributor reads before changing anything |
