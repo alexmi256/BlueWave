@@ -32,9 +32,11 @@ or CI files were changed.
   command delivery without end-device parent polling. Revisit only if a battery/sleep-only build
   becomes the primary product case.
 - **BlueWave's pure engine fits alongside Zigbee with wide margin**: synth, sequencer/pattern,
-  protocol codec and preset store add ~14.6 KB flash code and ~12.8 KB static DIRAM; the measured
-  Zigbee + engine H2 build still has **176,507 B static DIRAM free** (vs 132,971 B free in the
-  current H2 BLE build) and uses ~546 KB of the 3 MiB factory partition.
+  protocol codec and preset store add ~12.8 KB static DIRAM and **up to ~27.2 KB flash code**
+  when all public APIs are linked (14.6 KB when link GC drops unreferenced codec/sequencer/preset
+  paths); the measured Zigbee + full-engine H2 build still has **~176 KB static DIRAM free**
+  (176,193–176,507 B vs 132,971 B free in the current H2 BLE build) and uses 546–580 KB of the
+  3 MiB factory partition depending on mbedTLS and link set.
 - **No firmware integration is authorized by this ADR.** The next Zigbee issue should define the
   cluster/lease protocol and convert the scratch app; this ADR only fixes the toolchain baseline.
 
@@ -113,11 +115,19 @@ no NimBLE; actual `ezb_nwk_set_device_type` equivalent from `device_config.devic
 `idf.py size-components` on the Router + engine build attributes ~216 KB flash code / ~1.2 KB
 DIRAM to the Zigbee release libraries and ~14.6 KB flash code to the copied BlueWave components
 (`libsynth.a` 11,630 B, `libpresets.a` 1,438 B, `libsequencer.a` 936 B, `libprotocol.a` 280 B).
-The ~12.8 KB static RAM increase is the static engine state in `main` (`bw_sequencer_t` 8,220 B,
-`bw_preset_store_t` 3,372 B, `bw_synth_t` 1,040 B, `bw_presets_nvs_t` 32 B, plus small probe
-arrays). Router vs End Device static difference is only 12 B DIRAM; End Device saves ~34.1 KB app
-flash (~34.1 KB flash code). **Runtime heap usage/boot/radio behaviour was not measured** (no
-flashing); the static DIRAM headroom is large.
+That probe referenced only a subset of the codec/sequencer/preset entry points, so a second
+conservative link check referenced every public function in the four components (preventing link
+GC from dropping code) with the scratch app's default (non-minimal) mbedTLS config:
+Router 552,208 B `.bin` / 493,046 B Flash Code / 68,715 B DIRAM, and Router + engine
+579,776 B `.bin` / 520,244 B Flash Code / 81,807 B DIRAM (176,193 B free), i.e. **+27,568 B
+`.bin`, +27,198 B Flash Code, +13,092 B DIRAM** (the DIRAM delta includes a 348 B pointer probe
+table; the static engine structs themselves are ~12.7 KB). Budget the ~27 KB flash figure when
+BlueWave's full codec and preset paths are wired to Zigbee. The ~12.8 KB static RAM increase is
+the static engine state in `main` (`bw_sequencer_t` 8,220 B, `bw_preset_store_t` 3,372 B,
+`bw_synth_t` 1,040 B, `bw_presets_nvs_t` 32 B, plus small probe arrays). Router vs End Device
+static difference is only 12 B DIRAM; End Device saves ~34.1 KB app flash (~34.1 KB flash code).
+**Runtime heap usage/boot/radio behaviour was not measured** (no flashing); the static DIRAM
+headroom is large.
 
 Scratch minimal build commands (the scratch project is outside git; it was built with
 `idf.py -B build-router`, `-B build-zed -DBW_ZED=ON`, and `-DBW_WITH_ENGINE=ON` variants, with the
@@ -209,13 +219,23 @@ four pure components copied from `firmware/components/{synth,sequencer,protocol,
 
 - ⬜ **No hardware validation:** no image was flashed or erased in this spike. Runtime boot,
   heap use, join/rejoin, radio coexistence, I2S timing with Zigbee task activity, and NVS
-  consumption are unmeasured. The static headroom (~172 KB DIRAM free with engine) is a build-size
-  result only.
+  consumption are unmeasured. The static headroom (~176 KB = 172 KiB DIRAM free with engine) is
+  a build-size result only.
 - ⬜ **Upstream support policy:** the SDK README/release notes still name IDF v5.5.6 as
   recommended even though v6.1.1 is in upstream CI and builds cleanly here. A future IDF 7.x or
   SDK 2.2 pin needs a repeat of this spike; no v5.5.6 container was pulled or tested because the
-  v6.1.1 path succeeded. Exact fallback if ever needed: `espressif/idf:v5.5.6` container (or an
-  isolated v5.5.6 checkout/toolchain outside `/opt/esp-idf`) with the same SDK commit.
+  v6.1.1 path succeeded. Docker is usable by `alex` on this host and `docker manifest inspect
+  espressif/idf:v5.5.6` succeeds (image exists on Docker Hub; expect a pull of similar size to
+  the 13.1 GB `espressif/idf:v6.1.1` image, which needs network and disk). Exact fallback if ever
+  needed is to run the same checkout in `espressif/idf:v5.5.6` after `. $IDF_PATH/export.sh`, or
+  use an isolated v5.5.6 checkout/toolchain outside `/opt/esp-idf`:
+
+  ```sh
+  docker run --rm -v /tmp/bw-zigbee98:/work \
+    -w /work/esp-zigbee-sdk/examples/home_automation_devices/on_off_light \
+    espressif/idf:v5.5.6 bash -c \
+    '. $IDF_PATH/export.sh && idf.py -B build-idf556 -DIDF_TARGET=esp32h2 set-target esp32h2 && idf.py -B build-idf556 build'
+  ```
 - ⬜ **CI component network/cache:** the registry component is ~206 MB unpacked (all-target
   prebuilt libraries) and is not in `espressif/idf:v6.1.1`. A future Zigbee CI job can keep the
   single v6.1.1 job but must solve component availability: commit `dependencies.lock`, cache
