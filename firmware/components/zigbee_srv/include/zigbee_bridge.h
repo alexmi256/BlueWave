@@ -234,14 +234,6 @@ bool bw_zb_bridge_post_write(bw_zb_bridge_t *bridge, uint16_t attr_id,
                              uint32_t value);
 void bw_zb_bridge_post_network_lost(bw_zb_bridge_t *bridge);
 
-/* State-aware validation (used by ZCL check callbacks and post_write).
- * Cross-field Random bounds validation uses a lock-free snapshot of the
- * current bridge state; invalid writes return INVALID_VALUE without changing
- * anything. */
-bw_zb_validate_status_t bw_zb_validate_write_state(
-    const bw_zb_bridge_t *bridge, uint16_t attr_id, uint8_t type,
-    uint32_t value);
-
 /* Random Sequence RNG seed source (real firmware: esp_random()). NULL uses a
  * fixed deterministic seed for host tests. */
 void bw_zb_bridge_set_random_seed(bw_zb_bridge_t *bridge,

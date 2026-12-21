@@ -539,6 +539,7 @@ static void test_network_loss_fail_safe(void)
     post_write(&bridge, BW_ZB_ATTR_MASTER_AMPLITUDE, 10u);
     post_write(&bridge, motor_attr(0u, BW_ZB_MOTOR_OFF_WAVEFORM), 0u);
     post_write(&bridge, BW_ZB_ATTR_LIVE_RUN, 1u);
+    post_write(&bridge, BW_ZB_ATTR_RANDOM_DURATION_MAX_S, 5u);
     bw_zb_bridge_post_network_lost(&bridge);
     bw_zb_bridge_process(&bridge, 10u);
     BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
@@ -546,13 +547,19 @@ static void test_network_loss_fail_safe(void)
     BW_TEST_ASSERT(snap.failsafe == 1u);
     BW_TEST_ASSERT(snap.master_amplitude_pct == 100u);
     BW_TEST_ASSERT(snap.motor[0].waveform == 1u);
+    BW_TEST_ASSERT(snap.random_bounds.duration_min_s == 1u &&
+                   snap.random_bounds.duration_max_s == 30u);
     assert_silent_after_stop(&bridge);
 
-    /* Remains stopped across time and stored-target writes. */
+    /* Remains stopped across time and stored-target writes. The discarded
+     * stale duration_max=5 must not constrain a new valid write. */
     post_write(&bridge, BW_ZB_ATTR_MUTE, 0u);
+    post_write(&bridge, BW_ZB_ATTR_RANDOM_DURATION_MIN_S, 10u);
     bw_zb_bridge_process(&bridge, 35000u);
     BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
     BW_TEST_ASSERT(snap.mode == BW_ZB_MODE_STOPPED && snap.live_run == 0u);
+    BW_TEST_ASSERT(snap.random_bounds.duration_min_s == 10u &&
+                   snap.random_bounds.duration_max_s == 30u);
     assert_silent_after_stop(&bridge);
 
     /* Explicit live_run=1 after the link is back restarts with a ramp. */
@@ -979,6 +986,24 @@ static void test_pattern_lifecycle_precedence_and_controls(void)
     render_ms(&bridge, 200u, peaks);
     BW_TEST_ASSERT(peaks[0] > 18000);
     BW_TEST_ASSERT(peaks[1] == 0 && peaks[2] == 0);
+
+    /* Writing a pattern while live output is running preempts live, clears
+     * live_run and disarms the live watchdog while output continues. */
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.live_run == 1u && snap.pattern_active == 0u);
+    post_write(&bridge, BW_ZB_ATTR_PATTERN_ID, 4u);
+    bw_zb_bridge_process(&bridge, 210u);
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.pattern_id == 4u && snap.pattern_active == 1u);
+    BW_TEST_ASSERT(snap.live_run == 0u && snap.mode == BW_ZB_MODE_LIVE);
+    render_ms(&bridge, 300u, peaks);
+    BW_TEST_ASSERT(peaks[0] > 2000 && peaks[1] > 2000 && peaks[2] > 2000);
+    bw_zb_bridge_process(&bridge,
+                         210u + BW_ZB_WATCHDOG_TIMEOUT_MS + 1000u);
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.pattern_id == 4u && snap.pattern_active == 1u &&
+                   snap.live_run == 0u && snap.mode == BW_ZB_MODE_LIVE &&
+                   snap.failsafe == 0u);
 
     /* pattern_id=0 stops an active pattern with a silence ramp to IDLE. */
     bw_zb_bridge_init(&bridge, 0x07u, 0u, 1u, 0u);

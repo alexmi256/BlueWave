@@ -307,6 +307,28 @@ static bool mailbox_take(bw_zb_bridge_t *bridge, int slot, uint32_t *value)
     return true;
 }
 
+static void publish_random_bounds(bw_zb_bridge_t *bridge,
+                                  const bw_zb_random_bounds_t *bounds,
+                                  bool accepted_write)
+{
+    bridge->random_cfg = *bounds;
+    /* Publish to the render task via the bounds seqlock. */
+    unsigned seq = atomic_load_explicit(&bridge->rand_seq,
+                                        memory_order_relaxed);
+    atomic_store_explicit(&bridge->rand_seq, seq + 1u, memory_order_relaxed);
+    atomic_thread_fence(memory_order_release);
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        uint8_t field = 0u;
+        if (bw_zb_random_bounds_get(bounds, i, &field)) {
+            atomic_store_explicit(&bridge->rand_words[i], field,
+                                  memory_order_relaxed);
+        }
+    }
+    atomic_store_explicit(&bridge->rand_seq, seq + 2u, memory_order_release);
+    atomic_store_explicit(&bridge->rand_write_flag, accepted_write,
+                          memory_order_release);
+}
+
 bool bw_zb_bridge_post_write(bw_zb_bridge_t *bridge, uint16_t attr_id,
                              uint32_t value)
 {
@@ -328,24 +350,7 @@ bool bw_zb_bridge_post_write(bw_zb_bridge_t *bridge, uint16_t attr_id,
         if (!bw_zb_random_bounds_set(&candidate, off, (uint8_t)value)) {
             return false;
         }
-        bridge->random_cfg = candidate;
-        /* Publish to the render task via the bounds seqlock. */
-        unsigned seq = atomic_load_explicit(&bridge->rand_seq,
-                                            memory_order_relaxed);
-        atomic_store_explicit(&bridge->rand_seq, seq + 1u,
-                              memory_order_relaxed);
-        atomic_thread_fence(memory_order_release);
-        for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
-            uint8_t field = 0u;
-            if (bw_zb_random_bounds_get(&candidate, i, &field)) {
-                atomic_store_explicit(&bridge->rand_words[i], field,
-                                      memory_order_relaxed);
-            }
-        }
-        atomic_store_explicit(&bridge->rand_seq, seq + 2u,
-                              memory_order_release);
-        atomic_store_explicit(&bridge->rand_write_flag, true,
-                              memory_order_release);
+        publish_random_bounds(bridge, &candidate, true);
         return true;
     }
     atomic_store_explicit(&bridge->mailbox[slot], pack_pending(value),
@@ -357,6 +362,13 @@ void bw_zb_bridge_post_network_lost(bw_zb_bridge_t *bridge)
 {
     if (bridge == NULL) {
         return;
+    }
+    /* Discard an unprocessed Random bounds write along with the mailbox
+     * writes: restore the producer copy/seqlock to the last render-published
+     * bounds before signalling loss. */
+    bw_zb_snapshot_t snap;
+    if (bw_zb_bridge_snapshot(bridge, &snap)) {
+        publish_random_bounds(bridge, &snap.random_bounds, false);
     }
     atomic_store_explicit(&bridge->net_lost, true, memory_order_release);
 }
@@ -894,6 +906,7 @@ void bw_zb_bridge_process(bw_zb_bridge_t *bridge, uint32_t now_ms)
     }
     bool dirty = false;
     bool any_valid_write = false;
+    bool loss_handled = false;
 
     /* Network/leave fail-safe takes priority and discards queued stale
      * commands from the old session. */
@@ -903,7 +916,10 @@ void bw_zb_bridge_process(bw_zb_bridge_t *bridge, uint32_t now_ms)
             atomic_store_explicit(&bridge->mailbox[i], 0u,
                                   memory_order_relaxed);
         }
+        (void)atomic_exchange_explicit(&bridge->rand_write_flag, false,
+                                       memory_order_acquire);
         stop_and_latch(bridge, true);
+        loss_handled = true;
         dirty = true;
     }
 
@@ -944,17 +960,27 @@ void bw_zb_bridge_process(bw_zb_bridge_t *bridge, uint32_t now_ms)
         memcmp(&latest_bounds, &bridge->random_applied,
                sizeof(latest_bounds)) != 0) {
         bridge->random_applied = latest_bounds;
-        rand_write_seen = true;
         dirty = true;
-        if (bridge->active_pattern_id == BW_ZB_PATTERN_ID_RANDOM) {
-            bw_random_params_t params;
-            if (bw_zb_random_bounds_to_params(&bridge->random_applied,
-                                              bridge->active_mask, &params) &&
-                bw_random_normalize_params(&params)) {
-                (void)bw_synth_set_random(&bridge->exec.synth, &params,
-                                          next_random_seed(bridge));
+        if (loss_handled) {
+            /* A concurrently observed stale write must not clear failsafe
+             * or restart output; keep only the rolled-back applied copy. */
+            rand_write_seen = false;
+        } else {
+            rand_write_seen = true;
+            if (bridge->active_pattern_id == BW_ZB_PATTERN_ID_RANDOM) {
+                bw_random_params_t params;
+                if (bw_zb_random_bounds_to_params(&bridge->random_applied,
+                                                  bridge->active_mask,
+                                                  &params) &&
+                    bw_random_normalize_params(&params)) {
+                    (void)bw_synth_set_random(&bridge->exec.synth, &params,
+                                              next_random_seed(bridge));
+                }
             }
         }
+    }
+    if (loss_handled) {
+        rand_write_seen = false;
     }
     if (rand_write_seen) {
         any_valid_write = true;
