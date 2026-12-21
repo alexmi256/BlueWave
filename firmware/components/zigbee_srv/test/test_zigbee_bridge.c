@@ -1,5 +1,6 @@
 #include "bw_test.h"
 #include "zigbee_bridge.h"
+#include "zigbee_local_guard.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -1199,6 +1200,96 @@ static void test_pattern_watchdog_and_network_loss(void)
     BW_TEST_PASS("pattern watchdog independence, network loss and fail-safe");
 }
 
+typedef struct {
+    bw_zb_local_guard_t *guard;
+    uintptr_t task_token;
+} guard_probe_ctx_t;
+
+static void *guard_remote_probe(void *arg)
+{
+    guard_probe_ctx_t *ctx = (guard_probe_ctx_t *)arg;
+    /* A callback on any other task never matches the sync task's guard. */
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(ctx->guard,
+                                               ctx->task_token));
+    BW_TEST_ASSERT(!bw_zb_local_guard_enter(ctx->guard, ctx->task_token));
+    return NULL;
+}
+
+static void test_local_guard_isolates_tasks(void)
+{
+    bw_zb_local_guard_t guard;
+    bw_zb_local_guard_init(&guard);
+    const uintptr_t sync_task = (uintptr_t)&guard + 1u;
+    const uintptr_t radio_task = (uintptr_t)&guard + 2u;
+
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(&guard, sync_task));
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(&guard, radio_task));
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(NULL, sync_task));
+    BW_TEST_ASSERT(!bw_zb_local_guard_enter(&guard, 0u));
+    BW_TEST_ASSERT(!bw_zb_local_guard_enter(NULL, sync_task));
+
+    BW_TEST_ASSERT(bw_zb_local_guard_enter(&guard, sync_task));
+    BW_TEST_ASSERT(bw_zb_local_guard_is_local(&guard, sync_task));
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(&guard, radio_task));
+    BW_TEST_ASSERT(!bw_zb_local_guard_enter(&guard, radio_task));
+
+    guard_probe_ctx_t probe = {
+        .guard = &guard,
+        .task_token = radio_task,
+    };
+    pthread_t thread;
+    BW_TEST_ASSERT(pthread_create(&thread, NULL, guard_remote_probe, &probe) ==
+                   0);
+    BW_TEST_ASSERT(pthread_join(thread, NULL) == 0);
+
+    /* Simulate the adapter's write_attr_cb gate: local sync updates are
+     * ignored before post_write; remote valid writes still reach the bridge
+     * while the guard is held; genuine invalid/read-only writes stay
+     * rejected by the pure validation path. */
+    bw_zb_bridge_t bridge;
+    bw_zb_bridge_init(&bridge, 0x07u, 0u, 1u, 0u);
+    bw_zb_snapshot_t snap;
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.pattern_id == 0u && snap.pattern_active == 0u &&
+                   snap.mode == BW_ZB_MODE_IDLE);
+
+    if (!bw_zb_local_guard_is_local(&guard, sync_task)) {
+        post_write(&bridge, BW_ZB_ATTR_PATTERN_ID, 1u);
+    }
+    bw_zb_bridge_process(&bridge, 0u);
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.pattern_id == 0u && snap.pattern_active == 0u &&
+                   snap.mode == BW_ZB_MODE_IDLE);
+
+    BW_TEST_ASSERT(bw_zb_bridge_check_write(
+                       &bridge, BW_ZB_ATTR_PATTERN_ACTIVE, BW_ZB_TYPE_BOOL,
+                       1u) == BW_ZB_VALIDATE_READ_ONLY);
+    BW_TEST_ASSERT(bw_zb_bridge_check_write(
+                       &bridge, BW_ZB_ATTR_PATTERN_ID, BW_ZB_TYPE_UINT8,
+                       11u) == BW_ZB_VALIDATE_INVALID_VALUE);
+    BW_TEST_ASSERT(!bw_zb_bridge_post_write(&bridge,
+                                            BW_ZB_ATTR_PATTERN_ACTIVE, 1u));
+    BW_TEST_ASSERT(!bw_zb_bridge_post_write(&bridge,
+                                            BW_ZB_ATTR_PATTERN_ID, 11u));
+    if (!bw_zb_local_guard_is_local(&guard, radio_task)) {
+        post_write(&bridge, BW_ZB_ATTR_PATTERN_ID, 1u);
+    }
+    bw_zb_bridge_process(&bridge, 10u);
+    BW_TEST_ASSERT(bw_zb_bridge_snapshot(&bridge, &snap));
+    BW_TEST_ASSERT(snap.pattern_id == 1u && snap.pattern_active == 1u &&
+                   snap.mode == BW_ZB_MODE_LIVE);
+
+    /* Another task's leave cannot clear the sync task's guard; its own
+     * leave does, and zero/NULL tokens are ignored. */
+    bw_zb_local_guard_leave(&guard, radio_task);
+    BW_TEST_ASSERT(bw_zb_local_guard_is_local(&guard, sync_task));
+    bw_zb_local_guard_leave(&guard, sync_task);
+    BW_TEST_ASSERT(!bw_zb_local_guard_is_local(&guard, sync_task));
+    bw_zb_local_guard_leave(NULL, sync_task);
+    bw_zb_local_guard_leave(&guard, 0u);
+    BW_TEST_PASS("local sync guard updates descriptor only for owner task");
+}
+
 static void test_persistence_encode_restore_and_corruption(void)
 {
     bw_zb_bridge_t bridge;
@@ -1330,6 +1421,8 @@ static const test_case_t tests[] = {
      test_pattern_watchdog_and_network_loss},
     {"zigbee_persistence_encode_restore_and_corruption",
      test_persistence_encode_restore_and_corruption},
+    {"zigbee_local_guard_isolates_tasks",
+     test_local_guard_isolates_tasks},
 };
 
 int main(int argc, char **argv)
