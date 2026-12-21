@@ -22,3 +22,6 @@ echo "==> Firmware build (esp32s3)"
 
 echo "==> Web tests (Node)"
 node --test "$ROOT/tests/web/"
+
+echo "==> Zigbee2MQTT converter tests (Node)"
+node --test "$ROOT/tests/zigbee/"

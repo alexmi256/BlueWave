@@ -7,9 +7,11 @@ cluster `0xFC00`; Home Assistant controls it through Zigbee2MQTT.
 
 The wire contract — device identity, cluster/attribute IDs, ZCL types/ranges, write semantics,
 state machine, watchdog, reporting and factory reset — is authoritative in
-[`docs/zigbee-cluster.md`](zigbee-cluster.md). Zigbee2MQTT converter issue #101 must match that
-file. The BLE protocol ([`docs/protocol.md`](protocol.md)) and web app are unchanged and are not
-part of this build.
+[`docs/zigbee-cluster.md`](zigbee-cluster.md). Zigbee2MQTT converter
+[`integrations/zigbee2mqtt/bluewave.js`](../integrations/zigbee2mqtt/bluewave.js) (issue #101)
+matches that file; install, HA entities, automations and troubleshooting are in
+[`docs/07-zigbee-home-assistant.md`](07-zigbee-home-assistant.md). The BLE protocol
+([`docs/protocol.md`](protocol.md)) and web app are unchanged and are not part of this build.
 
 ## 1. What is in this build
 
@@ -198,10 +200,11 @@ and the map has zero `/components/bt/` objects. `esp_zigbee`/`ezb_` symbols are 
 `sdkconfig.defaults.h2.zigbee`, `BW_TRANSPORT=zigbee`, separate build directories and a cache for
 `firmware/managed_components` keyed on `firmware/dependencies.lock`. The existing S3/H2 BLE
 `std_bringup`/`tdm8_16` steps, `firmware-host-tests` (now 125 CTest cases: 109 existing + 16
-`zigbee_srv` tests) and `web-tests` (268 Node tests) are preserved. `tools/check.sh` still runs the
-default S3 BLE build, host CTest and web tests; the H2 Zigbee `std_bringup`/`tdm8_16` builds were
-run locally with the explicit commands above in ESP-IDF v6.1.1 (no hardware flash). CI runs the
-same H2 Zigbee steps.
+`zigbee_srv` tests) and `web-tests` (268 existing web Node tests plus 9 Zigbee2MQTT converter tests
+in `tests/zigbee/`) are preserved. `tools/check.sh` still runs the default S3 BLE build, host
+CTest, web tests and the converter tests; the H2 Zigbee `std_bringup`/`tdm8_16` builds were run
+locally with the explicit commands above in ESP-IDF v6.1.1 (no hardware flash). CI runs the same
+H2 Zigbee steps.
 
 ## 7. Open items / hardware validation
 
@@ -209,10 +212,14 @@ same H2 Zigbee steps.
   actual motor output (live, Quick patterns 1–9 and Random Sequence) with the Zigbee task running,
   `pattern_id=0`/`live_run=1`/`all_stop`/network-loss/watchdog timing, NVS persistence across
   power-cycle and factory reset, heap/stack use and factory reset were not measured on hardware.
-- ⬜ **Zigbee2MQTT converter (#101):** must match Basic identity (`BlueWave` / `BlueWave Zigbee`)
-  and custom cluster `0xFC00` with manufacturer code `0x1132`, including `pattern_id`/`pattern_active`
-  and the 15 Random bounds attributes `0x0050..0x005E`; verify against the owner's Z2M 2.14.4-1
-  add-on.
+- ✅ **Zigbee2MQTT converter (#101):** external converter
+  [`integrations/zigbee2mqtt/bluewave.js`](../integrations/zigbee2mqtt/bluewave.js) matches Basic
+  identity (`BlueWave` / `BlueWave Zigbee`) and custom cluster `0xFC00` with manufacturer code
+  `0x1132`, including `pattern_id`/`pattern_active` and the 15 Random bounds attributes
+  `0x0050..0x005E`; Node contract tests pass (`node --test tests/zigbee/`). Install/pairing/entity
+  docs are in [`docs/07-zigbee-home-assistant.md`](07-zigbee-home-assistant.md). ⬜ Live install in
+  the owner's Z2M 2.14.4-1 add-on, pairing a real H2 board and verifying HA entities/commands
+  remain pending #102.
 - ⬜ **Zigbee v1 scope:** no sequences/presets/autoplay on this transport (issue #103); patterns and
   Random bounds are implemented by #100; see [`docs/zigbee-cluster.md`](zigbee-cluster.md)
   section 9.

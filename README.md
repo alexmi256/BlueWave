@@ -80,6 +80,7 @@ validation pending).
 | [docs/05-hardware.md](docs/05-hardware.md) | WeAct ESP32-S3 component notes, pin map, TDM channel strapping, power and limits |
 | [docs/06-esp32-h2-supermini.md](docs/06-esp32-h2-supermini.md) | ESP32-H2 SuperMini board overview, header pinout, wiring, build/flash and battery/power cautions |
 | [docs/07-zigbee.md](docs/07-zigbee.md) | ESP32-H2 Zigbee-only transport build/flash, memory sizes, BLE differences and limitations |
+| [docs/07-zigbee-home-assistant.md](docs/07-zigbee-home-assistant.md) | Zigbee2MQTT external converter install, pairing, HA entities/automations, safety and troubleshooting |
 | [docs/zigbee-cluster.md](docs/zigbee-cluster.md) | Zigbee device identity and BlueWave custom cluster `0xFC00` attribute contract (for the Z2M converter) |
 | [docs/protocol.md](docs/protocol.md) | BLE GATT profile, binary framing/chunking, command table, motor parameter model, state/lease rules and hex fixtures |
 | [docs/adr/](docs/adr/) | one decision record per significant choice, with its trade-off and reopen trigger |
@@ -95,7 +96,7 @@ cancellation and minimal build caching:
 |---|---|---|
 | `firmware-build` | `idf.py set-target esp32s3` and `idf.py build` in `firmware/` inside `espressif/idf:v6.1.1` | With ESP-IDF v6.1.1 exported (`$IDF_PATH/export.sh`), from `firmware/`: `idf.py set-target esp32s3 && idf.py build` (or in the pinned container, below) |
 | `firmware-host-tests` | CMake/CTest host suite for the pure firmware modules | `cmake -S firmware/host -B firmware/host/build && cmake --build firmware/host/build && ctest --test-dir firmware/host/build --output-on-failure` |
-| `web-tests` | `node --test tests/web/` on pinned Node 22.23.5 | `node --test tests/web/` (Node 22.23.5) |
+| `web-tests` | `node --test tests/web/` and `node --test tests/zigbee/` on pinned Node 22.23.5 | `node --test tests/web/ && node --test tests/zigbee/` (Node 22.23.5) |
 
 Without a local ESP-IDF install, run the firmware build in the pinned container from the repository
 root:
