@@ -65,8 +65,8 @@ end down to pin 22 at `GND`; right header pin 1 at `GND` (next to the antenna en
 
 | Signal | ESP32-S3 GPIO | U1 pin name / header position | Amp pin (A1; shared A1–A3 at M3) | Notes |
 |---|---|---|---|---|
-| BCLK | GPIO4 | `4` (GPIO4), left header pin 4 | `BCLK` | I2S bit clock, 3.3 V CMOS master output |
-| WS / LRCLK / LRC | GPIO5 | `5` (GPIO5), left header pin 5 | `LRC` (datasheet `LRCLK`) | Word select / frame sync, 3.3 V CMOS |
+| WS / LRCLK / LRC | GPIO4 | `4` (GPIO4), left header pin 4 | `LRC` (datasheet `LRCLK`) | Word select / frame sync, 3.3 V CMOS |
+| BCLK | GPIO5 | `5` (GPIO5), left header pin 5 | `BCLK` | I2S bit clock, 3.3 V CMOS master output |
 | DIN (data out) | GPIO6 | `6` (GPIO6), left header pin 6 | `DIN` | Serial data from U1 to the amps, 3.3 V CMOS |
 | MCLK | not assigned | — | — | MAX98357A does not need MCLK |
 | GND | — | `GND`: left header pin 22; right header pins 1, 21, 22 | `GND` | Common ground; star at bulk cap/supply |
@@ -75,7 +75,12 @@ end down to pin 22 at `GND`; right header pin 1 at `GND` (next to the antenna en
 | GAIN strap | — (not an ESP32 GPIO) | A1 `GAIN` → `GND` | `GAIN` / `GAIN_SLOT` | TDM channel 0 / std left; A2 `VIN`, A3 float later; assumed, F4 verifies/fallback §3 |
 
 GPIO4, GPIO5 and GPIO6 are confirmed broken out on the WeAct left header pins 4, 5 and 6 and have
-no PSRAM, USB, UART or strapping conflict. They are the same pins in `std_bringup` and `tdm8_16`.
+no PSRAM, USB, UART or strapping conflict. They are the same pins in `std_bringup` and `tdm8_16`
+and follow the MAX98357A breakout pin order **LRC, BCLK, DIN** on consecutive header pins
+(`WS/LRC < BCLK < DIN`), so a straight 3-pin cable needs no crossed BCLK/LRC wires.
+
+> **Wiring-change note (issue #96):** existing wired S3 harnesses must swap the **LRC and BCLK**
+> wires: old BCLK=GPIO4 / LRC=GPIO5 → new **LRC=GPIO4 / BCLK=GPIO5** (DIN stays GPIO6).
 
 ### 2.3 Full WeAct header pin map
 
@@ -88,8 +93,8 @@ unambiguous.
 | 1 | `3V3` (VCC_3V3) | `GND` (GND) |
 | 2 | `3V3` (VCC_3V3) | `TX` (U0TXD / GPIO43) |
 | 3 | `RST` (CHIP_PU / EN) | `RX` (U0RXD / GPIO44) |
-| 4 | `4` (GPIO4) — **BCLK use** | `1` (GPIO1) |
-| 5 | `5` (GPIO5) — **WS/LRC use** | `2` (GPIO2) |
+| 4 | `4` (GPIO4) — **LRC/WS use** | `1` (GPIO1) |
+| 5 | `5` (GPIO5) — **BCLK use** | `2` (GPIO2) |
 | 6 | `6` (GPIO6) — **DIN use** | `42` (GPIO42) |
 | 7 | `7` (GPIO7) | `41` (GPIO41) |
 | 8 | `15` (GPIO15) | `40` (GPIO40) |
@@ -215,7 +220,7 @@ Firmware implementation status (2026-12-19, issue #15):
 
 - **✅ Implemented (build/host-tested, hardware bench pending):** `firmware/components/i2s_out`
   provides the compile-time `std_bringup` (default) and `tdm8_16` profiles, sharing the three-voice
-  synth render seam on `I2S0` master TX, GPIO4 BCLK / GPIO5 WS / GPIO6 DIN, no MCLK, 16 kHz,
+  synth render seam on `I2S0` master TX, GPIO4 WS/LRC / GPIO5 BCLK / GPIO6 DIN, no MCLK, 16 kHz,
   16-bit data/slots, 8 total slots, PCM-short (`ws_width = 1`), `slot_mask = 0x07`,
   `skip_mask = false`, `total_slot = 8`, `mclk_multiple = 384` (BCLK 2.048 MHz exact). The driver
   DMA stream carries the three enabled slot samples per frame (6 B/frame) and the peripheral forces
@@ -237,7 +242,7 @@ MAX98357A's 32-bit-slot TDM mode (256 BCLK/frame) is **not** available on this c
 Standard I2S (Philips), stereo 2-slot frame, 16-bit, 16 kHz, mono data placed in the left slot, MCLK
 unused. `active_mask = 0x01`. Motor 1/A1 only. This exists to prove the chain (F1) and is not the
 final multi-motor mode. Both profiles are compile-time selected by `BW_I2S_PROFILE` (`std_bringup`
-default until F4 bench validation) with identical GPIO4/5/6 wiring.
+default until F4 bench validation) with identical GPIO4/5/6 (WS/LRC, BCLK, DIN) wiring.
 
 ## 4. Power, electrical, single-motor bring-up and three-motor TDM bus notes (H3 documents; H4 finalises)
 
@@ -455,8 +460,8 @@ USB power cautions and what **not** to do:
 
 ### 4.6 Single-motor wiring table (U1 + USB/5 V supply + A1 + M1 + decoupling)
 
-**Board scope:** this table is for the **WeAct ESP32-S3** board (I2S GPIO4/5/6; U1 `5V` pin as
-the USB single-motor path). For the **ESP32-H2 SuperMini** single-motor wiring and bench power
+**Board scope:** this table is for the **WeAct ESP32-S3** board (I2S WS/LRC GPIO4, BCLK GPIO5,
+DIN GPIO6; U1 `5V` pin as the USB single-motor path). For the **ESP32-H2 SuperMini** single-motor wiring and bench power
 options, see [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §3.
 
 This is the complete single-motor wiring for **A1 (motor 1) only**. **The single-motor wiring is
@@ -468,8 +473,8 @@ and production firmware enforces the per-motor continuous limits (>50 %/5 s, >75
 
 | Net / connection | From (U1 / supply) | To (A1 / M1 / decoupling) | Notes / voltage |
 |---|---|---|---|
-| I2S bit clock | U1 left header pin 4 (`4`, GPIO4) | A1 `BCLK` | 3.3 V CMOS; direct |
-| I2S word select | U1 left header pin 5 (`5`, GPIO5) | A1 `LRC` (WS/LRCLK) | 3.3 V CMOS; direct |
+| I2S word select | U1 left header pin 4 (`4`, GPIO4) | A1 `LRC` (WS/LRCLK) | 3.3 V CMOS; direct |
+| I2S bit clock | U1 left header pin 5 (`5`, GPIO5) | A1 `BCLK` | 3.3 V CMOS; direct |
 | I2S serial data | U1 left header pin 6 (`6`, GPIO6) | A1 `DIN` | 3.3 V CMOS; U1 → amp; never 5 V |
 | 5 V rail | U1 left header pin 21 (`5V`, net `+5V`) from USB VBUS, **or** external PS1 +5 V (one source at a time) | A1 `VIN`; bulk capacitor `+`; local 10 µF/0.1 µF positive side | 5 V rail (slightly below 5 V on USB through board diode) within MAX98357A 2.5–5.5 V; never `3V3` |
 | Common ground | U1 `GND` (left pin 22, or right pins 1/21/22); USB/PS1 negative | A1 `GND`; bulk capacitor `−`; local decoupling ground; M1 is **not** grounded | Star at supply/bulk cap; keep high-current loop short |
@@ -496,7 +501,7 @@ Pre-power visual checks (no multimeter resistance measurements required):
 
 1. **Confirm the setup is bare and single-motor.** U1 is not carrying other wiring; only one amp
    (A1) and one motor (M1) are connected; A2/A3 are absent. Check every wire against the pin table
-   in section 2.2/2.3 and the wiring table in section 4.6; confirm BCLK→pin 4, LRC→pin 5, DIN→pin 6,
+   in section 2.2/2.3 and the wiring table in section 4.6; confirm LRC→pin 4, BCLK→pin 5, DIN→pin 6,
    `5V`→A1 `VIN`, GND→A1 `GND`, A1 `SD`→A1 `VIN`, A1 `GAIN`→GND.
 2. **Check for shorts and polarity visually.** No stray strands or solder bridges between 5 V and
    GND, and no bridge between A1 `+` and `−`; bulk capacitor polarity correct; motor leads labelled
@@ -507,7 +512,8 @@ Pre-power visual checks (no multimeter resistance measurements required):
    capable USB port/charger into one U1 USB-C port, U1 `5V` pin feeding A1 `VIN`, common GND. If a
    current-limited bench supply is used, set **5.0 V** and a conservative current limit and isolate
    the USB power path (never two 5 V sources at once). Do not connect three amps on USB power.
-4. **Configure the bring-up firmware before power.** Use the `std_bringup` profile on GPIO4/5/6,
+4. **Configure the bring-up firmware before power.** Use the `std_bringup` profile on
+   WS/LRC=GPIO4, BCLK=GPIO5, DIN=GPIO6,
    a conservative first-power-on amplitude (e.g. **≤10 % of full scale**), frequency in the
    20–1000 Hz range (e.g. 60–65 Hz), a comfortably long fade/ramp (e.g. ≥100 ms; protocol minimum is
    20 ms), and output silent at boot/stop. Keep external hands clear of moving parts during first
@@ -555,9 +561,10 @@ First power and low-amplitude run:
 ### 4.8 Three-motor TDM bus wiring table (H4)
 
 **Board scope:** this three-motor TDM wiring table, harness plan, BOM, power budget and pre-power
-checklist (§4.8–§4.13) are for the **WeAct ESP32-S3 Core N16R8** (`BW_BOARD=s3`, I2S GPIO4/5/6,
-U1 powered from the PS1 `5V` distribution). For the **ESP32-H2 SuperMini** (`BW_BOARD=h2`, I2S
-GPIO10/11/12, H2 board powered separately via USB-C or B+/B− battery with common ground to the
+checklist (§4.8–§4.13) are for the **WeAct ESP32-S3 Core N16R8** (`BW_BOARD=s3`, I2S WS/LRC
+GPIO4, BCLK GPIO5, DIN GPIO6, U1 powered from the PS1 `5V` distribution). For the **ESP32-H2
+SuperMini** (`BW_BOARD=h2`, I2S WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12, H2 board powered
+separately via USB-C or B+/B− battery with common ground to the
 PS1 amp rail), see [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §4–§6 for the pin
 taps, wiring table and H2 checklist; the harness/power principles below still apply.
 
@@ -568,13 +575,17 @@ M3 adds A2/A3, the shared I2S bus, the external PS1 rail and the distribution po
 board inspection, rework or measurement is required: the generic-module `SD`/`GAIN` straps are
 assumed per section 3, and F4 (issue #15) verifies channel isolation on hardware.
 
+**Wiring-change note (issue #96):** existing wired S3 harnesses built with the earlier pin roles
+must swap the **LRC and BCLK** wires at U1 and along the shared bus: old BCLK=GPIO4 / LRC=GPIO5 →
+new **LRC=GPIO4 / BCLK=GPIO5** (DIN stays GPIO6). New S3 harnesses use pins 4/5/6 = LRC/BCLK/DIN.
+
 | Net | From | To | Notes / rating |
 |---|---|---|---|
 | `PS1_5V` | PS1 `+5 V` output | Fuse F1 input | External 5 V ≥3 A only (not a laptop USB port); 22 AWG red; one 5 V source at a time |
 | `5V` (fused distribution rail) | Fuse F1 output (distribution node) | Bulk capacitor `+`; U1 left header pin 21 (`5V`, net `+5V`); A1 `VIN`; A2 `VIN`; A3 `VIN`; positive sides of all three local 10 µF + 0.1 µF pairs | 22 AWG red, star at distribution point; MAX98357A supply 2.5–5.5 V; never connect `3V3` here |
 | `GND` | PS1 `−` output (via the distribution/bulk-cap GND star) | Bulk capacitor `−`; U1 `GND` (left header pin 22, or right pins 1/21/22); A1 `GND`; A2 `GND`; A3 `GND`; negative sides of all local 10 µF + 0.1 µF pairs; optional TP_GND | 22 AWG black; common ground star at distribution/bulk cap; keep high-current loop short; motor leads are not grounded |
-| `BCLK` | U1 left header pin 4 (`4`, GPIO4) | A1 `BCLK`; A2 `BCLK`; A3 `BCLK`; optional TP_BCLK | 3.3 V CMOS shared bus; 24 AWG white; all three boards in parallel |
-| `LRC` / `WS` | U1 left header pin 5 (`5`, GPIO5) | A1 `LRC` (WS/LRCLK); A2 `LRC`; A3 `LRC`; optional TP_LRC | 3.3 V CMOS shared bus; 24 AWG yellow; all three boards in parallel |
+| `LRC` / `WS` | U1 left header pin 4 (`4`, GPIO4) | A1 `LRC` (WS/LRCLK); A2 `LRC`; A3 `LRC`; optional TP_LRC | 3.3 V CMOS shared bus; 24 AWG yellow; all three boards in parallel |
+| `BCLK` | U1 left header pin 5 (`5`, GPIO5) | A1 `BCLK`; A2 `BCLK`; A3 `BCLK`; optional TP_BCLK | 3.3 V CMOS shared bus; 24 AWG white; all three boards in parallel |
 | `DIN` | U1 left header pin 6 (`6`, GPIO6) | A1 `DIN`; A2 `DIN`; A3 `DIN`; optional TP_DIN | 3.3 V CMOS shared bus, U1 → amps only; 24 AWG blue; never 5 V |
 | `SD_A1` | A1 `VIN` node (same 5 V rail) | A1 `SD` directly (no resistor) | Static `SD_MODE = VDD`; not an ESP32 GPIO; assumed generic-module strap, F4 verifies |
 | `SD_A2` | A2 `VIN` node | A2 `SD` directly (no resistor) | Same; assumed generic-module strap, F4 verifies |
@@ -633,7 +644,7 @@ the 5 V trunk where practical. The plate/voice-coil load needs no output LC filt
 or ground either conductor.
 
 **Connectors and strain relief.** Use 2.54 mm female header sockets for the U1 tap (left pins
-4/5/6 and 21/22) and for each amplifier breakout header; use a small protoboard/screw-terminal
+4/5/6 = LRC/BCLK/DIN and 21/22) and for each amplifier breakout header; use a small protoboard/screw-terminal
 distribution block (rated ≥3 A) for the 5 V/GND star point, with a 2-way screw terminal for the PS1
 input and a 2 A time-lag fuse in an inline holder on the PS1 `+5 V` lead before the distribution
 node. Terminate each motor pair in a keyed 2-pin JST-XH connector pair (rated 3 A) at the amplifier
@@ -710,7 +721,7 @@ here so the final supply/connector selection is explicit.
 | 5 V/GND power wire | 22 AWG stranded; red (5 V) and black (GND) | 1.5 m each | PS1 pigtail, distribution→U1, three amp branches |
 | I2S bus wire | 24 AWG stranded: white (BCLK), yellow (LRC), blue (DIN), black (GND return) | 1 m each | Shared bus from U1 to A1–A3 with taps |
 | Motor pair wire | 24 AWG stranded: red (`+`) and black (`−`), twisted | 1 m each | Three twisted motor pairs (~200–250 mm each) |
-| U1 header/interface | 2.54 mm female header strip (1×40 breakaway, or 1×3 + 1×2 housings) plus contacts | 1 set | Mates with U1 left pins 4/5/6 and 21/22 |
+| U1 header/interface | 2.54 mm female header strip (1×40 breakaway, or 1×3 + 1×2 housings) plus contacts | 1 set | Mates with U1 left pins 4/5/6 (LRC/BCLK/DIN) and 21/22 |
 | Amplifier header sockets | 2.54 mm female header sockets, 1×8 breakaway cut to each board's pin count | 3 | Mate with A1–A3 headers (or solder direct with strain relief) |
 | Distribution block | Protoboard/perfboard ~3×5 cm with screw terminals rated ≥3 A: 1×2 PS1 input + 1×6 5 V/GND branches | 1 set | Star point for PS1, U1, A1–A3, bulk cap and fuse |
 | PS1 input connector | Matching barrel jack (e.g. 5.5×2.1 mm) or screw-terminal adapter rated ≥3 A; or USB-C plug/cable rated 5 V/3 A | 1 | Match the chosen PS1; barrel/screw-terminal preferred |
@@ -730,7 +741,7 @@ moving on:
 2. **Build the power distribution point.** Mount the 470 µF bulk capacitor across the distribution
    `5V`/`GND` terminals (check `+`/`−`), fit the 2-way PS1 input terminal, the inline 2 A fuse on
    the PS1 `+5 V` lead, and the 5 V/GND branch terminals for U1 and A1–A3. Keep the loop short.
-3. **Prepare the U1 interface.** Fit the 2.54 mm female headers on U1 left pins 4 (BCLK), 5 (LRC),
+3. **Prepare the U1 interface.** Fit the 2.54 mm female headers on U1 left pins 4 (LRC), 5 (BCLK),
    6 (DIN), 21 (`5V`) and 22 (`GND`). Do not connect `3V3` or `RST` to the amps. Fit optional test
    point pins if using them.
 4. **Prepare A1–A3.** Solder/attach header pins if needed; place the 10 µF + 0.1 µF local decoupling
@@ -762,9 +773,9 @@ discharged (power down before touching any wire).
 1. **Unpowered and counted.** PS1 and USB are disconnected. U1, A1–A3, M1–M3 and PS1 are present
    and labelled; the 470 µF bulk cap and three 10 µF + 0.1 µF local pairs are fitted; the 2 A
    time-lag fuse is fitted in its holder on the PS1 `+5 V` lead.
-2. **Shared I2S lines.** U1 left pin 4 (GPIO4) goes to `BCLK` on **all** A1, A2 and A3; pin 5
-   (GPIO5) goes to `LRC` on all three; pin 6 (GPIO6) goes to `DIN` on all three. Confirm there is
-   no bridge/cross-connection between BCLK, LRC and DIN, no I2S wire touches `5V` or GND, and no amp
+2. **Shared I2S lines.** U1 left pin 4 (GPIO4) goes to `LRC` on **all** A1, A2 and A3; pin 5
+   (GPIO5) goes to `BCLK` on all three; pin 6 (GPIO6) goes to `DIN` on all three. Confirm there is
+   no bridge/cross-connection between LRC, BCLK and DIN, no I2S wire touches `5V` or GND, and no amp
    logic input is wired to `5V`. Check U1 `3V3` and `RST` are not connected to the amps.
 3. **5 V rail and decoupling.** PS1 `+5 V` goes through the fuse to the distribution `5V` node,
    then to U1 left pin 21 (`5V`) and A1/A2/A3 `VIN`. Confirm no branch goes to U1 `3V3`; the 470 µF
@@ -819,7 +830,7 @@ discharged (power down before touching any wire).
 |---|---|---|
 | Motor DCR, dimensions, polarity, thermal | Coil DCR measured 5.1–5.5 Ω across 3 motors (2-wire DMM, 2026-12-18; lead offset not zeroed; 4th motor and insulation unmeasured); dimensions, polarity, mass, resonance and rated power unverified (H1 closed as not-planned decision record); H5 thermal screening single A1/M1 2026-12-19 | Section 4.1 of this file (measured Rdc and P/V comparison vs 639897; provisional 1.0 Vrms / 0.175 W reference, ≈5–12 % delta; H5 measured table/caveats; production ceiling 100 % + continuous limiter >50 %/5 s, >75 %/2.5 s); polarity convention applied at wiring (section 3) |
 | Breakout revision & strap verification | Assumed generic modules (H2 closed as not-planned decision record) | This file section 3 (assumed Table 7 straps, wrong-channel fallback); F4 empirical channel-isolation table in docs/media/F4/ |
-| Pin map | H3 | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate) |
+| Pin map | H3 (role order updated #96) | Section 2 of this file (WeAct vendor schematic/pin docs + esptool-identified module; silkscreen check optional, not a gate; I2S WS/LRC=GPIO4, BCLK=GPIO5, DIN=GPIO6) |
 | ESP32-H2 SuperMini board guide | Issue #93 | [`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) (board overview, header pinout, H2 single/three-motor wiring, build/flash/console, battery/power cautions; H2 hardware validation pending) |
 | Power path, budget & bring-up checklist | H3 | Section 4.2–4.7 of this file (USB single-motor bring-up path; final external 5 V ≥3 A; checklist with abort/recording steps; no bench measurement gate) |
 | Three-motor TDM bus wiring, harness, BOM, power budget & pre-power checklist | H4 | Sections 4.8–4.13 of this file (net table, harness plan, final power budget/ratings, BOM additions, assembly order, M3 pre-power checklist; no bench measurement gate) |

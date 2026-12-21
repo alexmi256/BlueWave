@@ -47,7 +47,7 @@ still open in issue #40.
 | SoC / core | ESP32-S3, dual-core Xtensa | ESP32-H2FH4S, single-core RISC-V 96 MHz |
 | Flash / PSRAM | 16 MB flash, 8 MB octal PSRAM | **4 MB flash, no PSRAM** |
 | Radios | Wi-Fi + BLE | **BLE 5.3 + 802.15.4, no Wi-Fi** |
-| I2S pins (BCLK / WS / DIN) | GPIO4 / GPIO5 / GPIO6 | **GPIO10 / GPIO11 / GPIO12** |
+| I2S pins (WS/LRC / BCLK / DIN) | GPIO4 / GPIO5 / GPIO6 | **GPIO10 / GPIO11 / GPIO12** |
 | USB flashing / console | USB-C `UART` via CH340/CH343 bridge (`/dev/ttyUSB0`); native USB on GPIO19/20 | **Native USB-C Serial/JTAG on GPIO26/27 (`/dev/ttyACM0`); no bridge** |
 | BOOT button | GPIO0 | **GPIO9** |
 | On-board LEDs | WS2812B RGB on GPIO48; red power LED | Blue LED GPIO13; WS2812 RGB GPIO8; green charge LED |
@@ -94,8 +94,8 @@ BlueWave; the others are listed so the map is unambiguous.
 | Header | Position | Silkscreen | Role / notes | BlueWave use / caution |
 |---|---|---|---|---|
 | Left | 1 | `IO9` | `BOOT` button; strapping pin | **Avoid** — download-mode button/strapping |
-| Left | 2 | `IO10` | Safe LP GPIO, no flash/strap/USB/UART/LED conflict | **BCLK use** (`BCLK` to A1–A3) |
-| Left | 3 | `IO11` | Safe LP GPIO, no conflict | **WS/LRC use** (`LRC` to A1–A3) |
+| Left | 2 | `IO10` | Safe LP GPIO, no flash/strap/USB/UART/LED conflict | **LRC/WS use** (`LRC` to A1–A3) |
+| Left | 3 | `IO11` | Safe LP GPIO, no conflict | **BCLK use** (`BCLK` to A1–A3) |
 | Left | 4 | `IO12` | Safe LP GPIO, no conflict | **DIN use** (`DIN` to A1–A3) |
 | Left | 5 | `IO13` | On-board blue LED | **Avoid** — LED connected |
 | Left | 6 | `IO14` | Safe general-purpose GPIO | Unused; available |
@@ -143,9 +143,16 @@ BlueWave; the others are listed so the map is unambiguous.
   are static straps to the amp's own `VIN`/`GND`, never ESP32 GPIO outputs (section 3/4 and
   [docs/05 §3](05-hardware.md)).
 
-The chosen H2 I2S pins are **BCLK=GPIO10, WS/LRC=GPIO11, DIN=GPIO12** — three consecutive left-header
-GPIOs (`IO10`, `IO11`, `IO12`) with no conflict. They are the same pins for both output profiles
-(`std_bringup` and `tdm8_16`).
+The chosen H2 I2S pins are **WS/LRC=GPIO10, BCLK=GPIO11, DIN=GPIO12** — three consecutive
+left-header GPIOs (`IO10`, `IO11`, `IO12`, left pins 2/3/4) with no conflict. Their order matches
+the MAX98357A breakout order **LRC, BCLK, DIN** (`WS/LRC < BCLK < DIN`), so a straight 3-pin cable
+needs no crossed wires. They are the same pins for both output profiles (`std_bringup` and
+`tdm8_16`).
+
+> **Wiring-change note (issue #96):** H2 boards being newly wired use the new order **LRC=GPIO10
+> (left pin 2), BCLK=GPIO11 (left pin 3), DIN=GPIO12 (left pin 4)**; DIN is unchanged. Existing
+> wired **S3** harnesses must swap their LRC and BCLK wires: old BCLK=GPIO4 / LRC=GPIO5 → new
+> **LRC=GPIO4 / BCLK=GPIO5** (DIN stays GPIO6).
 
 ## 3. H2 single-motor wiring table (H2 + A1 + M1)
 
@@ -158,8 +165,8 @@ limits (>50 %/5 s → ≤50 %, >75 %/2.5 s → ≤75 %; [docs/05 §4.1](05-hardw
 
 | Net / connection | From (H2 / supply) | To (A1 / M1 / decoupling) | Notes / voltage |
 |---|---|---|---|
-| I2S bit clock | H2 left pin 2 (`IO10`, GPIO10) | A1 `BCLK` | 3.3 V CMOS; direct; never 5 V |
-| I2S word select | H2 left pin 3 (`IO11`, GPIO11) | A1 `LRC` (WS/LRCLK) | 3.3 V CMOS; direct; never 5 V |
+| I2S word select | H2 left pin 2 (`IO10`, GPIO10) | A1 `LRC` (WS/LRCLK) | 3.3 V CMOS; direct; never 5 V |
+| I2S bit clock | H2 left pin 3 (`IO11`, GPIO11) | A1 `BCLK` | 3.3 V CMOS; direct; never 5 V |
 | I2S serial data | H2 left pin 4 (`IO12`, GPIO12) | A1 `DIN` | 3.3 V CMOS, H2 → amp; never 5 V |
 | 5 V rail (option A, external supply) | External 5 V supply (current-limited if available) `+5 V` | A1 `VIN`; bulk cap `+`; local 10 µF/0.1 µF positive side | H2 remains USB-C powered for flashing/console; common GND with the external supply; **do not** connect the external 5 V to H2 `5V` pin; one 5 V source per rail; never `3V3` |
 | 5 V rail (option B, owner single-motor bench path) | H2 left pin 9 (`5V`, USB VBUS rail from the H2 USB-C port) | A1 `VIN`; bulk cap `+`; local 10 µF/0.1 µF positive side | **One A1 + one M1 only**, low amplitude/short runs; known-good short USB cable and capable USB port/charger; verify silkscreen/continuity first; never `3V3`; stop on reset/brownout/USB current limit; never add A2/A3 or sustain high amplitude on USB bus power |
@@ -210,8 +217,8 @@ the H2 `5V` pin while USB is attached.
 | `PS1_5V` | PS1 `+5 V` output | Fuse F1 input | External 5 V ≥3 A only (not a laptop USB port); 22 AWG red; one 5 V source for the amp rail |
 | `5V` (fused amp distribution rail) | Fuse F1 output (distribution node) | Bulk capacitor `+`; A1 `VIN`; A2 `VIN`; A3 `VIN`; positive sides of all three local 10 µF + 0.1 µF pairs | 22 AWG red, star at distribution point; MAX98357A supply 2.5–5.5 V; **not connected to H2 `5V` or `3V3`**; H2 stays on its own USB-C/battery supply |
 | `GND` | PS1 `−` output (via the distribution/bulk-cap GND star) | Bulk capacitor `−`; **H2 left pin 8 (`GND`)**; A1 `GND`; A2 `GND`; A3 `GND`; negative sides of all local 10 µF + 0.1 µF pairs; optional TP_GND | 22 AWG black; common ground star at distribution/bulk cap; H2 must share ground with A1–A3; keep high-current loop short; motor leads are not grounded |
-| `BCLK` | **H2 left pin 2 (`IO10`, GPIO10)** | A1 `BCLK`; A2 `BCLK`; A3 `BCLK`; optional TP_BCLK | 3.3 V CMOS shared bus; 24 AWG white; all three boards in parallel; never 5 V |
-| `LRC` / `WS` | **H2 left pin 3 (`IO11`, GPIO11)** | A1 `LRC` (WS/LRCLK); A2 `LRC`; A3 `LRC`; optional TP_LRC | 3.3 V CMOS shared bus; 24 AWG yellow; all three boards in parallel |
+| `LRC` / `WS` | **H2 left pin 2 (`IO10`, GPIO10)** | A1 `LRC` (WS/LRCLK); A2 `LRC`; A3 `LRC`; optional TP_LRC | 3.3 V CMOS shared bus; 24 AWG yellow; all three boards in parallel |
+| `BCLK` | **H2 left pin 3 (`IO11`, GPIO11)** | A1 `BCLK`; A2 `BCLK`; A3 `BCLK`; optional TP_BCLK | 3.3 V CMOS shared bus; 24 AWG white; all three boards in parallel; never 5 V |
 | `DIN` | **H2 left pin 4 (`IO12`, GPIO12)** | A1 `DIN`; A2 `DIN`; A3 `DIN`; optional TP_DIN | 3.3 V CMOS shared bus, H2 → amps only; 24 AWG blue; never 5 V |
 | `SD_A1` | A1 `VIN` node (same 5 V rail) | A1 `SD` directly (no resistor) | Static `SD_MODE = VDD`; not an ESP32 GPIO; assumed generic-module strap, #90 verifies |
 | `SD_A2` | A2 `VIN` node | A2 `SD` directly (no resistor) | Same; assumed generic-module strap, #90 verifies |
@@ -238,7 +245,7 @@ the H2 `5V` pin while USB is attached.
 - H2 uses the same two compile-time output profiles as S3: `std_bringup` (`active_mask = 0x01`,
   motor 1/A1 only, 2-slot standard I2S) and `tdm8_16` (`active_mask = 0x07`, motors 1–3 on slots
   0–2, 8 × 16-bit TDM, 128 BCLK/frame, 16 kHz, PCM-short frame sync). Both use the same H2 pins
-  **GPIO10/11/12**; no rewire is needed to switch profiles. The H2 `tdm8_16` frame format is the
+  **WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12**; no rewire is needed to switch profiles. The H2 `tdm8_16` frame format is the
   same as [docs/05 §3.1](05-hardware.md).
 - `SD`/`GAIN` straps are the assumed generic-breakout Table 7 wiring (A1 `SD`→`VIN`, `GAIN`→`GND`;
   A2 `SD`→`VIN`, `GAIN`→`VIN`; A3 `SD`→`VIN`, `GAIN` floating), expected to select slots 0/1/2.
@@ -263,9 +270,9 @@ disconnected, USB-C cable removed, and the 470 µF bulk capacitor discharged.
 1. **Unpowered and counted.** PS1 and USB are disconnected. H2, A1–A3, M1–M3 and PS1 are present and
    labelled; the 470 µF bulk cap and three 10 µF + 0.1 µF local pairs are fitted; the 2 A time-lag
    fuse is fitted in its holder on the PS1 `+5 V` lead.
-2. **Shared I2S lines (H2 pins).** H2 left pin 2 (`IO10`, GPIO10) goes to `BCLK` on **all** A1, A2
-   and A3; left pin 3 (`IO11`, GPIO11) goes to `LRC` on all three; left pin 4 (`IO12`, GPIO12) goes
-   to `DIN` on all three. Confirm no bridge/cross-connection between BCLK, LRC and DIN, no I2S wire
+2. **Shared I2S lines (H2 pins).** H2 left pin 2 (`IO10`, GPIO10) goes to `LRC` on **all** A1, A2
+   and A3; left pin 3 (`IO11`, GPIO11) goes to `BCLK` on all three; left pin 4 (`IO12`, GPIO12) goes
+   to `DIN` on all three. Confirm no bridge/cross-connection between LRC, BCLK and DIN, no I2S wire
    touches `5V` or GND, no amp logic input is wired to `5V`, and H2 `3V3` (left pin 7) is not
    connected to the amps. (Do **not** use S3 pins GPIO4/5/6 on the H2.)
 3. **Amp 5 V rail and decoupling.** PS1 `+5 V` goes through the 2 A fuse to the distribution `5V`
@@ -294,7 +301,7 @@ disconnected, USB-C cable removed, and the 470 µF bulk capacitor discharged.
    H2 `5V` rail. Firmware is the H2 `tdm8_16` build (`BW_BOARD=h2`, `esp32h2` target, build directory
    under `build/h2-tdm/`) with output silent at boot, a conservative initial amplitude (e.g.
    **≤10 %**), frequency 20–1000 Hz and ≥100 ms ramp. Confirm `INFO`/boot log reports `active_mask`
-   `0x07` and the H2 pins (GPIO10/11/12).
+   `0x07` and the H2 pins (WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12).
 9. **Power-on gate and first observation.** Apply PS1 (and H2 USB-C power) only after steps 1–8
    pass. Abort immediately for smoke, burning smell, discolouration, unexpected heat, supply
    current limiting/voltage sag, H2 reset/brownout, or a motor moving with no command. Confirm
@@ -379,7 +386,7 @@ Side-by-side S3 explicit builds with separate build directories/`SDKCONFIG` are 
 |---|---|---|
 | IDF target | `esp32s3` | `esp32h2` |
 | Flash / PSRAM | 16 MB flash, 8 MB octal PSRAM | 4 MB in-package flash, no PSRAM |
-| BCLK / WS / DIN | GPIO4 / GPIO5 / GPIO6 | **GPIO10 / GPIO11 / GPIO12** |
+| WS/LRC / BCLK / DIN | GPIO4 / GPIO5 / GPIO6 | **GPIO10 / GPIO11 / GPIO12** |
 | Header pins used | left pins 4 / 5 / 6 | **left pins 2 / 3 / 4** (`IO10`/`IO11`/`IO12`) |
 | USB flashing/console | CH340/CH343 bridge, `/dev/ttyUSB0` | native USB Serial/JTAG, `/dev/ttyACM0` |
 | BOOT recovery pin | GPIO0 | **GPIO9** |

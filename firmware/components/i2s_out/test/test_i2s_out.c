@@ -8,14 +8,14 @@
 #if defined(BW_BOARD_H2)
 #define TEST_BOARD_NAME "h2"
 #define TEST_BOARD_TARGET "esp32h2"
-#define TEST_EXPECT_BCLK 10
-#define TEST_EXPECT_WS 11
+#define TEST_EXPECT_WS 10
+#define TEST_EXPECT_BCLK 11
 #define TEST_EXPECT_DOUT 12
 #elif defined(BW_BOARD_S3)
 #define TEST_BOARD_NAME "s3"
 #define TEST_BOARD_TARGET "esp32s3"
-#define TEST_EXPECT_BCLK 4
-#define TEST_EXPECT_WS 5
+#define TEST_EXPECT_WS 4
+#define TEST_EXPECT_BCLK 5
 #define TEST_EXPECT_DOUT 6
 #else
 #error "host test must define BW_BOARD_S3 or BW_BOARD_H2"
@@ -65,8 +65,10 @@ void __wrap_free(void *ptr)
 
 static void test_board_pins_and_profiles(void)
 {
-    /* Board selection and pin set: S3 GPIO4/5/6, H2 SuperMini GPIO10/11/12.
-     * The host CTest suite compiles this file once per board. */
+    /* Board selection and pin set: S3 WS/LRC=GPIO4, BCLK=GPIO5, DIN=GPIO6;
+     * H2 SuperMini WS/LRC=GPIO10, BCLK=GPIO11, DIN=GPIO12. Consecutive
+     * left-header pins follow MAX98357A order LRC, BCLK, DIN (no crossed
+     * cable). The host CTest suite compiles this file once per board. */
     BW_TEST_ASSERT_STR_EQ(TEST_BOARD_NAME, BW_BOARD_NAME);
     BW_TEST_ASSERT_STR_EQ(TEST_BOARD_TARGET, BW_BOARD_TARGET);
     BW_TEST_ASSERT(BW_BOARD_GPIO_BCLK == TEST_EXPECT_BCLK);
@@ -78,6 +80,11 @@ static void test_board_pins_and_profiles(void)
     BW_TEST_ASSERT(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_WS);
     BW_TEST_ASSERT(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_DOUT);
     BW_TEST_ASSERT(BW_I2S_GPIO_WS != BW_I2S_GPIO_DOUT);
+    /* Physical header order matches MAX98357A LRC, BCLK, DIN order. */
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS < BW_I2S_GPIO_BCLK);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK < BW_I2S_GPIO_DOUT);
+    BW_TEST_ASSERT(BW_BOARD_GPIO_WS < BW_BOARD_GPIO_BCLK);
+    BW_TEST_ASSERT(BW_BOARD_GPIO_BCLK < BW_BOARD_GPIO_DOUT);
     BW_TEST_ASSERT(BW_I2S_PORT_NUM == 0);
 
 #if defined(BW_BOARD_H2)
@@ -94,8 +101,8 @@ static void test_board_pins_and_profiles(void)
         }
     }
 #else
-    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == 4);
-    BW_TEST_ASSERT(BW_I2S_GPIO_WS == 5);
+    BW_TEST_ASSERT(BW_I2S_GPIO_WS == 4);
+    BW_TEST_ASSERT(BW_I2S_GPIO_BCLK == 5);
     BW_TEST_ASSERT(BW_I2S_GPIO_DOUT == 6);
 #endif
 

@@ -53,7 +53,8 @@ Two controller boards are supported: the **WeAct ESP32-S3 Core N16R8** (`BW_BOAR
 and the **ESP32-H2 SuperMini** (`BW_BOARD=h2`). Wiring, pinout and board power instructions are
 separate: see [docs/05-hardware.md](docs/05-hardware.md) for the S3 and
 [docs/06-esp32-h2-supermini.md](docs/06-esp32-h2-supermini.md) for the H2 SuperMini (4 MB flash, no
-PSRAM/Wi-Fi, native USB-C Serial/JTAG, I2S GPIO10/11/12; H2 hardware validation pending).
+PSRAM/Wi-Fi, native USB-C Serial/JTAG, I2S WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12; H2 hardware
+validation pending).
 
 ## How the work is organised
 

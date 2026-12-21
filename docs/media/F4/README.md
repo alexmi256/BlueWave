@@ -2,7 +2,7 @@
 
 Issue #15 implements the `tdm8_16` output profile in `firmware/components/i2s_out` (ESP32-S3
 TDM TX master, 8 × 16-bit slots, 16 kHz, PCM-short 1-BCLK WS pulse, 128 BCLK/frame = 2.048 MHz
-BCLK, slots 0–2 enabled for motors 1–3, slots 3–7 zero, GPIO4 BCLK / GPIO5 WS / GPIO6 DIN, no
+BCLK, slots 0–2 enabled for motors 1–3, slots 3–7 zero, GPIO4 WS/LRC / GPIO5 BCLK / GPIO6 DIN, no
 MCLK). Host tests and both ESP-IDF v6.1.1 `esp32s3` profile builds are recorded in the PR/issue;
 the hardware channel-isolation test is **pending** the #9 three-motor harness wiring and is not
 claimed here.
@@ -36,7 +36,7 @@ idf.py -DBW_I2S_PROFILE=std_bringup build
 idf.py -p <PORT> flash monitor
 ```
 
-Expected serial boot log fields for `tdm8_16`: profile `tdm8_16`, `I2S0`, BCLK GPIO4, WS GPIO5,
+Expected serial boot log fields for `tdm8_16`: profile `tdm8_16`, `I2S0`, BCLK GPIO5, WS GPIO4,
 DIN GPIO6, `mclk=none`, `sample_rate_hz=16000`, `data_bits=16`, `slot_bits=16`,
 `total_slots=8`, `active_mask=0x07`, `slot_mask=0x07`, `frame_bits=128`, `bclk_hz=2048000`,
 `ws_pulse_bclk=1`, `skip_mask=0`, followed by the BLE advertising log. `INFO`/`Status` must
@@ -57,7 +57,7 @@ report `active_mask=0x07` (versus `0x01` for `std_bringup`).
    active voice with the output already ramped to silence. Record the 3 × 3 results (row =
    motor commanded in firmware; column = physical board/motor observed to move; mark silence or
    unintended response explicitly) and note any pop/click, harsh buzz, heating or abort.
-4. **Logic timing check (if an analyzer is available):** probe BCLK (GPIO4), LRCLK/WS (GPIO5),
+4. **Logic timing check (if an analyzer is available):** probe LRCLK/WS (GPIO4), BCLK (GPIO5),
    DIN (GPIO6) and GND. Confirm 16 kHz LRCLK period, 128 BCLK per frame (BCLK ≈ 2.048 MHz),
    WS high for 1 BCLK per frame (PCM-short), non-zero data in slots 0–2 only, and exact zero in
    slots 3–7. Save the real capture (short compressed image/CSV, with timebase/trigger/settings)
@@ -94,6 +94,9 @@ below the documented threshold, with no pop/click when switching the active voic
 
 ## Serial boot-log sanity (boot only; not the isolation test — run 2026-12-19)
 
+**Note (issue #96):** this recorded excerpt predates the pin-role swap, when S3 BCLK was GPIO4
+and WS was GPIO5; current builds log `bclk=GPIO5 ws=GPIO4` with DIN unchanged at GPIO6.
+
 A `tdm8_16` BLE build of commit `4d6f8e7` (ESP-IDF v6.1.1, `esp32s3`) was built with
 `idf.py -DBW_I2S_PROFILE=tdm8_16 build`, flashed to the currently wired A1/M1 single-motor bench
 through its USB serial port, and observed with `idf.py -p <PORT> monitor`. Actual redacted boot
@@ -110,5 +113,7 @@ I (...) bw.ble: GATT service ready; advertising as BlueWave
 ```
 
 This is a boot/advertising sanity check only: no three-motor harness was wired, no channel
-isolation was attempted, and no BCLK/WS/DIN capture or motor-response claim is made here. The
+isolation was attempted, and no BCLK/WS/DIN capture or motor-response claim is made here. The log
+was captured on commit `4d6f8e7` before issue #96 swapped the GPIO4/5 roles; current builds log
+`bclk=GPIO5 ws=GPIO4 dout=GPIO6` (WS/LRC, BCLK, DIN on consecutive pins 4/5/6). The
 3 × 3 isolation table and any analyzer captures above remain pending the post-merge bench.

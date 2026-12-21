@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Compile-time board variant (components/i2s_out and main consume it).
-#   s3 (default): WeAct ESP32-S3 N16R8, target esp32s3, I2S GPIO4/5/6.
-#   h2: ESP32-H2 SuperMini, target esp32h2, I2S GPIO10/11/12.
+#   s3 (default): WeAct ESP32-S3 N16R8, target esp32s3,
+#                 I2S WS/LRC GPIO4, BCLK GPIO5, DIN GPIO6.
+#   h2: ESP32-H2 SuperMini, target esp32h2,
+#       I2S WS/LRC GPIO10, BCLK GPIO11, DIN GPIO12.
 # Must be defined before project() so component CMakeLists see the cache value.
 set(BW_BOARD "s3" CACHE STRING
     "BlueWave board variant: s3 (WeAct ESP32-S3 N16R8) or h2 (ESP32-H2 SuperMini)")

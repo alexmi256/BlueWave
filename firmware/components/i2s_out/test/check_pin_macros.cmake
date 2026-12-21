@@ -1,0 +1,16 @@
+# Fail if the ESP-IDF adapter hardcodes GPIO numbers instead of using the
+# board-selected pin macros from i2s_board.h/i2s_frame.h.
+if(NOT DEFINED ADAPTER)
+    message(FATAL_ERROR "ADAPTER path not set")
+endif()
+file(READ "${ADAPTER}" contents)
+foreach(macro BW_I2S_GPIO_BCLK BW_I2S_GPIO_WS BW_I2S_GPIO_DOUT)
+    string(REGEX MATCH "\\.(bclk|ws|dout)[ \t]*=[ \t]*${macro}" hit "${contents}")
+    if(NOT hit)
+        message(FATAL_ERROR "i2s_out.c does not assign ${macro} to its GPIO config")
+    endif()
+endforeach()
+string(REGEX MATCH "\\.(bclk|ws|dout)[ \t]*=[ \t]*[0-9]+" hardcoded "${contents}")
+if(hardcoded)
+    message(FATAL_ERROR "i2s_out.c has hardcoded GPIO assignment: ${hardcoded}")
+endif()
