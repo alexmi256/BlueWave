@@ -10,11 +10,20 @@
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2,
                "Zigbee bridge requires lock-free 32-bit atomics");
 
-#define BW_ZB_ATTR_COUNT 21u
-_Static_assert(BW_ZB_ATTR_COUNT <= 24u,
+#define BW_ZB_ATTR_COUNT 38u
+_Static_assert(BW_ZB_ATTR_COUNT <= BW_ZB_MAX_ATTRS,
                "attribute mailbox/snapshot arrays must hold every attribute");
 
-/* Slots are contiguous for motor blocks; table order is fixed. */
+#define BW_ZB_PERSIST_MAGIC_0 0x42u /* 'B' */
+#define BW_ZB_PERSIST_MAGIC_1 0x57u /* 'W' */
+#define BW_ZB_PERSIST_MAGIC_2 0x5Au /* 'Z' */
+#define BW_ZB_PERSIST_MAGIC_3 0x42u /* 'B' */
+#define BW_ZB_PERSIST_VERSION 1u
+#define BW_ZB_PERSIST_CRC_OFFSET 48u
+_Static_assert(BW_ZB_PERSIST_LEN == 50u,
+               "persist blob is 48 payload bytes + CRC-16");
+
+/* Slots are contiguous for fixed arrays; table order is fixed. */
 enum {
     SLOT_ACTIVE_MASK = 0,
     SLOT_MODE,
@@ -36,12 +45,32 @@ enum {
     SLOT_MOTOR3_FREQUENCY,
     SLOT_MOTOR3_AMPLITUDE,
     SLOT_MOTOR3_PHASE,
-    SLOT_MOTOR3_RAMP
+    SLOT_MOTOR3_RAMP,
+    SLOT_PATTERN_ID,
+    SLOT_PATTERN_ACTIVE,
+    SLOT_RANDOM_DURATION_MIN_S,
+    SLOT_RANDOM_DURATION_MAX_S,
+    SLOT_RANDOM_FREQUENCY_MIN_10HZ,
+    SLOT_RANDOM_FREQUENCY_MAX_10HZ,
+    SLOT_RANDOM_RATE_MIN_HALF_HZ,
+    SLOT_RANDOM_RATE_MAX_HALF_HZ,
+    SLOT_RANDOM_DUTY_MIN_PCT,
+    SLOT_RANDOM_DUTY_MAX_PCT,
+    SLOT_RANDOM_DEPTH_MIN_PCT,
+    SLOT_RANDOM_DEPTH_MAX_PCT,
+    SLOT_RANDOM_AMPLITUDE_MIN_PCT,
+    SLOT_RANDOM_AMPLITUDE_MAX_PCT,
+    SLOT_RANDOM_KIND_MASK,
+    SLOT_RANDOM_WAVEFORM_MASK,
+    SLOT_RANDOM_ENVELOPE_MASK
 };
 
 #define BW_ZB_RW_REPORT (BW_ZB_ACCESS_READ_WRITE | BW_ZB_ACCESS_REPORT)
 #define BW_ZB_MOTOR_ATTR(id, type, min, max, def) \
     { (id), (type), BW_ZB_RW_REPORT, (min), (max), (def) }
+#define BW_ZB_RANDOM_ATTR(off, min, max, def) \
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE + (off)), BW_ZB_TYPE_UINT8, \
+      BW_ZB_RW_REPORT, (min), (max), (def) }
 
 static const bw_zb_attr_info_t k_attrs[BW_ZB_ATTR_COUNT] = {
     { BW_ZB_ATTR_ACTIVE_MASK, BW_ZB_TYPE_UINT8,
@@ -98,6 +127,32 @@ static const bw_zb_attr_info_t k_attrs[BW_ZB_ATTR_COUNT] = {
     BW_ZB_MOTOR_ATTR(
         BW_ZB_MOTOR_BLOCK_BASE(2u) + BW_ZB_MOTOR_OFF_RAMP_MS,
         BW_ZB_TYPE_UINT16, 20u, 5000u, 50u),
+    { BW_ZB_ATTR_PATTERN_ID, BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 0u, 10u,
+      0u },
+    { BW_ZB_ATTR_PATTERN_ACTIVE, BW_ZB_TYPE_BOOL,
+      BW_ZB_ACCESS_READ | BW_ZB_ACCESS_REPORT, 0u, 1u, 0u },
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE +
+                 BW_ZB_RANDOM_OFF_DURATION_MIN_S),
+      BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 1u, 30u, 1u },
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE +
+                 BW_ZB_RANDOM_OFF_DURATION_MAX_S),
+      BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 1u, 30u, 30u },
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_FREQUENCY_MIN_10HZ, 2u, 25u, 2u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_FREQUENCY_MAX_10HZ, 2u, 25u, 25u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_RATE_MIN_HALF_HZ, 1u, 20u, 1u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_RATE_MAX_HALF_HZ, 1u, 20u, 16u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_DUTY_MIN_PCT, 5u, 95u, 20u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_DUTY_MAX_PCT, 5u, 95u, 70u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_DEPTH_MIN_PCT, 0u, 100u, 30u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_DEPTH_MAX_PCT, 0u, 100u, 100u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_AMPLITUDE_MIN_PCT, 0u, 100u, 10u),
+    BW_ZB_RANDOM_ATTR(BW_ZB_RANDOM_OFF_AMPLITUDE_MAX_PCT, 0u, 100u, 50u),
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE + BW_ZB_RANDOM_OFF_KIND_MASK),
+      BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 1u, 15u, 0x0Fu },
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE + BW_ZB_RANDOM_OFF_WAVEFORM_MASK),
+      BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 1u, 7u, 0x07u },
+    { (uint16_t)(BW_ZB_ATTR_RANDOM_BASE + BW_ZB_RANDOM_OFF_ENVELOPE_MASK),
+      BW_ZB_TYPE_UINT8, BW_ZB_RW_REPORT, 1u, 7u, 0x07u },
 };
 
 static int attr_slot(uint16_t attr_id)
@@ -108,6 +163,21 @@ static int attr_slot(uint16_t attr_id)
         }
     }
     return -1;
+}
+
+static bool random_attr_offset(uint16_t attr_id, uint8_t *offset)
+{
+    if (attr_id < BW_ZB_ATTR_RANDOM_BASE) {
+        return false;
+    }
+    uint16_t off = (uint16_t)(attr_id - BW_ZB_ATTR_RANDOM_BASE);
+    if (off >= BW_ZB_RANDOM_ATTR_COUNT) {
+        return false;
+    }
+    if (offset != NULL) {
+        *offset = (uint8_t)off;
+    }
+    return true;
 }
 
 size_t bw_zb_attr_count(void)
@@ -134,6 +204,11 @@ bool bw_zb_attr_info(uint16_t attr_id, bw_zb_attr_info_t *out)
     return true;
 }
 
+static bool pct_on_grid5(uint32_t value)
+{
+    return (value % BW_PATTERN_RANDOM_PCT_STEP) == 0u;
+}
+
 bw_zb_validate_status_t bw_zb_validate_write(uint16_t attr_id, uint8_t type,
                                              uint32_t value)
 {
@@ -148,6 +223,65 @@ bw_zb_validate_status_t bw_zb_validate_write(uint16_t attr_id, uint8_t type,
         return BW_ZB_VALIDATE_READ_ONLY;
     }
     if (value < info.min || value > info.max) {
+        return BW_ZB_VALIDATE_INVALID_VALUE;
+    }
+    switch (attr_id) {
+    case BW_ZB_ATTR_RANDOM_DUTY_MIN_PCT:
+    case BW_ZB_ATTR_RANDOM_DUTY_MAX_PCT:
+    case BW_ZB_ATTR_RANDOM_DEPTH_MIN_PCT:
+    case BW_ZB_ATTR_RANDOM_DEPTH_MAX_PCT:
+    case BW_ZB_ATTR_RANDOM_AMPLITUDE_MIN_PCT:
+    case BW_ZB_ATTR_RANDOM_AMPLITUDE_MAX_PCT:
+        if (!pct_on_grid5(value)) {
+            return BW_ZB_VALIDATE_INVALID_VALUE;
+        }
+        break;
+    default:
+        break;
+    }
+    return BW_ZB_VALIDATE_OK;
+}
+
+bw_zb_validate_status_t bw_zb_bridge_check_write(
+    const bw_zb_bridge_t *bridge, uint16_t attr_id, uint8_t type,
+    uint32_t value)
+{
+    if (bridge == NULL) {
+        return BW_ZB_VALIDATE_INVALID_VALUE;
+    }
+    bw_zb_validate_status_t status = bw_zb_validate_write(attr_id, type, value);
+    if (status != BW_ZB_VALIDATE_OK) {
+        return status;
+    }
+    uint8_t motor_mask = (uint8_t)(bridge->active_mask & 0x07u);
+    uint8_t off = 0u;
+    if (random_attr_offset(attr_id, &off)) {
+        bw_zb_random_bounds_t candidate = bridge->random_cfg;
+        if (!bw_zb_random_bounds_set(&candidate, off, (uint8_t)value) ||
+            !bw_zb_random_bounds_validate(&candidate, motor_mask)) {
+            return BW_ZB_VALIDATE_INVALID_VALUE;
+        }
+        return BW_ZB_VALIDATE_OK;
+    }
+    if (attr_id == BW_ZB_ATTR_PATTERN_ID) {
+        uint8_t id = (uint8_t)value;
+        if (id == BW_ZB_PATTERN_ID_NONE) {
+            return BW_ZB_VALIDATE_OK;
+        }
+        if (id <= BW_ZB_QUICK_PATTERN_COUNT) {
+            bw_pattern_params_t params;
+            if (!bw_zb_quick_pattern_params(id, motor_mask, &params)) {
+                return BW_ZB_VALIDATE_INVALID_VALUE;
+            }
+            return BW_ZB_VALIDATE_OK;
+        }
+        if (id == BW_ZB_PATTERN_ID_RANDOM) {
+            if (!bw_zb_random_bounds_validate(&bridge->random_cfg,
+                                              motor_mask)) {
+                return BW_ZB_VALIDATE_INVALID_VALUE;
+            }
+            return BW_ZB_VALIDATE_OK;
+        }
         return BW_ZB_VALIDATE_INVALID_VALUE;
     }
     return BW_ZB_VALIDATE_OK;
@@ -184,9 +318,35 @@ bool bw_zb_bridge_post_write(bw_zb_bridge_t *bridge, uint16_t attr_id,
         return false;
     }
     const bw_zb_attr_info_t *info = &k_attrs[slot];
-    if (bw_zb_validate_write(attr_id, info->type, value) !=
+    if (bw_zb_bridge_check_write(bridge, attr_id, info->type, value) !=
         BW_ZB_VALIDATE_OK) {
         return false;
+    }
+    uint8_t off = 0u;
+    if (random_attr_offset(attr_id, &off)) {
+        bw_zb_random_bounds_t candidate = bridge->random_cfg;
+        if (!bw_zb_random_bounds_set(&candidate, off, (uint8_t)value)) {
+            return false;
+        }
+        bridge->random_cfg = candidate;
+        /* Publish to the render task via the bounds seqlock. */
+        unsigned seq = atomic_load_explicit(&bridge->rand_seq,
+                                            memory_order_relaxed);
+        atomic_store_explicit(&bridge->rand_seq, seq + 1u,
+                              memory_order_relaxed);
+        atomic_thread_fence(memory_order_release);
+        for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+            uint8_t field = 0u;
+            if (bw_zb_random_bounds_get(&candidate, i, &field)) {
+                atomic_store_explicit(&bridge->rand_words[i], field,
+                                      memory_order_relaxed);
+            }
+        }
+        atomic_store_explicit(&bridge->rand_seq, seq + 2u,
+                              memory_order_release);
+        atomic_store_explicit(&bridge->rand_write_flag, true,
+                              memory_order_release);
+        return true;
     }
     atomic_store_explicit(&bridge->mailbox[slot], pack_pending(value),
                           memory_order_release);
@@ -199,6 +359,49 @@ void bw_zb_bridge_post_network_lost(bw_zb_bridge_t *bridge)
         return;
     }
     atomic_store_explicit(&bridge->net_lost, true, memory_order_release);
+}
+
+void bw_zb_bridge_set_random_seed(bw_zb_bridge_t *bridge,
+                                  bw_exec_random_seed_fn seed, void *ctx)
+{
+    if (bridge == NULL) {
+        return;
+    }
+    bridge->exec.config.random_seed = seed;
+    bridge->exec.config.random_seed_ctx = ctx;
+}
+
+static bool read_random_bounds(const bw_zb_bridge_t *bridge,
+                               bw_zb_random_bounds_t *out)
+{
+    if (bridge == NULL || out == NULL) {
+        return false;
+    }
+    uint8_t fields[BW_ZB_RANDOM_ATTR_COUNT];
+    for (;;) {
+        unsigned seq1 = atomic_load_explicit(&bridge->rand_seq,
+                                             memory_order_acquire);
+        if ((seq1 & 1u) != 0u) {
+            continue;
+        }
+        for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+            fields[i] = (uint8_t)atomic_load_explicit(
+                &bridge->rand_words[i], memory_order_relaxed);
+        }
+        atomic_thread_fence(memory_order_acquire);
+        unsigned seq2 = atomic_load_explicit(&bridge->rand_seq,
+                                             memory_order_acquire);
+        if (seq1 == seq2) {
+            break;
+        }
+    }
+    bw_zb_random_bounds_t bounds;
+    bw_zb_random_bounds_defaults(&bounds);
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        (void)bw_zb_random_bounds_set(&bounds, i, fields[i]);
+    }
+    *out = bounds;
+    return true;
 }
 
 static uint16_t stored_ramp_ms(const bw_zb_bridge_t *bridge, uint8_t voice)
@@ -223,6 +426,15 @@ static uint16_t global_ramp_ms(const bw_zb_bridge_t *bridge)
     return ramp;
 }
 
+static uint32_t next_random_seed(const bw_zb_bridge_t *bridge)
+{
+    if (bridge->exec.config.random_seed != NULL) {
+        return bridge->exec.config.random_seed(
+            bridge->exec.config.random_seed_ctx);
+    }
+    return 0xC0FFEEu;
+}
+
 static void publish_snapshot(bw_zb_bridge_t *bridge)
 {
     uint32_t words[BW_ZB_SNAPSHOT_WORDS];
@@ -233,10 +445,12 @@ static void publish_snapshot(bw_zb_bridge_t *bridge)
     words[3] = bridge->mute;
     words[4] = bridge->live_run;
     words[5] = bridge->failsafe;
+    words[6] = bridge->active_pattern_id;
+    words[7] = bridge->active_pattern_id != 0u ? 1u : 0u;
     for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
         const bw_motor_params_t *p =
             bw_synth_motor_params(&bridge->exec.synth, voice);
-        size_t base = 6u + (size_t)voice * 5u;
+        size_t base = 8u + (size_t)voice * 5u;
         if (p != NULL) {
             words[base + 0u] = p->waveform;
             words[base + 1u] = p->frequency_hz;
@@ -244,6 +458,11 @@ static void publish_snapshot(bw_zb_bridge_t *bridge)
             words[base + 3u] = p->phase_deg;
             words[base + 4u] = p->ramp_ms;
         }
+    }
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        uint8_t field = 0u;
+        (void)bw_zb_random_bounds_get(&bridge->random_applied, i, &field);
+        words[23u + i] = field;
     }
 
     unsigned seq = atomic_load_explicit(&bridge->snap_seq,
@@ -290,14 +509,163 @@ bool bw_zb_bridge_snapshot(const bw_zb_bridge_t *bridge,
     out->mute = (uint8_t)words[3];
     out->live_run = (uint8_t)words[4];
     out->failsafe = (uint8_t)words[5];
+    out->pattern_id = (uint8_t)words[6];
+    out->pattern_active = (uint8_t)words[7];
     for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
-        size_t base = 6u + (size_t)voice * 5u;
+        size_t base = 8u + (size_t)voice * 5u;
         out->motor[voice].waveform = (uint8_t)words[base + 0u];
         out->motor[voice].frequency_hz = (uint16_t)words[base + 1u];
         out->motor[voice].amplitude_pct = (uint8_t)words[base + 2u];
         out->motor[voice].phase_deg = (uint16_t)words[base + 3u];
         out->motor[voice].ramp_ms = (uint16_t)words[base + 4u];
     }
+    bw_zb_random_bounds_defaults(&out->random_bounds);
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        (void)bw_zb_random_bounds_set(&out->random_bounds, i,
+                                      (uint8_t)words[23u + i]);
+    }
+    return true;
+}
+
+/* ---- Persistence serialization (docs/zigbee-cluster.md section 10) ---- */
+
+static uint16_t rd_u16_le(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+static void wr_u16_le(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value & 0xFFu);
+    p[1] = (uint8_t)((value >> 8) & 0xFFu);
+}
+
+bool bw_zb_persist_from_snapshot(const bw_zb_snapshot_t *snap,
+                                 bw_zb_persist_t *out)
+{
+    if (snap == NULL || out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->master_amplitude_pct = snap->master_amplitude_pct;
+    out->mute = snap->mute != 0u ? 1u : 0u;
+    out->pattern_id = snap->pattern_id;
+    for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
+        out->motor[voice].waveform = snap->motor[voice].waveform;
+        out->motor[voice].frequency_hz = snap->motor[voice].frequency_hz;
+        out->motor[voice].amplitude_pct = snap->motor[voice].amplitude_pct;
+        out->motor[voice].phase_deg = snap->motor[voice].phase_deg;
+        out->motor[voice].ramp_ms = snap->motor[voice].ramp_ms;
+    }
+    out->random_bounds = snap->random_bounds;
+    return true;
+}
+
+bool bw_zb_persist_encode(const bw_zb_persist_t *in, uint8_t *out,
+                          size_t out_cap, size_t *out_len)
+{
+    if (in == NULL || out == NULL || out_len == NULL ||
+        out_cap < BW_ZB_PERSIST_LEN) {
+        return false;
+    }
+    if (in->master_amplitude_pct > BW_AMPLITUDE_MAX_PCT || in->mute > 1u ||
+        in->pattern_id > BW_ZB_PATTERN_ID_MAX) {
+        return false;
+    }
+    uint8_t buf[BW_ZB_PERSIST_LEN];
+    memset(buf, 0, sizeof(buf));
+    buf[0] = BW_ZB_PERSIST_MAGIC_0;
+    buf[1] = BW_ZB_PERSIST_MAGIC_1;
+    buf[2] = BW_ZB_PERSIST_MAGIC_2;
+    buf[3] = BW_ZB_PERSIST_MAGIC_3;
+    buf[4] = BW_ZB_PERSIST_VERSION;
+    buf[5] = 0u;
+    buf[6] = in->master_amplitude_pct;
+    buf[7] = in->mute;
+    buf[8] = in->pattern_id;
+    size_t off = 9u;
+    for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
+        bw_motor_params_t m = in->motor[voice];
+        if (!bw_synth_normalize_motor_params(&m)) {
+            return false;
+        }
+        buf[off + 0u] = m.waveform;
+        wr_u16_le(&buf[off + 1u], m.frequency_hz);
+        buf[off + 3u] = m.amplitude_pct;
+        wr_u16_le(&buf[off + 4u], m.phase_deg);
+        wr_u16_le(&buf[off + 6u], m.ramp_ms);
+        off += 8u;
+    }
+    if (!bw_zb_random_bounds_validate(&in->random_bounds, 0x07u)) {
+        return false;
+    }
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        uint8_t field = 0u;
+        if (!bw_zb_random_bounds_get(&in->random_bounds, i, &field)) {
+            return false;
+        }
+        buf[off + i] = field;
+    }
+    uint16_t crc = bw_preset_crc16(buf, BW_ZB_PERSIST_CRC_OFFSET);
+    wr_u16_le(&buf[BW_ZB_PERSIST_CRC_OFFSET], crc);
+    memcpy(out, buf, BW_ZB_PERSIST_LEN);
+    *out_len = BW_ZB_PERSIST_LEN;
+    return true;
+}
+
+bool bw_zb_persist_decode(const uint8_t *blob, size_t blob_len,
+                          uint8_t active_mask, bw_zb_persist_t *out)
+{
+    if (blob == NULL || out == NULL || blob_len != BW_ZB_PERSIST_LEN ||
+        active_mask == 0u || (active_mask & (uint8_t)~0x07u) != 0u) {
+        return false;
+    }
+    if (blob[0] != BW_ZB_PERSIST_MAGIC_0 ||
+        blob[1] != BW_ZB_PERSIST_MAGIC_1 ||
+        blob[2] != BW_ZB_PERSIST_MAGIC_2 ||
+        blob[3] != BW_ZB_PERSIST_MAGIC_3 ||
+        blob[4] != BW_ZB_PERSIST_VERSION || blob[5] != 0u) {
+        return false;
+    }
+    uint16_t stored_crc = rd_u16_le(&blob[BW_ZB_PERSIST_CRC_OFFSET]);
+    if (stored_crc != bw_preset_crc16(blob, BW_ZB_PERSIST_CRC_OFFSET)) {
+        return false;
+    }
+    bw_zb_persist_t decoded;
+    memset(&decoded, 0, sizeof(decoded));
+    decoded.master_amplitude_pct = blob[6];
+    decoded.mute = blob[7];
+    decoded.pattern_id = blob[8];
+    if (decoded.master_amplitude_pct > BW_AMPLITUDE_MAX_PCT ||
+        decoded.mute > 1u || decoded.pattern_id > BW_ZB_PATTERN_ID_MAX) {
+        return false;
+    }
+    size_t off = 9u;
+    for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
+        bw_motor_params_t m;
+        m.waveform = blob[off + 0u];
+        m.frequency_hz = rd_u16_le(&blob[off + 1u]);
+        m.amplitude_pct = blob[off + 3u];
+        m.phase_deg = rd_u16_le(&blob[off + 4u]);
+        m.ramp_ms = rd_u16_le(&blob[off + 6u]);
+        if (!bw_synth_normalize_motor_params(&m)) {
+            return false;
+        }
+        decoded.motor[voice] = m;
+        off += 8u;
+    }
+    bw_zb_random_bounds_t bounds;
+    bw_zb_random_bounds_defaults(&bounds);
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        if (!bw_zb_random_bounds_set(&bounds, i, blob[off + i])) {
+            return false;
+        }
+    }
+    if (!bw_zb_random_bounds_validate(&bounds, active_mask)) {
+        return false;
+    }
+    decoded.random_bounds = bounds;
+    *out = decoded;
     return true;
 }
 
@@ -314,6 +682,11 @@ void bw_zb_bridge_init(bw_zb_bridge_t *bridge, uint8_t active_mask,
     for (size_t i = 0u; i < BW_ZB_SNAPSHOT_WORDS; i++) {
         atomic_init(&bridge->snap[i], 0u);
     }
+    for (size_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        atomic_init(&bridge->rand_words[i], 0u);
+    }
+    atomic_init(&bridge->rand_write_flag, false);
+    atomic_init(&bridge->rand_seq, 0u);
     atomic_init(&bridge->snap_seq, 0u);
     atomic_init(&bridge->net_lost, false);
 
@@ -334,15 +707,74 @@ void bw_zb_bridge_init(bw_zb_bridge_t *bridge, uint8_t active_mask,
     bridge->live_run = 0u;
     bridge->mode = (uint8_t)BW_ZB_MODE_IDLE;
     bridge->failsafe = 0u;
+    bridge->active_pattern_id = 0u;
     bridge->watchdog_active = false;
     bridge->watchdog_deadline_ms = 0u;
     bridge->exec.mode = (uint8_t)BW_MODE_IDLE;
 
+    bw_zb_random_bounds_defaults(&bridge->random_cfg);
+    bridge->random_applied = bridge->random_cfg;
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        uint8_t field = 0u;
+        (void)bw_zb_random_bounds_get(&bridge->random_cfg, i, &field);
+        atomic_store_explicit(&bridge->rand_words[i], field,
+                              memory_order_relaxed);
+    }
+
     /* Boot silent: close the synth run gate so stored target writes are
-     * silent until an explicit live_run=1 command opens it with a ramp. */
+     * silent until an explicit live_run=1 or pattern command opens it. */
     (void)bw_synth_set_run(&bridge->exec.synth, 0u,
                            (uint16_t)BW_RAMP_MIN_MS);
     publish_snapshot(bridge);
+}
+
+bool bw_zb_bridge_load_persist(bw_zb_bridge_t *bridge, const uint8_t *blob,
+                               size_t len)
+{
+    if (bridge == NULL) {
+        return false;
+    }
+    bw_zb_persist_t persisted;
+    if (!bw_zb_persist_decode(blob, len, bridge->active_mask, &persisted)) {
+        return false;
+    }
+    bridge->master_amplitude_pct = persisted.master_amplitude_pct;
+    bridge->mute = persisted.mute != 0u ? 1u : 0u;
+    for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
+        bw_motor_params_t params = persisted.motor[voice];
+        if (bw_synth_normalize_motor_params(&params)) {
+            (void)bw_synth_set_motor(&bridge->exec.synth, voice, &params);
+        }
+    }
+    (void)bw_synth_set_global(&bridge->exec.synth,
+                              bridge->master_amplitude_pct, bridge->mute,
+                              global_ramp_ms(bridge));
+    bridge->random_cfg = persisted.random_bounds;
+    bridge->random_applied = persisted.random_bounds;
+    unsigned seq = atomic_load_explicit(&bridge->rand_seq,
+                                        memory_order_relaxed);
+    atomic_store_explicit(&bridge->rand_seq, seq + 1u, memory_order_relaxed);
+    atomic_thread_fence(memory_order_release);
+    for (uint8_t i = 0u; i < BW_ZB_RANDOM_ATTR_COUNT; i++) {
+        uint8_t field = 0u;
+        (void)bw_zb_random_bounds_get(&bridge->random_cfg, i, &field);
+        atomic_store_explicit(&bridge->rand_words[i], field,
+                              memory_order_relaxed);
+    }
+    atomic_store_explicit(&bridge->rand_seq, seq + 2u, memory_order_release);
+    atomic_store_explicit(&bridge->rand_write_flag, false,
+                          memory_order_release);
+
+    /* Never auto-resume live or a pattern on boot; pattern_id reports 0. */
+    bridge->live_run = 0u;
+    bridge->mode = (uint8_t)BW_ZB_MODE_IDLE;
+    bridge->exec.mode = (uint8_t)BW_MODE_IDLE;
+    bridge->failsafe = 0u;
+    bridge->active_pattern_id = 0u;
+    bridge->watchdog_active = false;
+    bridge->watchdog_deadline_ms = 0u;
+    publish_snapshot(bridge);
+    return true;
 }
 
 static void stop_and_latch(bw_zb_bridge_t *bridge, bool failsafe)
@@ -353,6 +785,7 @@ static void stop_and_latch(bw_zb_bridge_t *bridge, bool failsafe)
     bridge->live_run = 0u;
     bridge->mode = (uint8_t)BW_ZB_MODE_STOPPED;
     bridge->exec.mode = (uint8_t)BW_MODE_STOPPED;
+    bridge->active_pattern_id = 0u;
     bridge->watchdog_active = false;
     bridge->watchdog_deadline_ms = 0u;
     if (failsafe) {
@@ -404,6 +837,56 @@ static bool process_motor_writes(bw_zb_bridge_t *bridge, uint8_t voice,
     return true;
 }
 
+static void retarget_live_voices(bw_synth_t *synth, uint16_t ramp_ms)
+{
+    for (uint8_t voice = 0u; voice < BW_SYNTH_VOICES; voice++) {
+        const bw_motor_params_t *stored =
+            bw_synth_motor_params(synth, voice);
+        if (stored == NULL) {
+            continue;
+        }
+        bw_motor_params_t saved = *stored;
+        bw_motor_params_t target = saved;
+        target.ramp_ms = ramp_ms;
+        (void)bw_synth_set_motor(synth, voice, &target);
+        synth->voices[voice].params = saved;
+    }
+}
+
+static bool start_pattern(bw_zb_bridge_t *bridge, uint8_t pattern_id)
+{
+    bw_synth_t *synth = &bridge->exec.synth;
+    bool started = false;
+    bw_sequencer_preempt(&bridge->exec.sequencer);
+    if (pattern_id >= 1u && pattern_id <= BW_ZB_QUICK_PATTERN_COUNT) {
+        bw_pattern_params_t params;
+        if (!bw_zb_quick_pattern_params(pattern_id, bridge->active_mask,
+                                        &params)) {
+            return false;
+        }
+        started = bw_synth_set_pattern(synth, &params);
+    } else if (pattern_id == BW_ZB_PATTERN_ID_RANDOM) {
+        bw_random_params_t params;
+        if (!bw_zb_random_bounds_to_params(&bridge->random_applied,
+                                           bridge->active_mask, &params) ||
+            !bw_random_normalize_params(&params)) {
+            return false;
+        }
+        started = bw_synth_set_random(synth, &params,
+                                      next_random_seed(bridge));
+    }
+    if (!started) {
+        return false;
+    }
+    bridge->active_pattern_id = pattern_id;
+    bridge->live_run = 0u;
+    bridge->mode = (uint8_t)BW_ZB_MODE_LIVE;
+    bridge->exec.mode = (uint8_t)BW_MODE_LIVE;
+    bridge->watchdog_active = false;
+    bridge->watchdog_deadline_ms = 0u;
+    return true;
+}
+
 void bw_zb_bridge_process(bw_zb_bridge_t *bridge, uint32_t now_ms)
 {
     if (bridge == NULL) {
@@ -451,15 +934,75 @@ void bw_zb_bridge_process(bw_zb_bridge_t *bridge, uint32_t now_ms)
         dirty = true;
     }
 
+    /* Random Sequence bounds changes are validated by the producer and
+     * published through the seqlock; apply/restart an active Random
+     * Sequence before starting a new pattern in the same block. */
+    bw_zb_random_bounds_t latest_bounds;
+    bool rand_write_seen = atomic_exchange_explicit(
+        &bridge->rand_write_flag, false, memory_order_acquire);
+    if (read_random_bounds(bridge, &latest_bounds) &&
+        memcmp(&latest_bounds, &bridge->random_applied,
+               sizeof(latest_bounds)) != 0) {
+        bridge->random_applied = latest_bounds;
+        rand_write_seen = true;
+        dirty = true;
+        if (bridge->active_pattern_id == BW_ZB_PATTERN_ID_RANDOM) {
+            bw_random_params_t params;
+            if (bw_zb_random_bounds_to_params(&bridge->random_applied,
+                                              bridge->active_mask, &params) &&
+                bw_random_normalize_params(&params)) {
+                (void)bw_synth_set_random(&bridge->exec.synth, &params,
+                                          next_random_seed(bridge));
+            }
+        }
+    }
+    if (rand_write_seen) {
+        any_valid_write = true;
+    }
+
+    if (mailbox_take(bridge, SLOT_PATTERN_ID, &value)) {
+        any_valid_write = true;
+        uint8_t pattern_id = (uint8_t)value;
+        if (pattern_id == BW_ZB_PATTERN_ID_NONE) {
+            bool had_pattern = bridge->active_pattern_id != 0u ||
+                               bw_synth_pattern_active(&bridge->exec.synth);
+            if (had_pattern) {
+                /* Zigbee writes while live_run=false/pattern inactive must
+                 * stay silent; closing the run latch makes PATTERN_OFF-like
+                 * silence ramp leave stored targets hidden until live_run=1
+                 * or a new pattern start. */
+                (void)bw_synth_stop_all(&bridge->exec.synth,
+                                        (uint16_t)BW_SILENCE_RAMP_MS);
+                bridge->active_pattern_id = 0u;
+                if (bridge->live_run == 0u) {
+                    bridge->mode = (uint8_t)BW_ZB_MODE_IDLE;
+                    bridge->exec.mode = (uint8_t)BW_MODE_IDLE;
+                }
+                dirty = true;
+            }
+        } else if (start_pattern(bridge, pattern_id)) {
+            dirty = true;
+        }
+    }
+
     if (mailbox_take(bridge, SLOT_LIVE_RUN, &value)) {
         any_valid_write = true;
         if (value != 0u) {
+            uint16_t ramp = global_ramp_ms(bridge);
+            bool was_running = bridge->exec.synth.global.run_latch != 0u;
+            if (bridge->active_pattern_id != 0u ||
+                bw_synth_pattern_active(&bridge->exec.synth)) {
+                (void)bw_synth_clear_pattern(&bridge->exec.synth, ramp);
+            }
+            bridge->active_pattern_id = 0u;
+            (void)bw_synth_set_run(&bridge->exec.synth, 1u, ramp);
+            if (was_running) {
+                retarget_live_voices(&bridge->exec.synth, ramp);
+            }
             bridge->live_run = 1u;
             bridge->mode = (uint8_t)BW_ZB_MODE_LIVE;
             bridge->exec.mode = (uint8_t)BW_MODE_LIVE;
             bridge->failsafe = 0u;
-            (void)bw_synth_set_run(&bridge->exec.synth, 1u,
-                                   global_ramp_ms(bridge));
             bridge->watchdog_active = true;
             bridge->watchdog_deadline_ms =
                 now_ms + BW_ZB_WATCHDOG_TIMEOUT_MS;

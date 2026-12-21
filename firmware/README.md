@@ -227,7 +227,7 @@ idf.py -B build/h2-std -DBW_BOARD=h2 -DBW_I2S_PROFILE=std_bringup \
   -DSDKCONFIG=build/h2-std/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.h2 \
   -p /dev/ttyACM0 flash monitor
 
-# H2 SuperMini Zigbee-only (same port/BOOT GPIO9; no board was flashed in #99)
+# H2 SuperMini Zigbee-only (same port/BOOT GPIO9; no board was flashed in #99/#100)
 idf.py -B build/h2-zb-std -DBW_TRANSPORT=zigbee -DBW_BOARD=h2 \
   -DBW_I2S_PROFILE=std_bringup \
   -DSDKCONFIG=build/h2-zb-std/sdkconfig \
@@ -276,10 +276,10 @@ and ESP-Zigbee-SDK 2.1.1, same toolchain; no hardware validation claimed):
 
 | Variant | App `.bin` | Flash Code | DIRAM used / total | DIRAM free | App partition free |
 |---|---|---|---|---|---|
-| `h2` zigbee + `std_bringup` | 578,720 B | 517,460 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
-| `h2` zigbee + `tdm8_16` | 579,280 B | 518,332 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
+| `h2` zigbee + `std_bringup` | 585,200 B | 524,408 B | 91,177 / 258,000 B (35.34 %) | 166,823 B | 81 % |
+| `h2` zigbee + `tdm8_16` | 586,080 B | 525,280 B | 91,177 / 258,000 B (35.34 %) | 166,823 B | 81 % |
 
-The Zigbee builds free 167,231 B of static DIRAM (about 35 KB more than H2 BLE after adding the
+The Zigbee builds free 166,823 B of static DIRAM (about 33 KiB more than H2 BLE after adding the
 Zigbee stack and `zigbee_srv` because NimBLE is absent), verify zero NimBLE symbols in the ELF and
 use the same shared 3 MiB factory/256 KiB NVS layout. Details and exact commands are in
 [`docs/07-zigbee.md`](../docs/07-zigbee.md).
@@ -287,9 +287,9 @@ use the same shared 3 MiB factory/256 KiB NVS layout. Details and exact commands
 ## Host tests
 
 Pure modules (`protocol`, `synth`, `sequencer`, `presets`, `i2s_out` frame packing and board
-pin sets, plus the `zigbee_srv` pure bridge: attribute table/validation, live/mute/master/all-stop,
-watchdog/network-loss fail-safe, fitted-mask, limiter, lock-free hand-off and no-allocation) have
-CTest targets that build on the host with only CMake, a C11 compiler, Threads and CTest (no
+pin sets, plus the `zigbee_srv` pure bridge/patterns: attribute table/validation, live/mute/master/
+all-stop, Pattern/Random bounds and lifecycle, persistence codec, watchdog/network-loss fail-safe,
+fitted-mask, limiter, lock-free hand-off and no-allocation) have CTest targets that build on the host with only CMake, a C11 compiler, Threads and CTest (no
 ESP-IDF or Zigbee SDK needed). The minimal assertion harness is
 [`host/include/bw_test.h`](host/include/bw_test.h). The `i2s_out` suite is compiled once for `s3`
 and once for `h2` to check both pin sets and both output profiles. The suite has 119 cases (109

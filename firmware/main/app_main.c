@@ -20,6 +20,7 @@
 #include "presets_nvs.h"
 #endif
 #ifdef BW_TRANSPORT_ZIGBEE
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "zigbee_bridge.h"
@@ -46,6 +47,12 @@ static bw_zb_bridge_t s_zb_bridge;
 static uint32_t zb_now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static uint32_t zb_random_seed(void *ctx)
+{
+    (void)ctx;
+    return esp_random();
 }
 
 static void render_task(void *arg)
@@ -85,10 +92,31 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    /* Zigbee v1 boots IDLE/silent and does not run NVS autoplay/presets. */
+    /* Zigbee boots IDLE/silent (never autoplay/preset). Restore stored
+     * motors/globals/Random bounds from the BlueWave Zigbee NVS namespace;
+     * live_run/pattern stay off so no output starts without an explicit
+     * command. */
     bw_zb_bridge_init(&s_zb_bridge, BW_I2S_COMPILED_ACTIVE_MASK,
                       BLUEWAVE_VERSION_MAJOR, BLUEWAVE_VERSION_MINOR,
                       BLUEWAVE_VERSION_PATCH);
+    bw_zb_bridge_set_random_seed(&s_zb_bridge, zb_random_seed, NULL);
+    {
+        uint8_t blob[BW_ZB_PERSIST_LEN];
+        size_t blob_len = 0u;
+        esp_err_t perr =
+            bw_zigbee_nvs_load(blob, sizeof(blob), &blob_len);
+        if (perr == ESP_OK) {
+            if (!bw_zb_bridge_load_persist(&s_zb_bridge, blob, blob_len)) {
+                ESP_LOGW(TAG,
+                         "persisted BlueWave state invalid; using defaults");
+            } else {
+                ESP_LOGI(TAG, "restored persisted BlueWave targets/bounds");
+            }
+        } else if (perr != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(TAG, "persisted state read failed: %s",
+                     esp_err_to_name(perr));
+        }
+    }
 
     i2s_chan_handle_t tx_handle = NULL;
     ESP_ERROR_CHECK(bw_i2s_out_init(&tx_handle));

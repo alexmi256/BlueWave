@@ -5,11 +5,14 @@
 
 #include "esp_log.h"
 #include "esp_zigbee.h"
+#include "nvs.h"
 #include "ezbee/zha.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define BW_ZB_ADAPTER_MAX_ATTRS 24u
+#define BW_ZB_ADAPTER_MAX_ATTRS 40u
+#define BW_ZB_NVS_NAMESPACE "bw_zigbee"
+#define BW_ZB_NVS_KEY "state"
 
 /* Basic identity strings are ZCL length-prefixed strings. */
 static const char k_manuf_name[] = "\x08" BW_ZB_MANUF_NAME;
@@ -19,7 +22,12 @@ static const char *TAG = "bw.zigbee";
 
 static bw_zb_bridge_t *s_bridge;
 static atomic_bool s_zcl_ready;
-static atomic_uint s_force_sync_mask;
+static atomic_uint s_force_sync_mask[2];
+static nvs_handle_t s_nvs;
+static bool s_nvs_ready;
+static bool s_persist_have_last;
+static size_t s_persist_len;
+static uint8_t s_persist_last[BW_ZB_PERSIST_LEN];
 static char s_sw_build_id[256];
 static uint8_t s_app_version;
 
@@ -116,6 +124,10 @@ static uint32_t attr_value_from_snapshot(const bw_zb_snapshot_t *snap,
         return snap->active_mask;
     case BW_ZB_ATTR_MODE:
         return snap->mode;
+    case BW_ZB_ATTR_PATTERN_ID:
+        return snap->pattern_id;
+    case BW_ZB_ATTR_PATTERN_ACTIVE:
+        return snap->pattern_active;
     case BW_ZB_ATTR_MASTER_AMPLITUDE:
         return snap->master_amplitude_pct;
     case BW_ZB_ATTR_MUTE:
@@ -126,6 +138,17 @@ static uint32_t attr_value_from_snapshot(const bw_zb_snapshot_t *snap,
         return 0u;
     default:
         break;
+    }
+    if (attr_id >= BW_ZB_ATTR_RANDOM_BASE &&
+        attr_id < (uint16_t)(BW_ZB_ATTR_RANDOM_BASE +
+                             BW_ZB_RANDOM_ATTR_COUNT)) {
+        uint8_t field = 0u;
+        uint8_t offset = (uint8_t)(attr_id - BW_ZB_ATTR_RANDOM_BASE);
+        if (bw_zb_random_bounds_get(&snap->random_bounds, offset,
+                                    &field)) {
+            return field;
+        }
+        return 0u;
     }
     uint8_t voice = 0u;
     uint8_t offset = 0u;
@@ -155,12 +178,12 @@ static ezb_zcl_status_t bw_zcl_check_value(uint16_t attr_id, uint8_t ep_id,
         return EZB_ZCL_STATUS_UNSUP_ATTRIB;
     }
     bw_zb_attr_info_t info;
-    if (!bw_zb_attr_info(attr_id, &info)) {
+    if (!bw_zb_attr_info(attr_id, &info) || s_bridge == NULL) {
         return EZB_ZCL_STATUS_UNSUP_ATTRIB;
     }
     uint32_t raw = read_raw_value(&info, value);
     return map_validate_status(
-        bw_zb_validate_write(attr_id, info.type, raw));
+        bw_zb_bridge_check_write(s_bridge, attr_id, info.type, raw));
 }
 
 static void bw_zcl_write_attr(uint8_t ep_id, uint16_t attr_id, void *new_value,
@@ -187,7 +210,9 @@ static void bw_zcl_write_attr(uint8_t ep_id, uint16_t attr_id, void *new_value,
     for (size_t i = 0u; i < count; i++) {
         bw_zb_attr_info_t item;
         if (bw_zb_attr_at(i, &item) && item.id == attr_id) {
-            atomic_fetch_or_explicit(&s_force_sync_mask, 1u << i,
+            size_t word = i / 32u;
+            atomic_fetch_or_explicit(&s_force_sync_mask[word],
+                                     1u << (i % 32u),
                                      memory_order_release);
             break;
         }
@@ -212,6 +237,11 @@ static void bw_factory_reset_task(void *ctx)
 {
     (void)ctx;
     ESP_LOGW(TAG, "Zigbee factory reset requested; clearing datasets");
+    esp_err_t err = bw_zigbee_nvs_erase();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "BlueWave NVS erase failed: %s",
+                 esp_err_to_name(err));
+    }
     esp_zigbee_factory_reset();
 }
 
@@ -391,8 +421,10 @@ static void bw_zigbee_sync_task(void *arg)
     size_t count = bw_zb_attr_count();
     for (;;) {
         bw_zb_snapshot_t snap;
-        uint32_t force_mask = atomic_exchange_explicit(
-            &s_force_sync_mask, 0u, memory_order_acquire);
+        uint32_t force0 = atomic_exchange_explicit(
+            &s_force_sync_mask[0], 0u, memory_order_acquire);
+        uint32_t force1 = atomic_exchange_explicit(
+            &s_force_sync_mask[1], 0u, memory_order_acquire);
         if (s_bridge != NULL && bw_zb_bridge_snapshot(s_bridge, &snap)) {
             size_t changed[BW_ZB_ADAPTER_MAX_ATTRS];
             uint32_t new_values[BW_ZB_ADAPTER_MAX_ATTRS];
@@ -404,7 +436,8 @@ static void bw_zigbee_sync_task(void *arg)
                     continue;
                 }
                 uint32_t value = attr_value_from_snapshot(&snap, info.id);
-                bool forced = (force_mask & (1u << i)) != 0u;
+                uint32_t force_word = (i < 32u) ? force0 : force1;
+                bool forced = (force_word & (1u << (i % 32u))) != 0u;
                 if (value != s_last_value[i] || forced) {
                     changed[changed_count] = i;
                     new_values[changed_count] = value;
@@ -446,6 +479,30 @@ static void bw_zigbee_sync_task(void *arg)
                     s_last_value[changed[c]] = new_values[c];
                 }
             }
+
+            /* Persist motor/global/Random/pattern selection off the render
+             * task and without holding the Zigbee stack lock. */
+            bw_zb_persist_t persist;
+            uint8_t blob[BW_ZB_PERSIST_LEN];
+            size_t blob_len = 0u;
+            if (bw_zb_persist_from_snapshot(&snap, &persist) &&
+                bw_zb_persist_encode(&persist, blob, sizeof(blob),
+                                     &blob_len)) {
+                bool different = !s_persist_have_last ||
+                                 blob_len != s_persist_len ||
+                                 memcmp(blob, s_persist_last, blob_len) != 0;
+                if (different) {
+                    esp_err_t err = bw_zigbee_nvs_save(blob, blob_len);
+                    if (err == ESP_OK) {
+                        memcpy(s_persist_last, blob, blob_len);
+                        s_persist_len = blob_len;
+                        s_persist_have_last = true;
+                    } else {
+                        ESP_LOGW(TAG, "state persist failed: %s",
+                                 esp_err_to_name(err));
+                    }
+                }
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -476,6 +533,78 @@ static void bw_zigbee_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static esp_err_t ensure_nvs_open(void)
+{
+    if (s_nvs_ready) {
+        return ESP_OK;
+    }
+    esp_err_t err = nvs_open(BW_ZB_NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
+    if (err == ESP_OK) {
+        s_nvs_ready = true;
+    }
+    return err;
+}
+
+esp_err_t bw_zigbee_nvs_load(uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (out == NULL || out_len == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = ensure_nvs_open();
+    if (err != ESP_OK) {
+        return err;
+    }
+    size_t length = 0u;
+    err = nvs_get_blob(s_nvs, BW_ZB_NVS_KEY, NULL, &length);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (length == 0u || length > out_cap) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    err = nvs_get_blob(s_nvs, BW_ZB_NVS_KEY, out, &length);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (length > out_cap) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    *out_len = length;
+    return ESP_OK;
+}
+
+esp_err_t bw_zigbee_nvs_save(const uint8_t *data, size_t len)
+{
+    if (data == NULL || len != BW_ZB_PERSIST_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = ensure_nvs_open();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_blob(s_nvs, BW_ZB_NVS_KEY, data, len);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return nvs_commit(s_nvs);
+}
+
+esp_err_t bw_zigbee_nvs_erase(void)
+{
+    esp_err_t err = ensure_nvs_open();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_erase_key(s_nvs, BW_ZB_NVS_KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+    return nvs_commit(s_nvs);
+}
+
 esp_err_t bw_zigbee_srv_start(bw_zb_bridge_t *bridge, const char *sw_version,
                               uint8_t app_version)
 {
@@ -492,12 +621,22 @@ esp_err_t bw_zigbee_srv_start(bw_zb_bridge_t *bridge, const char *sw_version,
     s_app_version = app_version;
     s_bridge = bridge;
     atomic_init(&s_zcl_ready, false);
-    atomic_init(&s_force_sync_mask, 0u);
+    atomic_init(&s_force_sync_mask[0], 0u);
+    atomic_init(&s_force_sync_mask[1], 0u);
+    s_persist_have_last = false;
+    s_persist_len = 0u;
+    size_t loaded_len = 0u;
+    if (bw_zigbee_nvs_load(s_persist_last, sizeof(s_persist_last),
+                           &loaded_len) == ESP_OK &&
+        loaded_len == BW_ZB_PERSIST_LEN) {
+        s_persist_len = loaded_len;
+        s_persist_have_last = true;
+    }
     if (xTaskCreate(bw_zigbee_task, "bw_zigbee", 4096, NULL, 5, NULL) !=
         pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(bw_zigbee_sync_task, "bw_zb_sync", 3072, NULL, 4, NULL) !=
+    if (xTaskCreate(bw_zigbee_sync_task, "bw_zb_sync", 4096, NULL, 4, NULL) !=
         pdPASS) {
         return ESP_ERR_NO_MEM;
     }
