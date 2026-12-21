@@ -22,14 +22,6 @@ one amp and one motor only (section 4.3). The three-motor TDM bus wiring, harnes
 power budget and pre-power build-gate checklist are in sections 4.8–4.13 (H4). Items marked
 **assumed/provisional** are replaced only when an empirical check (F4, H5) records a result here.
 
-**Board scope:** sections 2, 4.3, 4.6–4.7 and the three-motor TDM bus in §4.8–§4.13 are the
-**WeAct ESP32-S3 Core N16R8 (`BW_BOARD=s3`)** instructions. For the **ESP32-H2 SuperMini
-(`BW_BOARD=h2`, I2S GPIO10/11/12)**, including its header pinout, single/three-motor wiring,
-build/flash/console steps, battery cautions and H2 pre-power checklist, see
-[`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md). The shared drive limits and electrical
-rules (§4.1, §4.2, §4.4, §4.5) and the MAX98357A strap/BTL rules (§3) apply to both boards;
-board-specific pins, power paths, wiring and checklists differ.
-
 ## 1. Parts
 
 | Ref | Part | Qty | Notes |
@@ -43,12 +35,7 @@ board-specific pins, power paths, wiring and checklists differ.
 
 This section's header/pin map is for **U1 = WeAct Studio ESP32-S3 Core N16R8 only**. The
 ESP32-H2 SuperMini pin map is in
-[06 — ESP32-H2 SuperMini board and wiring guide](06-esp32-h2-supermini.md#2-pin-map).
-
-**Board scope:** this section is the **WeAct ESP32-S3 Core N16R8** pin map only. The ESP32-H2
-SuperMini uses BCLK GPIO10 / WS GPIO11 / DIN GPIO12 and has a different header; see
-[`docs/06-esp32-h2-supermini.md`](06-esp32-h2-supermini.md) §2 for its complete header pinout and
-pin-avoidance notes.
+[06 — ESP32-H2 SuperMini board and wiring guide](06-esp32-h2-supermini.md#2-pin-map) §2.
 
 ### 2.1 Board identity and sources
 

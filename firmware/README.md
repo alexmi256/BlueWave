@@ -36,8 +36,7 @@ autoplay (`docs/protocol.md` section 7.4, issue #18). The production drive ceili
 (>50 % for 5 s, >75 % for 2.5 s, 20 ms click-free clamp; `docs/05-hardware.md` §4.1, issue #10). The NVS partition is 256 KiB (see
 `partitions.csv`) and the dedicated namespace is `bw_presets`.
 Pin/wiring and architecture rules live in `docs/` (start with `docs/02-architecture.md`
-and `docs/05-hardware.md`; H2 SuperMini wiring notes are in
-[`docs/06-esp32-h2-supermini.md`](../docs/06-esp32-h2-supermini.md)).
+and `docs/05-hardware.md`; H2 wiring notes are tracked in issue #93).
 
 ## Board variants and pins
 
