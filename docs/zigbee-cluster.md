@@ -137,7 +137,8 @@ fail-safe stops.
 On Zigbee boot the device is **IDLE and silent**:
 
 - `active_mask` = compiled profile mask; `mode=0` (IDLE);
-- `master_amplitude=100`, `mute=0`, `live_run=0`, `failsafe=0`;
+- `master_amplitude=100`, `mute=0`, `live_run=0`;
+- internal fail-safe flag (firmware snapshot only, **not a ZCL attribute**) starts clear;
 - motor targets all off/default (`waveform=0`, `frequency=200`, `amplitude=0`, `phase=0`, `ramp=50`);
 - the synth run gate starts closed so stored-target writes cannot produce output;
 - **no NVS autoplay and no preset loading** on Zigbee boot (Zigbee v1 does not run the BLE
@@ -180,23 +181,31 @@ While `live_run=true`, a **30,000 ms watchdog** runs on the render task clock:
 - Every accepted valid custom-cluster write (motor/global/`live_run`) refreshes the deadline to
   `now_ms + 30000`. Reads/polls and rejected writes do not refresh it.
 - If no accepted write arrives within 30,000 ms, the next render block (≤10 ms) starts a 300 ms
-  silence ramp, sets `live_run=false`, latches `mode=STOPPED` and `failsafe=1`, and preserves stored
-  targets. Worst-case time from last accepted write to exact silence is bounded by
+  silence ramp, sets `live_run=false`, latches `mode=STOPPED`, sets the internal fail-safe snapshot
+  flag (not a ZCL attribute), and preserves stored targets. Worst-case time from last accepted
+  write to exact silence is bounded by
   **30 s + one 10 ms block + 300 ms ramp ≈ 30.31 s**.
 - The watchdog is inactive when `live_run=false` (IDLE/STOPPED).
 
 ### 6.2 Network loss / leave signals
 
-The Zigbee task handles `EZB_ZDO_SIGNAL_LEAVE`, `EZB_ZDO_SIGNAL_PARENT_LOST`,
-`EZB_ZDO_SIGNAL_DEVICE_UNAVAILABLE` and `EZB_NWK_SIGNAL_NO_ACTIVE_LINKS_LEFT`. On any of these it
-posts a lock-free fail-safe event to the render task, which on its next ≤10 ms block flushes the
-stale attribute mailbox, starts the 300 ms silence ramp, preempts any sequence/pattern state,
-latches `mode=STOPPED`, `live_run=false`, `failsafe=1`, and preserves stored targets. Worst-case
-signal-to-silence is ≈310 ms.
+The Zigbee task handles `EZB_ZDO_SIGNAL_LEAVE`, `EZB_ZDO_SIGNAL_PARENT_LOST` and
+`EZB_NWK_SIGNAL_NO_ACTIVE_LINKS_LEFT`. On any of these it posts a lock-free fail-safe event to the
+render task, which on its next ≤10 ms block flushes the stale attribute mailbox, starts the 300 ms
+silence ramp, preempts any sequence/pattern state, latches `mode=STOPPED`, `live_run=false`, sets
+the internal fail-safe snapshot flag, and preserves stored targets. Worst-case signal-to-silence is
+≈310 ms. `EZB_ZDO_SIGNAL_DEVICE_UNAVAILABLE` is deliberately **not** treated as link loss: the SDK
+raises it for individual failed NWK/APS transmissions (for example one unacknowledged report or
+response), so a transient RF miss must not halt the plate; the 30 s watchdog bounds a genuinely
+silent link.
+
+The internal fail-safe flag exists only in the firmware `bw_zb_snapshot_t` (for diagnostics/tests);
+it is **not** a readable or writable ZCL attribute in `0xFC00`. Converters observe stop state
+through `mode`/`live_run`.
 
 **Latched behavior:** after network loss or watchdog expiry the plate remains stopped (silent,
 `live_run=false`, `STOPPED`). Other accepted writes (for example stored-target updates) update
-targets silently and clear the informational `failsafe` flag, but output stays off while
+targets silently and clear the internal fail-safe snapshot flag, but output stays off while
 `live_run=false`. Output resumes only on a new explicit `live_run=1` write (for example from the
 coordinator after rejoin); stale writes queued before the loss were discarded. On rejoin the
 coordinator may read the attributes/ZCL status and issue `live_run=1`.

@@ -157,8 +157,8 @@ Both Zigbee variants built cleanly (`idf.py size`; no H2 runtime/heap measuremen
 
 | H2 Zigbee variant | App `.bin` | Flash Code | DIRAM used / total | DIRAM free | App partition free |
 |---|---:|---:|---:|---:|---:|
-| `std_bringup` | 578,736 B | 517,466 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
-| `tdm8_16` | 579,280 B | 518,338 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
+| `std_bringup` | 578,720 B | 517,460 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
+| `tdm8_16` | 579,280 B | 518,332 B | 90,769 / 258,000 B (35.18 %) | **167,231 B** | 82 % |
 
 Bootloader is 21,248 B (`0x5300`) and the partition table is 3,072 B, identical to the BLE H2
 builds; both fit the 3 MiB `factory` partition (`partitions.csv`, ends at `0x351000`) in the 4 MB

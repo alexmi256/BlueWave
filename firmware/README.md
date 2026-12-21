@@ -276,8 +276,8 @@ and ESP-Zigbee-SDK 2.1.1, same toolchain; no hardware validation claimed):
 
 | Variant | App `.bin` | Flash Code | DIRAM used / total | DIRAM free | App partition free |
 |---|---|---|---|---|---|
-| `h2` zigbee + `std_bringup` | 578,736 B | 517,466 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
-| `h2` zigbee + `tdm8_16` | 579,280 B | 518,338 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
+| `h2` zigbee + `std_bringup` | 578,720 B | 517,460 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
+| `h2` zigbee + `tdm8_16` | 579,280 B | 518,332 B | 90,769 / 258,000 B (35.18 %) | 167,231 B | 82 % |
 
 The Zigbee builds free 167,231 B of static DIRAM (about 35 KB more than H2 BLE after adding the
 Zigbee stack and `zigbee_srv` because NimBLE is absent), verify zero NimBLE symbols in the ELF and

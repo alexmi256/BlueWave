@@ -268,7 +268,6 @@ static bool bw_app_signal_handler(const ezb_app_signal_t *app_signal)
     }
     case EZB_ZDO_SIGNAL_LEAVE:
     case EZB_ZDO_SIGNAL_PARENT_LOST:
-    case EZB_ZDO_SIGNAL_DEVICE_UNAVAILABLE:
     case EZB_NWK_SIGNAL_NO_ACTIVE_LINKS_LEFT:
         if (s_bridge != NULL) {
             bw_zb_bridge_post_network_lost(s_bridge);
