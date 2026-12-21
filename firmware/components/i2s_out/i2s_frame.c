@@ -27,9 +27,6 @@ _Static_assert(BW_I2S_GPIO_BCLK != BW_I2S_GPIO_WS &&
                "BCLK, WS and DOUT must use distinct GPIOs");
 _Static_assert(BW_I2S_GPIO_WS < BW_I2S_GPIO_BCLK &&
                    BW_I2S_GPIO_BCLK < BW_I2S_GPIO_DOUT,
-               "consecutive header pins must follow MAX98357A LRC/BCLK/DIN order");
-_Static_assert(BW_I2S_GPIO_WS < BW_I2S_GPIO_BCLK &&
-                   BW_I2S_GPIO_BCLK < BW_I2S_GPIO_DOUT,
                "consecutive header pins must follow MAX98357A LRC, BCLK, DIN order");
 
 static const bw_i2s_profile_info_t k_profiles[] = {
